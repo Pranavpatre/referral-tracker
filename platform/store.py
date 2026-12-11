@@ -89,6 +89,13 @@ def db():
         _conn = sqlite3.connect(data_dir() / "referly.db", check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        # Columns added after the first release: asks brought in from LinkedIn or Gmail, and the Gmail link.
+        for table, col, decl in (("requests", "source", "TEXT DEFAULT 'page'"), ("requests", "external_id", "TEXT DEFAULT ''"),
+                                 ("users", "gmail_token", "TEXT DEFAULT ''"), ("users", "gmail_email", "TEXT DEFAULT ''"),
+                                 ("users", "synced_at", "REAL")):
+            if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
+                _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        _conn.commit()
     return _conn
 
 

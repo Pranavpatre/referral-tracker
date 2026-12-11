@@ -18,6 +18,7 @@ import secrets
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 from collections import defaultdict, deque
 from email.parser import BytesParser
@@ -32,9 +33,12 @@ sys.path.insert(0, str(HERE.parent / "skills" / "referrals" / "scripts"))
 
 import fetch_jobs  # noqa: E402  (shared with the Claude Code plugin)
 import fitcheck  # noqa: E402
+import imports  # noqa: E402
 import store  # noqa: E402
 
 MAX_UPLOAD = 5 * 1024 * 1024
+MAX_EXPORT = 200 * 1024 * 1024  # LinkedIn export zip
+SOURCES = {"linkedin": "LinkedIn", "gmail": "Gmail"}
 STATUSES = ["new", "reviewing", "waiting", "referred", "declined"]
 CANDIDATE_STATUS = {"new": "Sent", "reviewing": "In review", "waiting": "Waiting on you",
                     "referred": "Referred", "declined": "Not referred"}
@@ -73,6 +77,11 @@ def ago(ts):
 
 
 CSS = (HERE / "style.css").read_text()
+ASSETS = {  # brand files from refsort-brand/, served from this origin so the CSP stays 'self'
+    name: ((HERE / "assets" / name).read_bytes(), ctype)
+    for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
+                        ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2")]
+}
 
 
 def page(title, body, user=None, refresh=None):
@@ -91,10 +100,30 @@ def page(title, body, user=None, refresh=None):
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
-<title>{e(title)} · Referly</title><style>{CSS}</style></head><body>
-<header class="top"><a class="logo" href="/">Referly</a><nav>{nav}</nav></header>
+<title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body>
+<header class="top"><a class="logo" href="/"><img class="mark light" src="/assets/primary.svg" alt="RefSort" height="28"><img class="mark dark" src="/assets/reversed.svg" alt="RefSort" height="28"></a><nav>{nav}</nav></header>
 <main>{body}</main>
 <footer>Local prototype · data stays on this machine</footer></body></html>"""
+
+
+def make_handle(linkedin_url, name, user_id):
+    """Page address from the LinkedIn profile slug (else the name), made unique."""
+    slug = (linkedin_url or "").rstrip("/").rsplit("/", 1)[-1] if "/in/" in (linkedin_url or "") else ""
+    base = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "", unicodedata.normalize("NFKD", urllib.parse.unquote(slug or name or "")).encode("ascii", "ignore").decode().lower().replace(" ", "-")))
+    base = base.strip("-")[:26].strip("-") or "me"
+    base = base if len(base) >= 2 else base + "-page"
+    h, n = base, 2
+    while store.q("SELECT 1 FROM users WHERE handle = ? AND id != ?", (h, user_id), one=True):
+        h, n = f"{base}-{n}", n + 1
+    return h
+
+
+def toggle(u, back):
+    on = bool(u["accepting"])
+    return (f'<form method="post" action="/profile/accepting" class="toggle-form"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+            f'<input type="hidden" name="back" value="{e(back)}">'
+            f'<button class="toggle{" on" if on else ""}" role="switch" aria-checked="{"true" if on else "false"}">'
+            f'<span class="knob"></span>Taking referral requests <b>{"On" if on else "Off"}</b></button></form>')
 
 
 def avatar(name):
@@ -118,7 +147,7 @@ def linkedin_link(u, text="LinkedIn profile"):
 
 
 class App(BaseHTTPRequestHandler):
-    server_version = "Referly/0.2"
+    server_version = "RefSort/0.2"
 
     # ---------- plumbing ----------
     def log_message(self, fmt, *args):
@@ -166,10 +195,10 @@ class App(BaseHTTPRequestHandler):
     def query(self):
         return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
 
-    def form(self):
+    def form(self, limit=MAX_UPLOAD):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_UPLOAD + 200_000:
-            raise ValueError("Upload too large (5 MB max).")
+        if n > limit + 200_000:
+            raise ValueError(f"Upload too large ({limit // (1024 * 1024)} MB max).")
         raw = self.rfile.read(n)
         ctype = self.headers.get("Content-Type", "")
         fields, files = {}, {}
@@ -211,6 +240,11 @@ class App(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 return self.home()
+            if path in ("/favicon.svg", "/favicon.ico"):
+                path = "/assets/favicon.svg"
+            if path.startswith("/assets/") and path[8:] in ASSETS:
+                data, ctype = ASSETS[path[8:]]
+                return self.send(data, ctype=ctype, headers={"Cache-Control": "public, max-age=86400"})
             if path in ("/signup", "/login"):
                 return self.auth_page(path[1:])
             if path == "/profile":
@@ -219,6 +253,10 @@ class App(BaseHTTPRequestHandler):
                 return self.my_requests()
             if path == "/dashboard":
                 return self.dashboard()
+            if path == "/gmail/connect":
+                return self.gmail_connect()
+            if path == "/gmail/callback":
+                return self.gmail_callback()
             m = re.match(r"^/dashboard/r/(\d+)(/resume)?$", path)
             if m:
                 return self.request_detail(int(m.group(1)), bool(m.group(2)))
@@ -232,7 +270,7 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         try:
-            f, files = self.form()
+            f, files = self.form(MAX_EXPORT if path == "/import/linkedin" else MAX_UPLOAD)
         except ValueError as ex:
             return self.send(str(ex), 413, "text/plain")
         if path in ("/signup", "/login"):
@@ -246,6 +284,22 @@ class App(BaseHTTPRequestHandler):
             return self.profile_submit(f)
         if path == "/profile/roles":
             return self.roles_refresh(f)
+        if path == "/profile/accepting":
+            u = self.need_user(f, referrer=True)
+            if u:
+                store.run("UPDATE users SET accepting = 1 - accepting WHERE id = ?", (u["id"],))
+                self.redirect(safe_next(f.get("back", "")) or "/dashboard")
+            return
+        if path == "/import/linkedin":
+            return self.import_linkedin(f, files)
+        if path == "/import/gmail":
+            return self.import_gmail(f)
+        if path == "/gmail/disconnect":
+            u = self.need_user(f, referrer=True)
+            if u:
+                store.run("UPDATE users SET gmail_token = '', gmail_email = '' WHERE id = ?", (u["id"],))
+                self.dashboard(msg="Gmail disconnected. RefSort no longer has access.")
+            return
         m = re.match(r"^/dashboard/r/(\d+)/(status|recheck)$", path)
         if m:
             return self.request_action(int(m.group(1)), m.group(2), f)
@@ -267,11 +321,11 @@ class App(BaseHTTPRequestHandler):
             f'<span>{e(p["title"])}{" · " if p["title"] and p["company"] else ""}{e(p["company"])}</span></div></a>'
             for p in people) or '<p class="muted">No one is taking referral requests yet.</p>'
         u = self.user()
-        cta = '<a class="btn" href="/signup">Sign up</a>' if not u else (
+        cta = '<a class="btn" href="/signup">Make my referral page</a>' if not u else (
             '<a class="btn" href="/profile">Finish your profile</a>' if not u["profile_done"] else "")
-        body = f"""<section class="hero"><h1>Ask the right person for a referral.</h1>
-<p>Employees share a page with their company and open roles. You apply for a referral like a job application,
-and they get an instant read on whether you fit.</p>{cta}</section>
+        body = f"""<section class="hero"><h1>Your referral asks, best fit first.</h1>
+<p>RefSort gives you one page for referral requests. Candidates ask there instead of your LinkedIn inbox,
+every ask is checked against your company's open roles, and you read the strongest first.</p>{cta}</section>
 <section><h2>People taking referral requests</h2><div class="people">{cards}</div></section>"""
         self.send(page("Referrals", body, u))
 
@@ -504,35 +558,38 @@ and they get an instant read on whether you fit.</p>{cta}</section>
             return f.get(k, u[k] or "")
         first = not u["profile_done"]
         nxt = safe_next(f.get("next") or self.query().get("next", ""))
-        gives = (f.get("gives_referrals") == "1") if f else bool(u["gives_referrals"])
         note = (f'<p class="ok">{e(msg)}</p>' if msg else "") + (f'<p class="error">{e(err)}</p>' if err else "")
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
-        heading = ("<h1>Create your profile</h1><p class=\"muted\">This comes first. Referrers see it when you ask them, "
-                   "and if you give referrals it's the top of your public page.</p>") if first else "<h1>Your profile</h1>"
-        page_link = (f'<p class="muted">Your public page: <a href="/@{e(u["handle"])}">/@{e(u["handle"])}</a></p>'
-                     if u["gives_referrals"] and u["handle"] and u["profile_done"] else "")
-        body = f"""<section class="card narrow">{heading}{note}{page_link}
+        has_page = u["gives_referrals"] and u["handle"] and u["profile_done"]
+        # Someone who came here to ask for a referral needs a profile, not a page.
+        asker = nxt.startswith("/@") or (not first and not u["gives_referrals"])
+        if first and asker:
+            top = "<h1>Create your profile</h1><p class=\"muted\">The person you ask sees it with your request.</p>"
+        elif first:
+            top = ("<h1>Make your referral page</h1><p class=\"muted\">Tell candidates where you work and who you can refer. "
+                   "Your page address comes from your LinkedIn link.</p>")
+        else:
+            share = f'http://{e(self.headers.get("Host", "localhost"))}/@{e(u["handle"])}'
+            top = (f'<div class="row"><h1>Your profile</h1>{toggle(u, "/profile") if has_page else ""}</div>'
+                   + (f'<p class="muted">Your page: <a href="/@{e(u["handle"])}">{share}</a></p>' if has_page else ""))
+        page_fields = "" if asker else f""""<fieldset><legend>Your page</legend>
+{field("About you, for your page", "bio", v("bio"), "textarea", hint="What you work on, in a few lines.")}
+{field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
+{field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Greenhouse, Lever, Ashby, SmartRecruiters or Workable board, e.g. https://job-boards.greenhouse.io/yourcompany")}
+</fieldset>"""
+        body = f"""<section class="card narrow">{top}{note}
 <form method="post" action="/profile" class="grid">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
 <fieldset><legend>About you</legend>
 {field("Name", "name", v("name"), req=True)}
 {field("LinkedIn profile URL", "linkedin_url", v("linkedin_url"), "url", req=True, hint="e.g. https://www.linkedin.com/in/your-name")}
 {field("Title", "title", v("title"), hint="e.g. Senior Software Engineer")}
-{field("Company", "company", v("company"))}
-{field("Location", "location", v("location"))}
-{field("Years of experience", "years_exp", v("years_exp"))}
-</fieldset>
-<fieldset><legend>Giving referrals</legend>
-<label class="check"><input type="checkbox" name="gives_referrals" value="1"{" checked" if gives else ""}> I can refer people to my company. Give me a public page where people can ask.</label>
-<p class="small muted">Fill in the rest only if you ticked this.</p>
-{field("Page address", "handle", v("handle"), hint="Lowercase letters, numbers and dashes. Your page will be /@address.")}
+{field("Company", "company", v("company"), req=not asker)}
 {field("Team", "team", v("team"))}
-{field("About you, for your page", "bio", v("bio"), "textarea", hint="What you work on, in a few lines.")}
-{field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
-{field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Greenhouse, Lever, Ashby, SmartRecruiters or Workable board, e.g. https://job-boards.greenhouse.io/yourcompany")}
-<label class="check"><input type="checkbox" name="accepting" value="1"{" checked" if (f.get("accepting") == "1" if f else u["accepting"]) else ""}> Taking referral requests now</label>
+{field("Location", "location", v("location"))}
 </fieldset>
-<button class="btn">{"Create profile" if first else "Save profile"}</button></form></section>"""
-        if u["gives_referrals"] and u["profile_done"]:
+{page_fields}
+<button class="btn">{"Make my referral page" if first and not asker else "Create profile" if first else "Save profile"}</button></form></section>"""
+        if has_page:
             n = len(store.roles(u["id"]))
             fetched = f'{n} roles, updated {ago(u["roles_fetched_at"])}' if u["roles_fetched_at"] else "No roles loaded yet."
             body += (f'<section class="card narrow"><h2>Open roles</h2><p>{e(fetched)}</p>'
@@ -544,35 +601,33 @@ and they get an instant read on whether you fit.</p>{cta}</section>
         if not u:
             return
         li = norm_linkedin(f.get("linkedin_url"))
-        gives = f.get("gives_referrals") == "1"
-        handle = f.get("handle", "").lower()
         f["linkedin_url"] = li
         if not f.get("name"):
             return self.profile_page(err="Your name is required.", f=f)
         if not LINKEDIN_RE.match(li):
             return self.profile_page(err="Add your LinkedIn profile link, like https://www.linkedin.com/in/your-name.", f=f)
+        asker = safe_next(f.get("next", "")).startswith("/@") or (u["profile_done"] and not u["gives_referrals"])
+        if not f.get("company") and not asker:
+            return self.profile_page(err="Add your company so people know where you can refer them.", f=f)
         if f.get("careers_url") and not safe_url(f["careers_url"]):
             return self.profile_page(err="The careers page link must start with https://.", f=f)
-        if gives:
-            if not HANDLE_RE.match(handle):
-                return self.profile_page(err="Page address: 2-30 lowercase letters, numbers or dashes.", f=f)
-            if store.q("SELECT 1 FROM users WHERE handle = ? AND id != ?", (handle, u["id"]), one=True):
-                return self.profile_page(err="That page address is taken.", f=f)
-            if not f.get("company"):
-                return self.profile_page(err="Add your company so people know where you can refer them.", f=f)
         first = not u["profile_done"]
-        store.run("UPDATE users SET name=?, linkedin_url=?, title=?, company=?, location=?, years_exp=?, gives_referrals=?, "
-                  "handle=?, team=?, bio=?, refer_for=?, careers_url=?, accepting=?, profile_done=1 WHERE id=?",
-                  (f["name"], li, f.get("title", ""), f.get("company", ""), f.get("location", ""), f.get("years_exp", ""),
-                   1 if gives else 0, handle if gives else u["handle"], f.get("team", ""), f.get("bio", "")[:2000],
-                   f.get("refer_for", "")[:1000], f.get("careers_url", ""), 1 if f.get("accepting") else 0, u["id"]))
+        gives = bool(f.get("company"))  # anyone with a company gets a page; asking needs only a profile
+        handle = u["handle"] or (make_handle(li, f["name"], u["id"]) if gives else None)
+        store.run("UPDATE users SET name=?, linkedin_url=?, title=?, company=?, location=?, gives_referrals=?, "
+                  "handle=?, team=?, bio=?, refer_for=?, careers_url=?, profile_done=1 WHERE id=?",
+                  (f["name"], li, f.get("title", ""), f.get("company", ""), f.get("location", ""), 1 if gives else 0,
+                   handle, f.get("team", ""), f.get("bio", "")[:2000], f.get("refer_for", "")[:1000],
+                   f.get("careers_url", ""), u["id"]))
         u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
         if first and nxt:
             return self.redirect(nxt)
         if first and gives and u["careers_url"]:
             return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
-        self.profile_page(msg="Profile created." if first else "Saved.")
+        if first and gives:
+            return self.redirect("/dashboard")
+        self.profile_page(msg="Saved.")
 
     def roles_refresh(self, f, welcome=False):
         u = self.need_user(f, referrer=True)
@@ -593,7 +648,7 @@ and they get an instant read on whether you fit.</p>{cta}</section>
         self.profile_page(msg=("Profile created. " if welcome else "") + f"Loaded {len(jobs)} open roles from {ats}.")
 
     # ---------- referrer dashboard ----------
-    def dashboard(self):
+    def dashboard(self, msg="", err=""):
         u = self.need_user(referrer=True)
         if not u:
             return
@@ -626,18 +681,123 @@ and they get an instant read on whether you fit.</p>{cta}</section>
             role = (fit.get("role") or {}).get("title") or ("Job link" if r["job_url"] else "No role")
             badge = ('<span class="badge pending">Checking…</span>' if r["fit_state"] == "pending" else
                      f'<span class="badge {e(r["verdict"])}">{e(VERDICTS.get(r["verdict"], r["verdict"]))} · {e(r["fit_score"])}</span>')
+            src = f' <span class="src">{SOURCES[r["source"]]}</span>' if r["source"] in SOURCES else ""
             items.append(
-                f'<a class="req" href="/dashboard/r/{r["id"]}"><div><b>{e(r["name"])}</b>'
+                f'<a class="req" href="/dashboard/r/{r["id"]}"><div><b>{e(r["name"])}{src}</b>'
                 f'<span class="muted">{e(r["current_title"])}{" · " + e(r["current_company"]) if r["current_company"] else ""}</span>'
                 f'<span>→ {e(role)}</span></div><div class="right">{badge}<span class="status {e(r["status"])}">{e(r["status"])}</span>'
                 f'<span class="muted small">{ago(r["created_at"])}</span></div></a>')
         share = f'http://{e(self.headers.get("Host", "localhost"))}/@{e(u["handle"])}'
         empty = (f'<div class="empty"><p>No requests{" match these filters" if qy else " yet"}.</p>'
                  f'<p>Share your page: <code>{share}</code></p></div>')
-        body = f"""<section><div class="row"><h1>Requests to me</h1><span class="muted">Your page: <a href="/@{e(u["handle"])}">{share}</a></span></div>
+        note = (f'<p class="ok">{e(msg)}</p>' if msg else "") + (f'<p class="error">{e(err)}</p>' if err else "")
+        body = f"""<section><div class="row"><h1>Requests to me</h1>{toggle(u, "/dashboard")}</div>
+<p class="muted">Your page: <a href="/@{e(u["handle"])}">{share}</a></p>{note}
 <div class="filters">{filters}{' <a class="chip" href="/dashboard">Clear</a>' if qy else ''}</div>
-<div class="list">{"".join(items) or empty}</div></section>"""
-        self.send(page("Requests", body, u, refresh=5 if pending else None))
+<div class="list">{"".join(items) or empty}</div></section>{self.import_card(u)}"""
+        self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err) else None))
+
+    # ---------- bringing in asks from LinkedIn and Gmail ----------
+    def import_card(self, u):
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        synced = f' Last synced {ago(u["synced_at"])}.' if u["synced_at"] else ""
+        if u["gmail_token"]:
+            gmail = (f'<p>Connected as <b>{e(u["gmail_email"])}</b>.{synced}</p><div class="actions">'
+                     f'<form method="post" action="/import/gmail">{csrf}<button class="btn secondary">Sync Gmail now</button></form>'
+                     f'<form method="post" action="/gmail/disconnect">{csrf}<button class="link">Disconnect</button></form></div>')
+        elif imports.gmail_configured():
+            gmail = ('<p class="muted small">Read-only. RefSort looks only for emails that mention a referral, '
+                     'and never sends or changes anything.</p><a class="btn secondary" href="/gmail/connect">Connect Gmail</a>')
+        else:
+            gmail = ('<p class="muted small">Not set up on this server yet. Whoever runs it adds a Google OAuth client '
+                     '(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET); see the README.</p>')
+        return f"""<section class="card"><h2>Bring in asks from elsewhere</h2>
+<p class="muted">Referral asks that reached you outside your page join the same sorted list and get the same fit check.</p>
+<div class="cols"><div><h4>LinkedIn messages</h4>
+<p class="muted small">In LinkedIn: Settings → Data privacy → Get a copy of your data → tick Messages and Invitations.
+LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's read on this machine.</p>
+<form method="post" action="/import/linkedin" enctype="multipart/form-data" class="grid">{csrf}
+<input type="file" name="export" accept=".zip,application/zip" required><button class="btn secondary">Upload and sync</button></form></div>
+<div><h4>Gmail</h4>{gmail}</div></div></section>"""
+
+    def save_asks(self, u, source, asks):
+        """Store imported asks; returns (new, updated). Re-imports update the text and re-run the fit check."""
+        new = updated = 0
+        for a in asks:
+            old = store.q("SELECT id, cover_letter FROM requests WHERE referrer_id = ? AND source = ? AND external_id = ?",
+                          (u["id"], source, a["external_id"]), one=True)
+            text = a["text"][:8000]
+            if old:
+                if old["cover_letter"] == text:
+                    continue
+                store.run("UPDATE requests SET cover_letter = ?, job_url = COALESCE(NULLIF(?, ''), job_url), fit_state = 'pending' "
+                          "WHERE id = ?", (text, safe_url(a.get("job_url")), old["id"]))
+                rid, updated = old["id"], updated + 1
+            else:
+                rid = store.run(
+                    "INSERT INTO requests (referrer_id, candidate_id, created_at, name, email, linkedin_url, job_url, "
+                    "cover_letter, source, external_id) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (u["id"], a["date"], a["name"][:200], a.get("email", "")[:200], a.get("linkedin_url", "")[:300],
+                     safe_url(a.get("job_url"))[:1000], text, source, a["external_id"][:200]))
+                new += 1
+            threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()
+        store.run("UPDATE users SET synced_at = ? WHERE id = ?", (time.time(), u["id"]))
+        self.reload_user()
+        return new, updated
+
+    def import_linkedin(self, f, files):
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        if "export" not in files:
+            return self.dashboard(err="Choose the LinkedIn export zip first.")
+        try:
+            asks, info = imports.linkedin_asks(files["export"][1], u["linkedin_url"])
+        except ValueError as ex:
+            return self.dashboard(err=str(ex))
+        new, updated = self.save_asks(u, "linkedin", asks)
+        self.dashboard(msg=f"Read {info['conversations']} LinkedIn conversations: {len(asks)} mention a referral. "
+                           (f"{new} new, {updated} updated. Fit checks are running." if new or updated else "All of them were already here."))
+
+    def import_gmail(self, f):
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        if not u["gmail_token"] or not imports.gmail_configured():
+            return self.dashboard(err="Connect Gmail first.")
+        try:
+            asks = imports.gmail_asks(u["gmail_token"], u["gmail_email"])
+        except Exception as ex:  # network or revoked access
+            return self.dashboard(err=f"Couldn't read Gmail ({ex}). Try again, or disconnect and connect it again.")
+        new, updated = self.save_asks(u, "gmail", asks)
+        self.dashboard(msg=f"Found {len(asks)} referral emails from the last 6 months: {new} new, {updated} updated.")
+
+    def gmail_connect(self):
+        u = self.need_user(referrer=True)
+        if not u:
+            return
+        if not imports.gmail_configured():
+            return self.dashboard(err="Gmail isn't set up on this server.")
+        self.redirect(imports.gmail_auth_url(self.headers.get("Host", "127.0.0.1:8787"), u["csrf"]))
+
+    def gmail_callback(self):
+        u = self.need_user(referrer=True)
+        if not u:
+            return
+        qy = self.query()
+        if not secrets.compare_digest(qy.get("state", ""), u["csrf"]):
+            return self.send("Bad sign-in state. Go back to RefSort and try again.", 403, "text/plain")
+        if "code" not in qy:
+            return self.dashboard(err="Gmail wasn't connected" + (f" ({qy['error']})." if qy.get("error") else "."))
+        try:
+            token, email = imports.gmail_exchange(self.headers.get("Host", "127.0.0.1:8787"), qy["code"])
+        except Exception as ex:
+            return self.dashboard(err=f"Couldn't finish connecting Gmail: {ex}")
+        if not token:
+            return self.dashboard(err="Google didn't return lasting access. Remove RefSort at myaccount.google.com/permissions and connect again.")
+        store.run("UPDATE users SET gmail_token = ?, gmail_email = ? WHERE id = ?", (token, email, u["id"]))
+        self.reload_user()
+        self.redirect("/dashboard")
 
     def request_detail(self, rid, resume=False):
         u = self.need_user(referrer=True)
@@ -673,7 +833,7 @@ and they get an instant read on whether you fit.</p>{cta}</section>
 <div class="cols"><div><h4>Strengths</h4>{ul(fit.get("strengths"))}</div><div><h4>Gaps</h4>{ul(fit.get("gaps"))}</div>
 <div><h4>Missing</h4>{ul(fit.get("missing_info"))}</div></div>
 {f"<h4>Better-fitting roles</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small">{engine}</p></div>"""
-        facts = [("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>'),
+        facts = [("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>' if r["email"] else ""),
                  ("LinkedIn", linkedin_link(r["linkedin_url"], r["linkedin_url"])),
                  ("Current", e(" · ".join(x for x in (r["current_title"], r["current_company"]) if x))),
                  ("Experience", e(r["years_exp"])), ("Location", e(r["location"])),
@@ -685,13 +845,13 @@ and they get an instant read on whether you fit.</p>{cta}</section>
         body = f"""<p><a href="/dashboard">← All requests</a></p>
 <section class="card"><div class="row"><h1>{e(r["name"])}</h1><span class="muted">{ago(r["created_at"])}</span></div>{fit_html}</section>
 <section class="card"><h2>Application</h2><dl>{dl}</dl>
-<h4>Cover letter</h4><div class="letter">{e(r["cover_letter"]) or '<span class="muted">None</span>'}</div></section>
+<h4>{"Their message" if r["source"] in SOURCES else "Cover letter"}{f' <span class="src">{SOURCES[r["source"]]}</span>' if r["source"] in SOURCES else ""}</h4><div class="letter">{e(r["cover_letter"]) or '<span class="muted">None</span>'}</div></section>
 <section class="card"><h2>Your decision</h2><form method="post" action="/dashboard/r/{rid}/status" class="grid">{csrf}
 <label>Status<select name="status">{opts}</select></label>{field("Private note", "note", r["note"], "textarea")}
 <button class="btn">Save</button></form>
 <form method="post" action="/dashboard/r/{rid}/recheck" class="inline">{csrf}<button class="link">Run the fit check again</button></form>
 <p class="muted small">The candidate sees only the status (Sent, In review, Waiting on you, Referred, Not referred), never the fit check or your note.
-Referly never messages them. Reply by email, and submit the referral in your company's own system.</p></section>"""
+RefSort never messages them. Reply by email, and submit the referral in your company's own system.</p></section>"""
         self.send(page(r["name"], body, u, refresh=4 if r["fit_state"] == "pending" else None))
 
     def request_action(self, rid, action, f):
@@ -715,7 +875,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     a = ap.parse_args()
     store.db()
-    print(f"Referly running at http://{a.host}:{a.port}  (data: {store.data_dir()})")
+    print(f"RefSort running at http://{a.host}:{a.port}  (data: {store.data_dir()})")
     print("Fit checks use Claude" if fitcheck._claude_available() else
           "Fit checks use the basic keyword match. For Claude: pip install anthropic, then `ant auth login` or set ANTHROPIC_API_KEY.")
     ThreadingHTTPServer((a.host, a.port), App).serve_forever()

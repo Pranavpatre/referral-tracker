@@ -88,12 +88,13 @@ This writes `dist/referral-tracker/` and `dist/referral-tracker-skill.zip`: the 
 
 ## Referral platform (prototype)
 
-`platform/` is a small web app (working name **Referly**) that changes where requests come in. Instead of digging through messages, you share a page:
+`platform/` is a small web app called **RefSort** that changes where requests come in. Instead of digging through messages, you share a page:
 
 - **Everyone signs in and creates a profile first.** The profile has your name, a required LinkedIn profile link, your title, company, location and experience.
-- **Referrers get a page, `/@yourname`.** Tick "I can refer people to my company" in your profile. Your page shows your profile, a link to your LinkedIn, who you can refer, and your company's open roles, loaded from its careers board.
+- **Referrers get a page, `/@yourname`.** Add your company to your profile and the page is made for you; its address comes from your LinkedIn link. A switch at the top of your profile and dashboard turns "Taking referral requests" on or off (on by default). Your page shows your profile, a link to your LinkedIn, who you can refer, and your company's open roles, loaded from its careers board.
 - **Candidates ask from that page, like a job application.** Clicking a listed role fixes the role, so you don't paste a job link. For a role found elsewhere, use the main button and paste the link. The form fills itself from your profile; you add a resume (PDF), a cover letter, expected pay and notice period.
 - **Every request gets an automatic fit check.** It covers the role they asked for, strengths, gaps and missing information, and suggests better-fitting open roles. If they pasted a job link, it checks whether that role is still open.
+- **Asks from LinkedIn and Gmail join the same list.** Upload LinkedIn's data export zip (Messages and Invitations) or connect Gmail, read-only, and every conversation that mentions a referral becomes a request with the same fit check. Re-uploading or re-syncing adds only what's new.
 - **Referrers work through requests on a dashboard.** Filter by status or verdict, download the resume, mark someone referred or declined, and keep private notes.
 - **Candidates follow their requests under "My requests".** They see only the status (Sent, In review, Referred, Not referred), never the fit check or your notes. The app never messages anyone.
 
@@ -103,7 +104,7 @@ Run it locally (Python 3.10+, no packages needed):
 cd platform && python3 server.py
 ```
 
-Then open http://127.0.0.1:8787, sign up, and create your profile. Tick the referrals box to get your page and load your roles. Data is kept in `~/.referral-platform/`; set `REFERRAL_PLATFORM_HOME` to use a different folder.
+Then open http://127.0.0.1:8787, sign up, and create your profile with your company to get your page, then load your roles. Data is kept in `~/.referral-platform/`; set `REFERRAL_PLATFORM_HOME` to use a different folder.
 
 **Fit checks.** Without Claude, the app uses a rough keyword match and says so on every result. For a real assessment that reads the resume, install the SDK and sign in, then restart the server:
 
@@ -112,7 +113,15 @@ pip install anthropic
 ant auth login   # or set ANTHROPIC_API_KEY
 ```
 
-The app treats resumes and cover letters as data and tells the model to ignore instructions inside them.
+**Gmail sync (optional).** In Google Cloud Console, create an OAuth client of type "Web application", add the redirect URI `http://127.0.0.1:8787/gmail/callback`, enable the Gmail API, and add yourself as a test user on the consent screen. Then start the server with the client's ID and secret:
+
+```bash
+GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... python3 server.py
+```
+
+The app asks only for read-only Gmail access, searches the last 6 months for emails that mention a referral, and keeps the access token in its local database. "Disconnect" on the dashboard deletes it.
+
+The app treats resumes, cover letters and imported messages as data and tells the model to ignore instructions inside them.
 
 **Prototype limits.** It runs only on your own machine: people elsewhere can't reach your page until it is hosted. Sign-in is email and password only: there's no email verification, no password reset and no LinkedIn sign-in yet. It doesn't send notifications.
 
