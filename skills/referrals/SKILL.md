@@ -12,7 +12,7 @@ You help an employee keep track of everyone asking them for a referral, and deci
 
 - `python3 $S/tracker.py ...` is the local store (config, roles, candidates, dashboard).
 - `python3 $S/fetch_jobs.py [URL]` pulls open roles from a public careers board.
-- `python3 $S/import_linkedin.py <export.zip|messages.csv>` lists LinkedIn conversations not yet reviewed.
+- `python3 $S/import_linkedin.py <export.zip | messages.csv | Invitations.csv ...>` lists LinkedIn conversations and connection-request notes not yet reviewed.
 
 All data stays in `~/.referral-tracker/` on this machine (override with `REFERRAL_TRACKER_HOME`). Never send candidates' details to any outside service, and never put them in URLs.
 
@@ -43,13 +43,14 @@ Refresh roles with `fetch_jobs.py` at the start of a sync when `roles_fetched_at
 There are two sources. **LinkedIn's data export is the main one.** LinkedIn's notification emails ("Kartik just messaged you") contain only the sender's name, headline and profile link, never the message text, so Gmail alone cannot tell whether someone asked for a referral.
 
 ### 1. LinkedIn export (main source)
-1. Ask for the path to the newest export: the `.zip` LinkedIn emailed, or the `messages.csv` inside it.
-   - If they don't have one, explain how to request it. In LinkedIn: Settings & Privacy → Data privacy → Download your data → tick **Messages** → Request archive. LinkedIn says messages take up to 48 hours. It emails a download link that works for 72 hours.
+1. Ask for the path(s) to the newest export: the `.zip` file(s) LinkedIn emailed, or the `messages.csv` / `Invitations.csv` inside them. Pass them all in one call.
+   - If they don't have one, explain how to request it. In LinkedIn: Settings & Privacy → Data privacy → Download your data → tick **Messages** and **Invitations** → Request archive. LinkedIn says Invitations arrive within about 10 minutes and Messages within 48 hours, and it may send them as separate downloads. Each download link works for 72 hours. Accept whichever files they have: the zip(s), `messages.csv` and/or `Invitations.csv`.
    - Meanwhile, do the Gmail steps below.
-2. Run `python3 $S/import_linkedin.py <path> --summary` first to see the counts.
+2. Run `python3 $S/import_linkedin.py <path> [<path> ...] --summary` first to see the counts.
    - It looks back 180 days by default; use `--days N` to change that.
    - It works out which participant is the user and remembers it. If it guessed wrong, rerun with `--me <their LinkedIn URL>`.
 3. Then run it without `--summary`. Each output line is one conversation not yet reviewed, as JSON with:
+   - `source`: `message` (a DM or InMail) or `invitation` (the note on an incoming connection request; a one-message conversation)
    - `other_name`, `other_profile_url`, `messages` (oldest first, with `from_me` marked)
    - `keyword_hits`
    - `message_ids` and `new_inbound_ids`

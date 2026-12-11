@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Read LinkedIn's data export (messages.csv) and print conversations to review.
+"""Read LinkedIn's data export and print conversations to review.
 
-Accepts the export .zip or the messages.csv inside it. Groups messages by
-conversation, works out which participant is the user, drops conversations
-already reviewed, and prints one JSON object per conversation (JSON Lines):
+Accepts one or more of: the export .zip, messages.csv, Invitations.csv.
+- messages.csv: DMs and InMails, grouped by conversation.
+- Invitations.csv: incoming connection requests that carry a note; each
+  becomes a one-message "conversation" with source "invitation".
+Works out which participant is the user, drops items already reviewed, and
+prints one JSON object per conversation (JSON Lines):
 
-  {"conversation_id", "other_name", "other_profile_url", "last_date",
-   "inbound_count", "keyword_hits", "message_ids", "messages": [{"date", "from_me", "text"}]}
+  {"conversation_id", "source", "other_name", "other_profile_url", "last_date",
+   "inbound_count", "keyword_hits", "message_ids", "new_inbound_ids",
+   "messages": [{"date", "from_me", "text"}]}
 
 message_ids are stable ids ("li:<conversation>:<date>") for `tracker.py
 mark-processed` and for the `sources` of a candidate record. A conversation
@@ -38,18 +42,51 @@ TEXT_LIMIT = 700       # chars kept per message
 MSG_LIMIT = 12         # most recent messages kept per conversation
 
 
-def open_csv(path):
-    if zipfile.is_zipfile(path):
-        z = zipfile.ZipFile(path)
-        names = [n for n in z.namelist() if os.path.basename(n).lower() == "messages.csv"]
-        if not names:
-            sys.exit("No messages.csv in this zip. When requesting the export, tick 'Messages'.")
-        raw = z.read(names[0])
-    else:
-        with open(path, "rb") as f:
-            raw = f.read()
-    text = raw.decode("utf-8-sig", errors="replace")
-    return list(csv.DictReader(io.StringIO(text)))
+def parse_csv(raw):
+    """CSV rows as dicts. Skips any 'Notes:' preamble LinkedIn puts above the header."""
+    lines = raw.decode("utf-8-sig", errors="replace").splitlines(keepends=True)
+    for i, line in enumerate(lines[:20]):
+        low = line.lower()
+        if ("conversation id" in low or "sent at" in low or "direction" in low) and "," in low:
+            return list(csv.DictReader(io.StringIO("".join(lines[i:]))))
+    return list(csv.DictReader(io.StringIO("".join(lines))))
+
+
+def kind_of(rows):
+    if not rows:
+        return None
+    keys = {k.strip().lower() for k in rows[0].keys() if k}
+    if "conversation id" in keys:
+        return "messages"
+    if "sent at" in keys or "direction" in keys:
+        return "invitations"
+    return None
+
+
+def read_inputs(paths):
+    """Return (message_rows, invitation_rows) from any mix of zips and CSVs."""
+    tables = []
+    for path in paths:
+        if zipfile.is_zipfile(path):
+            z = zipfile.ZipFile(path)
+            for n in z.namelist():
+                if os.path.basename(n).lower() in ("messages.csv", "invitations.csv"):
+                    tables.append(parse_csv(z.read(n)))
+        else:
+            with open(path, "rb") as f:
+                tables.append(parse_csv(f.read()))
+    msgs, invs = [], []
+    for rows in tables:
+        k = kind_of(rows)
+        if k == "messages":
+            msgs += rows
+        elif k == "invitations":
+            invs += rows
+        elif rows:
+            print(f"Skipping a file with unexpected columns: {list(rows[0].keys())[:8]}", file=sys.stderr)
+    if not msgs and not invs:
+        sys.exit("No messages.csv or Invitations.csv found. When requesting the export, tick Messages and Invitations.")
+    return msgs, invs
 
 
 def col(row, *names):
@@ -80,18 +117,14 @@ def clean(text):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("export", help="LinkedIn export .zip or messages.csv")
+    ap.add_argument("export", nargs="+", help="LinkedIn export .zip, messages.csv and/or Invitations.csv")
     ap.add_argument("--days", type=int, default=180, help="only conversations with a message in the last N days (default 180)")
     ap.add_argument("--me", help="your LinkedIn profile URL (auto-detected and remembered otherwise)")
     ap.add_argument("--all", action="store_true", help="include conversations already reviewed")
     ap.add_argument("--summary", action="store_true", help="print counts only")
     args = ap.parse_args()
 
-    rows = open_csv(args.export)
-    if not rows:
-        sys.exit("messages.csv is empty.")
-    if not col(rows[0], "conversation id") or not col(rows[0], "content", "from"):
-        print(f"Unexpected columns: {list(rows[0].keys())}", file=sys.stderr)
+    rows, inv_rows = read_inputs(args.export)
 
     convs = defaultdict(list)
     for r in rows:
@@ -122,9 +155,36 @@ def main():
                 per_conv[u] += 1
         if per_conv:
             me = per_conv.most_common(1)[0][0]
+    if not me and inv_rows:
+        # Invitations: you are the profile on every row, on one side or the other.
+        both = Counter()
+        for r in inv_rows:
+            for u in (col(r, "inviterprofileurl", "inviter profile url"), col(r, "inviteeprofileurl", "invitee profile url")):
+                if norm_linkedin(u):
+                    both[norm_linkedin(u)] += 1
+        if both:
+            me = both.most_common(1)[0][0]
     if me and cfg.get("my_linkedin_url") != me and cfg:
         cfg["my_linkedin_url"] = me
         save_json(cfg_path, cfg)
+
+    # Incoming connection requests with a note become one-message conversations.
+    sources = {cid: "message" for cid in convs}
+    inv_count = 0
+    for r in inv_rows:
+        text = clean(col(r, "message"))
+        d = parse_date(col(r, "sent at", "date"))
+        inviter_url = norm_linkedin(col(r, "inviterprofileurl", "inviter profile url"))
+        direction = col(r, "direction").upper()
+        incoming = direction == "INCOMING" if direction else (inviter_url and inviter_url != me)
+        if not text or not d or not incoming:
+            continue
+        inv_count += 1
+        cid = "inv-" + (inviter_url.rsplit("/", 1)[-1] if inviter_url else re.sub(r"\W+", "", col(r, "from")).lower()) \
+              + "-" + d.strftime("%Y%m%d")
+        sources[cid] = "invitation"
+        convs[cid].append({"date": d, "from": col(r, "from"), "from_url": inviter_url or col(r, "from"),
+                           "to": col(r, "to"), "to_urls": "", "text": text, "title": "Connection request"})
 
     state = load_json(os.path.join(data_dir(), "state.json"), {})
     processed = set(state.get("processed_ids", []))
@@ -152,6 +212,7 @@ def main():
         hits = sorted({k for k in KEYWORDS if re.search(r"\b" + re.escape(k), blob)})
         out.append({
             "conversation_id": cid,
+            "source": sources.get(cid, "message"),
             "other_name": other["from"],
             "other_profile_url": other["from_url"],
             "last_date": msgs[-1]["date"].isoformat(),
@@ -167,7 +228,8 @@ def main():
     # Likely referral asks first, then most recent.
     out.sort(key=lambda c: (len(c["keyword_hits"]), c["last_date"]), reverse=True)
 
-    print(f"# {len(rows)} messages in {len(convs)} conversations; you = {me or 'unknown'}; "
+    print(f"# {len(rows)} messages in {len(convs) - inv_count} conversations, {inv_count} connection requests with a note; "
+          f"you = {me or 'unknown'}; "
           f"{len(out)} to review (skipped: {skipped_old} older than {args.days}d, "
           f"{skipped_done} already reviewed, {skipped_outbound} only sent by you)", file=sys.stderr)
     if args.summary:

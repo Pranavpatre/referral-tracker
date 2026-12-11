@@ -20,7 +20,7 @@ Claude: Reviewed 86 conversations from the last 6 months → 12 referral asks.
 
 ## What it does
 
-- **Finds referral asks** in your LinkedIn messages and in direct emails in Gmail.
+- **Finds referral asks** in your LinkedIn messages, in the notes on connection requests, and in direct emails in Gmail.
 - **Extracts** each person's name, LinkedIn profile, current role, experience, skills, the role they asked for, and whether they attached a resume.
 - **Pulls your company's open roles** from its public careers board.
   - Greenhouse, Lever, Ashby, SmartRecruiters and Workable are supported directly.
@@ -43,7 +43,10 @@ If you use the Claude desktop app, run the same thing from your Mac's Terminal a
 
 You'll need:
 - `python3`. It uses only Python's standard library, so there's nothing else to install.
-- **Your LinkedIn messages export.** In LinkedIn: Settings & Privacy → Data privacy → Download your data → tick **Messages** → Request archive. LinkedIn says messages take up to 48 hours; it emails you a download link, which works for 72 hours. Give Claude the `.zip`.
+- **Your LinkedIn data export.** In LinkedIn: Settings & Privacy → Data privacy → Download your data → tick **Messages** and **Invitations** → Request archive.
+  - **Messages** covers your DMs and InMails. LinkedIn says it takes up to 48 hours.
+  - **Invitations** covers the notes people add to connection requests, a common place to ask for a referral. It usually arrives within 10 minutes.
+  - LinkedIn emails a download link, which works for 72 hours. Give Claude the `.zip` file(s).
 - *(Optional)* **Gmail connected to Claude**, through a claude.ai Gmail connector or any Gmail MCP server. It catches referral requests sent by email and tells you who messaged you on LinkedIn since your last export.
 
 ### Why the export and not LinkedIn's emails?
@@ -80,7 +83,7 @@ Each time you download a new export, it shows only conversations you haven't rev
 .claude-plugin/marketplace.json   lets this repo be added as a marketplace
 skills/referrals/SKILL.md         the workflow Claude follows
 skills/referrals/scripts/
-  import_linkedin.py              reads LinkedIn's messages export, lists conversations not yet reviewed
+  import_linkedin.py              reads LinkedIn's export (messages + connection-request notes), lists what's not yet reviewed
   tracker.py                      local store: config, roles, candidates, status, dashboard
   fetch_jobs.py                   open roles from public ATS job-board APIs
   dashboard_template.html         self-contained dashboard page
