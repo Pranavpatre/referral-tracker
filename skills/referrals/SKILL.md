@@ -12,6 +12,7 @@ You help an employee keep track of everyone asking them for a referral, and deci
 
 - `python3 $S/tracker.py ...` is the local store (config, roles, candidates, dashboard).
 - `python3 $S/fetch_jobs.py [URL]` pulls open roles from a public careers board.
+- `python3 $S/import_linkedin.py <export.zip|messages.csv>` lists LinkedIn conversations not yet reviewed.
 
 All data stays in `~/.referral-tracker/` on this machine (override with `REFERRAL_TRACKER_HOME`). Never send candidates' details to any outside service, and never put them in URLs.
 
@@ -33,46 +34,61 @@ Pick the flow from the user's words or the argument. With no argument: run **sta
    - **No board found at all:** read the open roles from the page yourself and save them as a JSON list of `{title, team, location, url, description}` with `python3 $S/tracker.py save-jobs <file>`.
    - **The user pastes or attaches an internal job list:** save it the same way.
 4. Tell the user how many roles were found and the main teams.
+5. If they don't have a LinkedIn messages export yet, explain how to request one (see Sync, step 1) so it's ready for the first sync.
 
 Refresh roles with `fetch_jobs.py` at the start of a sync when `roles_fetched_at` is more than 3 days old.
 
-## Sync (read Gmail and update the tracker)
+## Sync (update the tracker)
 
-### 1. Find a Gmail tool
-Look for tools that search and read Gmail, such as a Gmail connector's `search_threads` / `get_thread` or `search_messages` / `get_message`.
-- If you don't have one, tell the user to connect Gmail to Claude (a claude.ai Gmail connector, or any Gmail MCP server).
-- As a fallback, offer two other sources:
-  - **Pasted messages.** Treat each one as one message.
-  - **LinkedIn's data export.** In LinkedIn: Settings → Data privacy → Get a copy of your data → Messages. Read its `messages.csv` and treat each conversation as a thread.
+There are two sources. **LinkedIn's data export is the main one.** LinkedIn's notification emails ("Kartik just messaged you") contain only the sender's name, headline and profile link, never the message text, so Gmail alone cannot tell whether someone asked for a referral.
 
-### 2. Work out the time window
-Run `python3 $S/tracker.py seen`. Use `after:<last_sync date>` if there is a last sync. Otherwise ask how far back to go, defaulting to 60 days. Skip any message whose id is in `processed_ids`.
+### 1. LinkedIn export (main source)
+1. Ask for the path to the newest export: the `.zip` LinkedIn emailed, or the `messages.csv` inside it.
+   - If they don't have one, explain how to request it. In LinkedIn: Settings → Data privacy → Get a copy of your data → choose "Want something in particular?" → tick only **Messages** → Request archive. LinkedIn emails a download link, usually within minutes but sometimes up to a day.
+   - Meanwhile, do the Gmail steps below.
+2. Run `python3 $S/import_linkedin.py <path> --summary` first to see the counts.
+   - It looks back 180 days by default; use `--days N` to change that.
+   - It works out which participant is the user and remembers it. If it guessed wrong, rerun with `--me <their LinkedIn URL>`.
+3. Then run it without `--summary`. Each output line is one conversation not yet reviewed, as JSON with:
+   - `other_name`, `other_profile_url`, `messages` (oldest first, with `from_me` marked)
+   - `keyword_hits`
+   - `message_ids` and `new_inbound_ids`
+4. Conversations with keyword hits come first, but read every one. Keywords are a ranking aid, not a filter. For more than about 60 conversations, work in batches and save after each batch.
+5. For each conversation, the person's ids for the tracker are `message_id` = one of its `message_ids` and `thread_id` = `conversation_id`. Put every inbound message's id into that person's `sources`, so the conversation doesn't come back until they write again.
+6. For conversations that aren't referral asks, run `tracker.py mark-processed` on their `new_inbound_ids`.
 
-### 3. Search Gmail
-Use these queries, adding the date filter to each:
-- **LinkedIn DMs and InMails:** `from:linkedin.com (subject:"sent you a message" OR subject:"new message" OR subject:InMail OR "sent you a message")`
-- **Direct referral emails:** `(referral OR refer OR "referred" OR "job opening" OR "open position") -from:linkedin.com -category:promotions`
-- **Connection notes:** `from:linkedin.com subject:"wants to connect" (referral OR refer OR role OR position OR opening)`
+### 2. Gmail (direct emails, and who messaged since the export)
+Use any Gmail tool you have, such as a connector's `search_threads` / `get_thread`. Without one, skip this step and say so. Pasted messages also work; treat each as one message.
+
+Run `python3 $S/tracker.py seen` to get the time window: `after:<last_sync date>`, or the same window as the export on the first sync. Skip ids already in `processed_ids`.
+
+- **Direct referral emails.** Search with `("refer me" OR "referral for" OR "could you refer" OR "can you refer" OR "would you refer" OR "referral request" OR "referring me") -category:promotions -category:updates -in:sent`.
+  - Words like "refer" or "referral" on their own match bank offers, newsletters and trading alerts, so keep the quoted phrases.
+  - Read each match and extract it like a LinkedIn conversation, with `channel: "email"`.
+- **New LinkedIn senders since the export.** Search with `from:messaging-digest-noreply@linkedin.com subject:"messaged you"`, dated after the export's newest message.
+  - These emails say "<First name> just messaged you". The body has the full name, a headline in parentheses and a `linkedin.com/in/...` profile link.
+  - Don't create tracker records from these. List the senders for the user ("8 people messaged since your export: …") and suggest a fresh export when there are several.
+  - Notifications whose subject reads "<Name>'s messages to <Company Page> are waiting" are messages to a LinkedIn Page the user manages, not to them. Ignore those unless the user asks.
 
 Ignore LinkedIn job alerts, newsletters, recruiter outreach aimed at the user's own job search, and messages the user sent themselves.
 
-### 4. Read each candidate thread and decide whether it is a referral ask
+### 3. Decide whether each conversation is a referral ask
 A referral ask means someone wants the user to refer them, or forward their profile, for a role at the user's company.
 - If it isn't one, collect its message id for `mark-processed`.
 - If it is, pull out:
   - `name`
-  - `linkedin_url`: LinkedIn notifications link the sender's profile (`linkedin.com/in/...`) and the thread (`linkedin.com/messaging/thread/...`). Keep only the `/in/` profile link, without tracking parameters.
+  - `linkedin_url`: their `linkedin.com/in/...` profile link (`other_profile_url` in the export), without tracking parameters
   - `email`: for direct emails
   - `headline`, `current_company`, `location`, `years_experience`, `skills`: as stated in the message or notification
   - `requested_roles`: free text, such as "Senior Backend Engineer, Payments"
   - `job_links`: any job URLs they pasted
   - `resume_attached`: true or false
   - `sources`: a list of `{message_id, thread_id, date (ISO), channel: "linkedin"|"email", snippet (≤ 600 chars of their own words), truncated}`
-    - Set `truncated: true` when the notification shows only a preview, for example when it ends with "…" or says "View message".
+    - Set `truncated: true` when the text you saw was cut off, for example when it ends with "…".
 
 Do not invent facts that are not in the messages. Leave unknown fields empty. Do not open LinkedIn profile pages unless the user asks you to, and never log in to LinkedIn or scrape it.
 
-### 5. Match each person to the open roles
+### 4. Match each person to the open roles
 Don't read `jobs.json` whole; large companies have hundreds of roles.
 - Use `python3 $S/tracker.py roles` for the compact list (id, title, team, location). For a long list, narrow it first with `roles --search <keywords>`, such as `backend platform infra`.
 - Read full descriptions only for your shortlist with `roles --id <id> <id>`.
@@ -87,16 +103,16 @@ Don't read `jobs.json` whole; large companies have hundreds of roles.
 
 Seniority, location and work-authorization constraints stated in a job description count. Mention them in `reason` when they decide the fit.
 
-### 6. Save
-1. Write all records as one JSON list to a temporary file.
+### 5. Save
+1. Write all records as one JSON list to a temporary file. Use your scratch or temp folder; never write candidate data into a project repo.
 2. Run `python3 $S/tracker.py upsert <file>`. It merges repeat requests from the same person by LinkedIn URL, email or name.
 3. Run `python3 $S/tracker.py mark-processed <ids…>` for the non-requests.
 4. Run `python3 $S/tracker.py mark-synced`.
 5. Run `python3 $S/tracker.py dashboard --open`.
 
-### 7. Report back briefly
+### 6. Report back briefly
 Report:
-- how many messages you scanned and how many new or updated people you found
+- how many conversations and emails you reviewed, and how many new or updated people you found
 - the strong fits by name and role
 - how many need info
 - anyone with a new message after being referred or declined (`has_new_message`)

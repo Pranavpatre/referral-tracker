@@ -7,7 +7,7 @@
     {
       "name": "referral-tracker",
       "source": "./",
-      "description": "Track LinkedIn and email referral requests from Gmail and match them to your company's open roles."
+      "description": "Track referral requests from your LinkedIn messages export and Gmail, and match them to your company's open roles."
     }
   ]
 }
