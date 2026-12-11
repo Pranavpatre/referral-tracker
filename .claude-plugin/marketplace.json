@@ -1,0 +1,13 @@
+{
+  "name": "referral-tracker",
+  "owner": {
+    "name": "referral-tracker maintainers"
+  },
+  "plugins": [
+    {
+      "name": "referral-tracker",
+      "source": "./",
+      "description": "Track LinkedIn and email referral requests from Gmail and match them to your company's open roles."
+    }
+  ]
+}

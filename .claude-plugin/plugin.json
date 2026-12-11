@@ -1,0 +1,7 @@
+{
+  "name": "referral-tracker",
+  "version": "0.1.0",
+  "description": "Turn the LinkedIn and email referral requests in your Gmail into one tracker: who asked, which role they want, and which of your company's open roles they actually fit.",
+  "keywords": ["referrals", "linkedin", "gmail", "recruiting", "jobs"],
+  "license": "MIT"
+}

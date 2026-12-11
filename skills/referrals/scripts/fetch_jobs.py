@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Fetch a company's open roles from its public careers board.
+
+Supports the public, unauthenticated job-board APIs of Greenhouse, Lever,
+Ashby, SmartRecruiters and Workable. Writes normalized jobs to jobs.json in the
+tracker's data directory and prints a short summary.
+
+Exit codes: 0 ok, 2 unsupported careers URL (caller should fall back to
+reading the page and calling `tracker.py save-jobs`), 1 other error.
+
+Standard library only.
+"""
+import argparse
+import html
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tracker import data_dir, load_json, save_json  # noqa: E402
+
+UA = "referral-tracker/0.1 (Claude Code plugin)"
+DESC_LIMIT = 1500
+
+
+def get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def strip_html(text):
+    if not text:
+        return ""
+    text = html.unescape(text)
+    text = re.sub(r"<(br|/p|/li|/h\d)[^>]*>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    return text.strip()[:DESC_LIMIT]
+
+
+def detect(url):
+    """Return (ats, board_token) for a careers URL, or (None, None)."""
+    p = urllib.parse.urlparse(url if "://" in url else "https://" + url)
+    host = p.netloc.lower()
+    parts = [s for s in p.path.split("/") if s]
+    q = urllib.parse.parse_qs(p.query)
+    if "greenhouse.io" in host:
+        if "for" in q:
+            return "greenhouse", q["for"][0]
+        if parts and parts[0] not in ("embed", "v1"):
+            return "greenhouse", parts[0]
+    if host.endswith("lever.co") and parts:
+        return "lever", parts[0]
+    if host.endswith("ashbyhq.com") and parts:
+        return "ashby", parts[0]
+    if "smartrecruiters.com" in host and parts:
+        return "smartrecruiters", parts[0]
+    if host == "apply.workable.com" and parts:
+        return "workable", parts[0]
+    if host.endswith(".workable.com"):
+        return "workable", host.split(".")[0]
+    return None, None
+
+
+def fetch_greenhouse(token):
+    data = get_json(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true")
+    out = []
+    for j in data.get("jobs", []):
+        out.append({
+            "id": f"gh-{j['id']}",
+            "title": j.get("title", ""),
+            "team": ", ".join(d.get("name", "") for d in j.get("departments", []) or []),
+            "location": (j.get("location") or {}).get("name", ""),
+            "url": j.get("absolute_url", ""),
+            "description": strip_html(j.get("content", "")),
+        })
+    return out
+
+
+def fetch_lever(token):
+    data = get_json(f"https://api.lever.co/v0/postings/{token}?mode=json")
+    out = []
+    for j in data:
+        cats = j.get("categories") or {}
+        out.append({
+            "id": f"lv-{j['id']}",
+            "title": j.get("text", ""),
+            "team": cats.get("team", "") or cats.get("department", ""),
+            "location": cats.get("location", ""),
+            "url": j.get("hostedUrl", ""),
+            "description": strip_html(j.get("descriptionPlain") or j.get("description", "")),
+        })
+    return out
+
+
+def fetch_ashby(token):
+    data = get_json(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
+    out = []
+    for j in data.get("jobs", []):
+        if j.get("isListed") is False:
+            continue
+        out.append({
+            "id": f"ab-{j['id']}",
+            "title": j.get("title", ""),
+            "team": j.get("department", "") or j.get("team", ""),
+            "location": j.get("location", ""),
+            "url": j.get("jobUrl", ""),
+            "description": strip_html(j.get("descriptionPlain") or j.get("descriptionHtml", "")),
+        })
+    return out
+
+
+def fetch_smartrecruiters(token):
+    out, offset = [], 0
+    while True:
+        data = get_json(f"https://api.smartrecruiters.com/v1/companies/{token}/postings?limit=100&offset={offset}")
+        content = data.get("content", [])
+        for j in content:
+            loc = j.get("location") or {}
+            out.append({
+                "id": f"sr-{j['id']}",
+                "title": j.get("name", ""),
+                "team": (j.get("department") or {}).get("label", ""),
+                "location": ", ".join(x for x in (loc.get("city"), loc.get("country")) if x),
+                "url": f"https://jobs.smartrecruiters.com/{token}/{j['id']}",
+                "description": "",
+            })
+        offset += len(content)
+        if not content or offset >= data.get("totalFound", 0):
+            break
+    return out
+
+
+def fetch_workable(token):
+    data = get_json(f"https://apply.workable.com/api/v1/widget/accounts/{token}?details=true")
+    out = []
+    for j in data.get("jobs", []):
+        out.append({
+            "id": f"wk-{j.get('shortcode') or j.get('id')}",
+            "title": j.get("title", ""),
+            "team": j.get("department", ""),
+            "location": ", ".join(x for x in (j.get("city"), j.get("country")) if x),
+            "url": j.get("url") or j.get("shortlink", ""),
+            "description": strip_html(j.get("description", "")),
+        })
+    return out
+
+
+FETCHERS = {
+    "greenhouse": fetch_greenhouse,
+    "lever": fetch_lever,
+    "ashby": fetch_ashby,
+    "smartrecruiters": fetch_smartrecruiters,
+    "workable": fetch_workable,
+}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("url", nargs="?", help="Careers page URL (defaults to the one saved by `tracker.py init`)")
+    ap.add_argument("--dry-run", action="store_true", help="Print jobs instead of saving them")
+    args = ap.parse_args()
+
+    cfg = load_json(os.path.join(data_dir(), "config.json"), {})
+    url = args.url or cfg.get("careers_url")
+    if not url:
+        print("No careers URL given and none saved. Run tracker.py init first.", file=sys.stderr)
+        return 1
+
+    ats, token = detect(url)
+    if not ats:
+        print(f"UNSUPPORTED: {url} is not a recognized Greenhouse/Lever/Ashby/SmartRecruiters/Workable board. "
+              "Read the page another way and save roles with `tracker.py save-jobs`.", file=sys.stderr)
+        return 2
+    try:
+        jobs = FETCHERS[ats](token)
+    except urllib.error.HTTPError as e:
+        print(f"ERROR: {ats} board '{token}' returned HTTP {e.code}. Check the board name.", file=sys.stderr)
+        return 1
+    except Exception as e:  # network errors etc.
+        print(f"ERROR: could not fetch {ats} board '{token}': {e}", file=sys.stderr)
+        return 1
+
+    payload = {
+        "source": {"ats": ats, "board": token, "url": url},
+        "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "jobs": jobs,
+    }
+    if args.dry_run:
+        print(json.dumps(payload, indent=2))
+        return 0
+    path = os.path.join(data_dir(), "jobs.json")
+    save_json(path, payload)
+    teams = sorted({j["team"] for j in jobs if j["team"]})
+    print(f"Saved {len(jobs)} open roles from {ats}:{token} to {path}")
+    if teams:
+        print("Teams: " + ", ".join(teams[:25]) + (" ..." if len(teams) > 25 else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

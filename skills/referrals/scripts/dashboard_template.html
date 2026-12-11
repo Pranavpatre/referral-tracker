@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Referral Tracker</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--text:#1c1c1a;--muted:#6b6b66;--line:#e4e3de;--accent:#2f5fd0;
+--strong:#1f7a4d;--possible:#a86a00;--info:#6b5bd0;--nomatch:#9a9a94;--chip:#efeee9}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--text:#ecebe6;--muted:#9c9b95;--line:#33332f;
+--accent:#7aa2ff;--strong:#4fc88a;--possible:#e0a43a;--info:#a99bff;--nomatch:#77776f;--chip:#2a2a27}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{padding:24px 16px 8px;max-width:1200px;margin:auto}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:13px}
+.kpis{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:120px;cursor:pointer}
+.kpi b{display:block;font-size:22px}
+.kpi.on{outline:2px solid var(--accent)}
+main{max-width:1200px;margin:auto;padding:0 16px 40px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+input,select{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+input{flex:1;min-width:180px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a{color:var(--accent)}
+.name{font-weight:600;font-size:15px}
+.name a{color:var(--accent);text-decoration:none;font-weight:400;font-size:13px;margin-left:6px}
+.pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;background:var(--chip)}
+.v-strong{color:var(--strong)}.v-possible{color:var(--possible)}.v-needs_info{color:var(--info)}.v-no_match{color:var(--nomatch)}
+.chip{display:inline-block;background:var(--chip);border-radius:6px;padding:1px 7px;margin:2px 4px 0 0;font-size:12px}
+.match{margin-top:8px;font-size:13px}
+.match .fit{font-variant-numeric:tabular-nums;font-weight:600;margin-right:6px}
+.muted{color:var(--muted)}
+details{margin-top:8px}summary{cursor:pointer;color:var(--muted);font-size:13px}
+.msg{border-left:3px solid var(--line);padding:4px 10px;margin:6px 0;font-size:13px;white-space:pre-wrap}
+.new{color:var(--accent);font-weight:600;font-size:12px;margin-left:6px}
+.empty{text-align:center;color:var(--muted);padding:40px}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Referral Tracker</h1>
+  <div class="sub" id="sub"></div>
+  <div class="kpis" id="kpis"></div>
+</header>
+<main>
+  <div class="bar">
+    <input id="q" placeholder="Search name, role, skill…" aria-label="Search">
+    <select id="status" aria-label="Status"><option value="">All statuses</option></select>
+    <select id="sort" aria-label="Sort"><option value="fit">Best fit first</option><option value="recent">Most recent</option></select>
+  </div>
+  <div id="list"></div>
+</main>
+<script>
+const DATA = /*__DATA__*/null || {candidates:[]};
+const STATUSES = ["new","reviewing","waiting","referred","declined"];
+const VLABEL = {strong:"Strong fit",possible:"Possible fit",needs_info:"Needs info",no_match:"No matching role"};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => /^https?:\/\//i.test(u||"") ? esc(u) : "";
+const best = c => Math.max(0, ...(c.matched_jobs||[]).map(m => m.fit||0));
+let verdictFilter = "";
+
+document.getElementById("title").textContent = (DATA.company ? DATA.company + " · " : "") + "Referral Tracker";
+document.getElementById("sub").textContent =
+  `${DATA.candidates.length} people · ${DATA.roles||0} open roles` +
+  (DATA.roles_fetched_at ? ` (roles fetched ${DATA.roles_fetched_at.slice(0,10)})` : "") +
+  ` · generated ${String(DATA.generated_at||"").slice(0,16).replace("T"," ")}`;
+const sel = document.getElementById("status");
+STATUSES.forEach(s => sel.insertAdjacentHTML("beforeend", `<option>${s}</option>`));
+
+function kpis(){
+  const k = [["", "All", DATA.candidates.length]].concat(
+    Object.keys(VLABEL).map(v => [v, VLABEL[v], DATA.candidates.filter(c => c.verdict===v).length]));
+  document.getElementById("kpis").innerHTML = k.map(([v,l,n]) =>
+    `<div class="kpi ${verdictFilter===v?"on":""}" data-v="${v}"><b class="v-${v}">${n}</b>${l}</div>`).join("");
+  document.querySelectorAll(".kpi").forEach(el => el.onclick = () => {verdictFilter = el.dataset.v; render();});
+}
+
+function card(c){
+  const m = (c.matched_jobs||[]).map(j =>
+    `<div class="match"><span class="fit">${esc(j.fit)}</span>${j.url?`<a href="${safeUrl(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a>`:esc(j.title)} <span class="muted">— ${esc(j.reason)}</span></div>`).join("");
+  const msgs = (c.sources||[]).map(s =>
+    `<div class="msg"><span class="muted">${esc((s.date||"").slice(0,10))} · ${esc(s.channel)}${s.truncated?" · preview only":""}</span>\n${esc(s.snippet)}</div>`).join("");
+  return `<div class="card">
+    <div class="row">
+      <div><span class="name">${esc(c.name||"Unknown")}</span>${c.linkedin_url?`<a href="${safeUrl(c.linkedin_url)}" target="_blank" rel="noopener">LinkedIn ↗</a>`:""}${c.has_new_message?`<span class="new">new message</span>`:""}
+        <div class="muted">${esc([c.headline,c.current_company,c.location,c.years_experience!=null&&c.years_experience!==""?c.years_experience+" yrs":""].filter(Boolean).join(" · "))}</div></div>
+      <div><span class="pill v-${esc(c.verdict)}">${esc(VLABEL[c.verdict]||c.verdict||"")}</span> <span class="pill">${esc(c.status)}</span></div>
+    </div>
+    ${c.summary?`<div style="margin-top:6px">${esc(c.summary)}</div>`:""}
+    ${(c.requested_roles||[]).length?`<div style="margin-top:6px"><span class="muted">Asked for:</span> ${c.requested_roles.map(r=>`<span class="chip">${esc(r)}</span>`).join("")}</div>`:""}
+    ${(c.skills||[]).length?`<div><span class="muted">Skills:</span> ${c.skills.slice(0,12).map(r=>`<span class="chip">${esc(r)}</span>`).join("")}</div>`:""}
+    ${m}
+    ${(c.missing_info||[]).length?`<div class="match muted">Missing: ${c.missing_info.map(esc).join(", ")}</div>`:""}
+    ${c.notes?`<div class="match muted">Notes: ${esc(c.notes)}</div>`:""}
+    <details><summary>${(c.sources||[]).length} message(s) · last ${esc((c.last_seen||"").slice(0,10))}</summary>${msgs}</details>
+  </div>`;
+}
+
+function render(){
+  kpis();
+  const q = document.getElementById("q").value.toLowerCase();
+  const st = sel.value, sort = document.getElementById("sort").value;
+  let rows = DATA.candidates.filter(c =>
+    (!verdictFilter || c.verdict===verdictFilter) && (!st || c.status===st) &&
+    (!q || JSON.stringify([c.name,c.headline,c.current_company,c.skills,c.requested_roles,c.matched_jobs]).toLowerCase().includes(q)));
+  rows.sort(sort==="recent" ? (a,b) => String(b.last_seen).localeCompare(String(a.last_seen)) : (a,b) => best(b)-best(a));
+  document.getElementById("list").innerHTML = rows.length ? rows.map(card).join("") : `<div class="empty">No one matches these filters.</div>`;
+}
+["q","status","sort"].forEach(id => document.getElementById(id).addEventListener("input", render));
+render();
+</script>
+</body>
+</html>
