@@ -106,6 +106,8 @@ cd platform && python3 server.py
 
 Then open http://127.0.0.1:8787, sign up, and create your profile with your company to get your page, then load your roles. Data is kept in `~/.referral-platform/`; set `REFERRAL_PLATFORM_HOME` to use a different folder.
 
+**Demo data.** To see a sorted list without real asks, make a referral page, then run `python3 platform/demo.py <your account email>`. It loads six made-up roles at "Northwind Labs" and eight made-up asks into that one account and runs the fit checks.
+
 **Fit checks.** Without Claude, the app uses a rough keyword match and says so on every result. For a real assessment that reads the resume, install the SDK and sign in, then restart the server:
 
 ```bash
@@ -140,6 +142,8 @@ tools/build_skill.py              builds the standalone skill package into dist/
 platform/                         referral platform prototype (web app)
   server.py                       pages, forms, accounts, dashboard
   fitcheck.py                     fit check: Claude, or a keyword fallback
+  imports.py                      LinkedIn export and Gmail import
+  demo.py                         demo roles and asks for one account
   store.py                        SQLite storage
   style.css
 ```
