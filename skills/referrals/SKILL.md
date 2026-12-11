@@ -1,14 +1,16 @@
 ---
 name: referrals
-description: Track referral requests people send the user on LinkedIn or by email. Reads LinkedIn message notifications and referral emails from Gmail, works out who is asking and for which role, matches each person against the user's company's open roles, and keeps one local tracker with a dashboard. Use when the user asks to sync, review, triage or update referral requests, asks "who asked me for a referral", "who can I refer", wants to set up referral tracking for their company, or marks someone as referred/declined.
+description: Track referral requests people send the user on LinkedIn or by email. Reads the user's LinkedIn data export (messages and connection-request notes) and, when a Gmail tool is available, referral emails; works out who is asking and for which role, matches each person against the user's company's open roles, and keeps one local tracker with a dashboard. Use when the user asks to sync, review, triage or update referral requests, asks "who asked me for a referral", "who can I refer", wants to set up referral tracking for their company, or marks someone as referred/declined.
 argument-hint: "[setup | sync | review | refer <name> | decline <name> | dashboard]"
+license: MIT
+compatibility: Needs python3 (3.8+, standard library only) and shell access. Gmail is optional.
 ---
 
 # Referral tracker
 
 You help an employee keep track of everyone asking them for a referral, and decide who they can actually refer into their company.
 
-**Scripts** live in the `scripts/` folder next to this file (use the skill's base directory to build absolute paths; below, `$S` means that folder). They need only `python3`, no packages.
+**Scripts** live in the `scripts/` folder next to this file. Below, `$S` means the absolute path of that folder: take the directory this `SKILL.md` was loaded from and add `/scripts` (if you don't know it, find the file, e.g. `find ~ -path '*referral*/SKILL.md' -not -path '*/node_modules/*' 2>/dev/null`). They need only `python3` (3.8+), no packages. On Windows use `python` or `py` if `python3` isn't found.
 
 - `python3 $S/tracker.py ...` is the local store (config, roles, candidates, dashboard).
 - `python3 $S/fetch_jobs.py [URL]` pulls open roles from a public careers board.
@@ -16,7 +18,7 @@ You help an employee keep track of everyone asking them for a referral, and deci
 
 All data stays in `~/.referral-tracker/` on this machine (override with `REFERRAL_TRACKER_HOME`). Never send candidates' details to any outside service, and never put them in URLs.
 
-Pick the flow from the user's words or the argument. With no argument: run **status**, then **setup** if not configured, otherwise **sync** and **review**.
+Pick the flow from the user's words (or the command argument, in agents that pass one). If the user didn't say: run **status**, then **setup** if not configured, otherwise **sync** and **review**.
 
 ## Status
 
@@ -125,7 +127,7 @@ Report:
 - **"Referred X" / "decline X" / "waiting on X's resume":** `python3 $S/tracker.py set-status "<name or id>" referred|declined|waiting|reviewing [--note "…"]`.
 - **Help writing to someone** (asking for a resume, confirming a referral, a polite decline):
   1. Draft the text and show it.
-  2. Only if the user asks, create a Gmail draft. **Never send a message yourself.** LinkedIn replies are for the user to paste into LinkedIn.
+  2. Only if the user asks and you have a Gmail tool, create a Gmail draft. **Never send a message yourself.** LinkedIn replies are for the user to paste into LinkedIn.
 - **Help referring someone:** fill in the referral reason from the stored record so the user can paste it into their company's internal referral form. You don't fill internal forms yourself.
 
 ## Safety

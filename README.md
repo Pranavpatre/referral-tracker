@@ -76,6 +76,16 @@ Each time you download a new export, it shows only conversations you haven't rev
 - **The export is a snapshot.** Messages that arrive after you download it show up only as "who messaged since your export" (if Gmail is connected) until you download a fresh export.
 - **Fit scores are a triage aid, not a hiring decision.**
 
+## Use it in other agents (standalone skill)
+
+The skill also works outside Claude Code, in any agent that reads the Agent Skills format (a folder with a `SKILL.md`). Build the standalone package with:
+
+```bash
+python3 tools/build_skill.py
+```
+
+This writes `dist/referral-tracker/` and `dist/referral-tracker-skill.zip`: the same skill and scripts, renamed `referral-tracker`, with its own README and the license. Copy the folder into your agent's skills folder. It needs `python3` 3.8 or newer and an agent that can run shell commands; Gmail is optional.
+
 ## Referral platform (prototype)
 
 `platform/` is a small web app (working name **Referly**) that changes where requests come in. Instead of digging through messages, you share a page:
@@ -117,6 +127,7 @@ skills/referrals/scripts/
   tracker.py                      local store: config, roles, candidates, status, dashboard
   fetch_jobs.py                   open roles from public ATS job-board APIs
   dashboard_template.html         self-contained dashboard page
+tools/build_skill.py              builds the standalone skill package into dist/
 platform/                         referral platform prototype (web app)
   server.py                       pages, forms, accounts, dashboard
   fitcheck.py                     fit check: Claude, or a keyword fallback

@@ -23,10 +23,11 @@ import hashlib
 import json
 import os
 import re
-import subprocess
+import webbrowser
 import sys
 import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 STATUSES = ["new", "reviewing", "waiting", "referred", "declined"]
 VERDICTS = ["strong", "possible", "needs_info", "no_match", "not_a_request"]
@@ -323,11 +324,10 @@ def cmd_dashboard(a):
         f.write(page)
     print(out)
     if a.open:
-        opener = "open" if sys.platform == "darwin" else ("start" if os.name == "nt" else "xdg-open")
         try:
-            subprocess.run([opener, out], check=False, shell=(os.name == "nt"))
-        except OSError:
-            pass
+            webbrowser.open(Path(out).resolve().as_uri())
+        except Exception:
+            pass  # headless machine: the path printed above is enough
 
 
 def main():
