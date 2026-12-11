@@ -76,6 +76,34 @@ Each time you download a new export, it shows only conversations you haven't rev
 - **The export is a snapshot.** Messages that arrive after you download it show up only as "who messaged since your export" (if Gmail is connected) until you download a fresh export.
 - **Fit scores are a triage aid, not a hiring decision.**
 
+## Referral platform (prototype)
+
+`platform/` is a small web app (working name **Referly**) that changes where requests come in. Instead of digging through messages, you share a page:
+
+- **Your page, `/@yourname`.** It shows your company, title, team, a short bio, who you can refer, and your company's open roles, loaded from its careers board.
+- **People apply for a referral there, like a job application.** They pick a role or paste a job link, then add a resume (PDF), a cover letter, expected pay, work authorization, notice period and similar details.
+- **Every request gets an automatic fit check.** It covers the role they asked for, strengths, gaps and missing information, and suggests better-fitting open roles. If they pasted a job link, it checks whether that role is still open.
+- **You work through them on a dashboard.** Filter by status or verdict, download the resume, mark someone referred or declined, and keep private notes. The app never contacts the candidate.
+
+Run it locally (Python 3.10+, no packages needed):
+
+```bash
+cd platform && python3 server.py
+```
+
+Then open http://127.0.0.1:8787, create your page and load your roles. Data is kept in `~/.referral-platform/`; set `REFERRAL_PLATFORM_HOME` to use a different folder.
+
+**Fit checks.** Without Claude, the app uses a rough keyword match and says so on every result. For a real assessment that reads the resume, install the SDK and sign in, then restart the server:
+
+```bash
+pip install anthropic
+ant auth login   # or set ANTHROPIC_API_KEY
+```
+
+The app treats resumes and cover letters as data and tells the model to ignore instructions inside them.
+
+**Prototype limits.** It runs only on your own machine: people elsewhere can't reach your page until it is hosted. It has no email verification or password reset, and it doesn't send you notifications.
+
 ## Layout
 
 ```
@@ -87,6 +115,11 @@ skills/referrals/scripts/
   tracker.py                      local store: config, roles, candidates, status, dashboard
   fetch_jobs.py                   open roles from public ATS job-board APIs
   dashboard_template.html         self-contained dashboard page
+platform/                         referral platform prototype (web app)
+  server.py                       pages, forms, accounts, dashboard
+  fitcheck.py                     fit check: Claude, or a keyword fallback
+  store.py                        SQLite storage
+  style.css
 ```
 
 ## License
