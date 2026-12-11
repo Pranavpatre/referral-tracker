@@ -43,7 +43,7 @@ If you use the Claude desktop app, run the same thing from your Mac's Terminal a
 
 You'll need:
 - `python3`. It uses only Python's standard library, so there's nothing else to install.
-- **Your LinkedIn messages export.** In LinkedIn: Settings → Data privacy → Get a copy of your data → "Want something in particular?" → tick **Messages** → Request archive. LinkedIn emails you a download link, usually within minutes. Give Claude the `.zip`.
+- **Your LinkedIn messages export.** In LinkedIn: Settings & Privacy → Data privacy → Download your data → tick **Messages** → Request archive. LinkedIn says messages take up to 48 hours; it emails you a download link, which works for 72 hours. Give Claude the `.zip`.
 - *(Optional)* **Gmail connected to Claude**, through a claude.ai Gmail connector or any Gmail MCP server. It catches referral requests sent by email and tells you who messaged you on LinkedIn since your last export.
 
 ### Why the export and not LinkedIn's emails?

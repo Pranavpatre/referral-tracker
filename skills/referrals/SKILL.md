@@ -44,7 +44,7 @@ There are two sources. **LinkedIn's data export is the main one.** LinkedIn's no
 
 ### 1. LinkedIn export (main source)
 1. Ask for the path to the newest export: the `.zip` LinkedIn emailed, or the `messages.csv` inside it.
-   - If they don't have one, explain how to request it. In LinkedIn: Settings → Data privacy → Get a copy of your data → choose "Want something in particular?" → tick only **Messages** → Request archive. LinkedIn emails a download link, usually within minutes but sometimes up to a day.
+   - If they don't have one, explain how to request it. In LinkedIn: Settings & Privacy → Data privacy → Download your data → tick **Messages** → Request archive. LinkedIn says messages take up to 48 hours. It emails a download link that works for 72 hours.
    - Meanwhile, do the Gmail steps below.
 2. Run `python3 $S/import_linkedin.py <path> --summary` first to see the counts.
    - It looks back 180 days by default; use `--days N` to change that.
