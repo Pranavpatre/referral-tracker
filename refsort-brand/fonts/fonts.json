@@ -1,0 +1,32 @@
+[
+  {
+    "family": "Akt",
+    "id": "akt",
+    "weight": 700,
+    "style": "normal",
+    "licence": "OFL-1.1",
+    "source": "https://github.com/google/fonts",
+    "ttf": "akt-700.ttf",
+    "woff2": "akt-700.woff2"
+  },
+  {
+    "family": "Akt",
+    "id": "akt",
+    "weight": 400,
+    "style": "normal",
+    "licence": "OFL-1.1",
+    "source": "https://github.com/google/fonts",
+    "ttf": "akt-400.ttf",
+    "woff2": "akt-400.woff2"
+  },
+  {
+    "family": "Akt",
+    "id": "akt",
+    "weight": 500,
+    "style": "normal",
+    "licence": "OFL-1.1",
+    "source": "https://github.com/google/fonts",
+    "ttf": "akt-500.ttf",
+    "woff2": "akt-500.woff2"
+  }
+]

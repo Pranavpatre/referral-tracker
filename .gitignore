@@ -3,3 +3,5 @@ __pycache__/
 .DS_Store
 .dash-preview.html
 dist/
+refsort-brand/.work/
+platform/.demo-account

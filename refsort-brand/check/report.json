@@ -1,0 +1,133 @@
+{
+  "name": "RefSort",
+  "fails": 1,
+  "warns": 5,
+  "passes": 19,
+  "results": [
+    {
+      "level": "PASS",
+      "area": "strategy",
+      "msg": "one idea, 5 words: \"The best fit on top.\""
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "the brand colour #F04E23 (orange) is clear of all 5 competitors (nearest: SuperMe, distance 32.8)."
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "#16181B on #F2F2EE (text): 15.85"
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "#16181B on #F04E23 (text): 4.93"
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "#F2F2EE on #16181B (text): 15.85"
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "#16181B on #FFC9BB (text): 12.13"
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "#F04E23 on #16181B (large): 4.93"
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "#F2F2EE on #F04E23 (large): 3.22"
+    },
+    {
+      "level": "PASS",
+      "area": "colour",
+      "msg": "#16181B on #00A497 (ui): 5.72"
+    },
+    {
+      "level": "PASS",
+      "area": "logo",
+      "msg": "the symbol has 36 points."
+    },
+    {
+      "level": "PASS",
+      "area": "logo",
+      "msg": "the wordmark's letters are redrawn, not typed."
+    },
+    {
+      "level": "PASS",
+      "area": "pixels",
+      "msg": "the favicon has its own ground plate."
+    },
+    {
+      "level": "PASS",
+      "area": "pixels",
+      "msg": "the favicon holds at 16 px (33% ink, 54% survives)."
+    },
+    {
+      "level": "PASS",
+      "area": "pixels",
+      "msg": "the logo holds at its minimum size of 72 px (56% survives)."
+    },
+    {
+      "level": "PASS",
+      "area": "gradients",
+      "msg": "\"Top of the pile\" is defined in full (linear, grain 0.28)."
+    },
+    {
+      "level": "PASS",
+      "area": "gradients",
+      "msg": "\"Ember\" is defined in full (radial, grain 0.32)."
+    },
+    {
+      "level": "PASS",
+      "area": "gradients",
+      "msg": "\"Shortlist\" is defined in full (mesh, grain 0.25)."
+    },
+    {
+      "level": "WARN",
+      "area": "imagery",
+      "msg": "made but not used on any tile: hands."
+    },
+    {
+      "level": "FAIL",
+      "area": "measured",
+      "msg": "the symbol as a lit object is no longer the symbol: its silhouette agrees 21% with logo symbol (60% is the floor, 80%+ is right). Make the picture again with the symbol attached, or use visual.mjs emboss."
+    },
+    {
+      "level": "WARN",
+      "area": "measured",
+      "msg": "app2 and visual2 sit one above the other on almost the same ground. Alternate the grounds."
+    },
+    {
+      "level": "WARN",
+      "area": "measured",
+      "msg": "app0 and palette sit one above the other on almost the same ground. Alternate the grounds."
+    },
+    {
+      "level": "PASS",
+      "area": "measured",
+      "msg": "every tile has depth and grain (25 measured, see check/analysis.md)."
+    },
+    {
+      "level": "PASS",
+      "area": "board",
+      "msg": "the logo is on 4 photographed things."
+    },
+    {
+      "level": "WARN",
+      "area": "board",
+      "msg": "app0: printed matter floating on a colour. With an image model it is pasted on a photographed wall or lies on a photographed surface (.pasted, references/image.md)."
+    },
+    {
+      "level": "WARN",
+      "area": "imagery",
+      "msg": "9 shots written; a full board needs ten (references/image.md, The pictures a board needs)."
+    }
+  ]
+}

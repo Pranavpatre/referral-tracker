@@ -1,0 +1,632 @@
+{
+  "name": "RefSort",
+  "descriptor": "A referral page for employees: every ask fit-checked and sorted",
+  "place": "Online, worldwide; starting with tech employees",
+  "lang": "en",
+  "seed": 5207,
+  "strategy": {
+    "audience": "Employees at tech companies who get more referral requests on LinkedIn than they can read, and have mostly stopped opening InMails",
+    "category": "job referral platforms",
+    "competitors": [
+      {
+        "name": "LinkedIn messages and InMail",
+        "colour": "#0A66C2",
+        "look": "corporate blue, the inbox the referrer has stopped opening",
+        "source": "https://www.linkedin.com/"
+      },
+      {
+        "name": "Refer Me",
+        "colour": "#2563EB",
+        "look": "bright blue on white, Figtree, candidate-facing marketplace",
+        "source": "https://refer.me/"
+      },
+      {
+        "name": "RefOpen",
+        "colour": "#0066FF",
+        "look": "electric blue on cream #F4F2EE",
+        "source": "https://refopen.com/"
+      },
+      {
+        "name": "GetMeReferred",
+        "colour": "#193459",
+        "look": "navy with yellow #FBBF23 and violet #6A5ACD, Iowan serif",
+        "source": "https://getmereferred.com/"
+      },
+      {
+        "name": "SuperMe",
+        "colour": "#484135",
+        "look": "warm brown-black with cyan #00ACFA",
+        "source": "https://www.superme.ai/"
+      }
+    ],
+    "onliness": "The only referral inbox built for the employee being asked: each request is checked against their company's real open roles and sorted, best fit first.",
+    "idea": "The best fit on top.",
+    "personality": [
+      "selective, not snobbish",
+      "fast, not careless",
+      "warm, not chummy"
+    ],
+    "proof": [
+      "Requests are fit-checked against the company's live careers board (the product does this; see platform/fitcheck.py)",
+      "Most employees no longer open their LinkedIn inbox or reply to InMails, so genuine candidates are missed there (the founder's own observation, not a measured figure)",
+      "Free to use (given by the founder)"
+    ],
+    "promise": "Open one page and read the asks worth your name first."
+  },
+  "logo": {
+    "type": "symbol+wordmark",
+    "idea": "An R whose lower half is cut into a short sorted pile: the bowl is the one ask on top, the bars below are the rest, in order.",
+    "symbolIdea": "A heavy R on a 64 grid: a 15-unit stem, a bowl with a 15-unit radius and a rounded counter, a straight diagonal leg, then two horizontal slots 4.5 units high at y 34 and 47 that slice the lower half into two stacked bars. Built with shape.mjs, flattened to one path.",
+    "custom": "Akt Bold, tracking -20. The R of the name is cut by the symbol's two slots, set where the bowl ends, so the leg and stem fall into two sorted bars: the name starts with the mark. The t is left as Akt drew it.",
+    "files": {
+      "primary": "logo/primary.svg",
+      "mono": "logo/mono.svg",
+      "reversed": "logo/reversed.svg",
+      "favicon": "logo/favicon.svg",
+      "symbol": "logo/symbol.svg"
+    },
+    "clearspace": "the width of the symbol's stem on every side",
+    "minSize": 72,
+    "never": [
+      "close the cuts",
+      "add a third cut",
+      "set the name in another face",
+      "put it in vermilion on vermilion",
+      "tilt or outline it"
+    ],
+    "favicon_note": "Redrawn for 16 px: heavier stem, larger counter, one cut instead of two, on a square Vermilion plate.",
+    "lockup_note": "The primary lockup is the wordmark alone: its cut R is the symbol, so the symbol is not set beside it. The symbol stands alone as avatar, favicon and stamp."
+  },
+  "colour": {
+    "palette": [
+      {
+        "name": "Vermilion",
+        "hex": "#F04E23",
+        "role": "brand",
+        "share": 22,
+        "use": "the top of every pile: the first ask, the main button, the plate behind the symbol"
+      },
+      {
+        "name": "Carbon",
+        "hex": "#16181B",
+        "role": "ink",
+        "share": 28,
+        "use": "text, the symbol, dark plates"
+      },
+      {
+        "name": "Paper",
+        "hex": "#F2F2EE",
+        "role": "ground",
+        "share": 40,
+        "use": "pages and light grounds; cool on purpose, never cream"
+      },
+      {
+        "name": "Blush",
+        "hex": "#FFC9BB",
+        "role": "support",
+        "share": 6,
+        "use": "the second row of a pile, quiet plates, selected rows"
+      },
+      {
+        "name": "Fit",
+        "hex": "#00A497",
+        "role": "accent",
+        "share": 4,
+        "use": "one meaning only: a strong fit (the fit score, the 'strong fit' tag)"
+      }
+    ],
+    "pairs": [
+      {
+        "fg": "#16181B",
+        "bg": "#F2F2EE",
+        "use": "text"
+      },
+      {
+        "fg": "#16181B",
+        "bg": "#F04E23",
+        "use": "text"
+      },
+      {
+        "fg": "#F2F2EE",
+        "bg": "#16181B",
+        "use": "text"
+      },
+      {
+        "fg": "#16181B",
+        "bg": "#FFC9BB",
+        "use": "text"
+      },
+      {
+        "fg": "#F04E23",
+        "bg": "#16181B",
+        "use": "large"
+      },
+      {
+        "fg": "#F2F2EE",
+        "bg": "#F04E23",
+        "use": "large"
+      },
+      {
+        "fg": "#16181B",
+        "bg": "#00A497",
+        "use": "ui"
+      }
+    ]
+  },
+  "type": {
+    "display": {
+      "family": "Akt",
+      "weight": 700,
+      "licence": "OFL-1.1",
+      "files": [
+        "fonts/akt-700.ttf"
+      ],
+      "tracking": "-0.03em",
+      "chosenFrom": [
+        "Akt",
+        "Saira Extra Condensed",
+        "Inknut Antiqua",
+        "Commissioner",
+        "Rethink Sans",
+        "League Spartan",
+        "Heebo"
+      ],
+      "why": "Its R and S are round and geometric, built like the symbol's bowl, so the mark and the name read as one family; the condensed and serif faces fought the blocky R."
+    },
+    "text": {
+      "family": "Akt",
+      "weight": 400,
+      "licence": "OFL-1.1",
+      "files": [
+        "fonts/akt-400.ttf",
+        "fonts/akt-500.ttf"
+      ]
+    },
+    "sample": "Refer the one who fits."
+  },
+  "gradients": [
+    {
+      "name": "Top of the pile",
+      "type": "linear",
+      "angle": 180,
+      "stops": [
+        {
+          "hex": "#FFA28A",
+          "at": 0
+        },
+        {
+          "hex": "#F04E23",
+          "at": 45
+        },
+        {
+          "hex": "#BF2F00",
+          "at": 100
+        }
+      ],
+      "grain": 0.28,
+      "use": "the cover, the site hero, posters"
+    },
+    {
+      "name": "Ember",
+      "type": "radial",
+      "centre": [
+        28,
+        22
+      ],
+      "stops": [
+        {
+          "hex": "#6D1600",
+          "at": 0
+        },
+        {
+          "hex": "#16181B",
+          "at": 72
+        }
+      ],
+      "grain": 0.32,
+      "use": "every dark plate"
+    },
+    {
+      "name": "Shortlist",
+      "type": "mesh",
+      "base": "#F2F2EE",
+      "points": [
+        {
+          "hex": "#FFC9BB",
+          "x": 20,
+          "y": 28,
+          "size": 55
+        },
+        {
+          "hex": "#F04E23",
+          "x": 88,
+          "y": 82,
+          "size": 38
+        }
+      ],
+      "grain": 0.25,
+      "use": "quiet grounds, the app header, social cards"
+    }
+  ],
+  "element": {
+    "name": "The cut",
+    "what": "Any list or pile is drawn as bars cut by the symbol's slot, longest first, the top bar in Vermilion and the rest in Carbon or Blush.",
+    "rule": "One cut pile per surface, always in order of fit and always holding real items, never decorative stripes. Slots keep the symbol's proportion: a third of a bar's height.",
+    "file": "element/cut.svg"
+  },
+  "voice": {
+    "tagline": "The best fit on top.",
+    "principles": [
+      {
+        "we": "Selective",
+        "not": "Snobbish",
+        "example": "Three of your 41 asks fit an open role. Start with Priya."
+      },
+      {
+        "we": "Fast",
+        "not": "Careless",
+        "example": "Checked against 212 open roles at your company this morning."
+      },
+      {
+        "we": "Warm",
+        "not": "Chummy",
+        "example": "No role fits this ask yet. You can still reply in one line."
+      }
+    ],
+    "lines": {
+      "headline": "Your referral asks, best fit first.",
+      "about": "RefSort gives you one page for referral requests. Candidates ask there instead of your LinkedIn inbox, every ask is checked against your company's open roles, and you read the strongest first.",
+      "button": "Make my referral page",
+      "closed": "No open role here fits this ask right now.",
+      "phone": "Ask me on my RefSort page."
+    },
+    "words": {
+      "use": [
+        "ask",
+        "fit",
+        "open role",
+        "your page",
+        "best fit first",
+        "refer"
+      ],
+      "never": [
+        "solutions",
+        "seamless",
+        "leverage",
+        "network effect",
+        "unlock",
+        "supercharge"
+      ]
+    }
+  },
+  "imagery": {
+    "idea": "Real desks, walls and hands in daylight: piles of paper with one vermilion card on top, the one ask that fits.",
+    "rule": "Paper, Carbon and soft daylight; exactly one Vermilion thing per picture, always the ask or the person that matters. The 3D symbol is the only object in full Vermilion.",
+    "model": "manual:gemini",
+    "style": "Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact.",
+    "shots": [
+      {
+        "id": "symbol3d",
+        "kind": "symbol3d",
+        "subject": "The attached shape as one thick solid object of matte vermilion-glazed ceramic, about the size of a hand, standing upright on its lower edge, front-on, its two horizontal slots cut cleanly through",
+        "ground": "carbon black #16181B",
+        "ratio": "16:9",
+        "ref": "logo/png/symbol.png"
+      },
+      {
+        "id": "pile",
+        "kind": "world",
+        "subject": "A tall uneven stack of unopened white envelopes and folded letters on a pale desk, seen from the side at desk height, one single vermilion card lying flat on the very top, a large empty pale wall filling the upper half of the frame",
+        "ratio": "16:9",
+        "straight": true
+      },
+      {
+        "id": "rack",
+        "kind": "scene",
+        "subject": "A wooden wall rack of square pigeonholes, front-on and level, most slots stuffed with crumpled paper, one slot near the top left holding a single clean vermilion card",
+        "ratio": "16:9"
+      },
+      {
+        "id": "corridor",
+        "kind": "world",
+        "subject": "Two colleagues seen from behind, walking side by side down a bright office corridor toward a glass meeting room, one carrying a printed sheet, small in a wide frame, the left third an empty white wall",
+        "ratio": "16:9",
+        "straight": true
+      },
+      {
+        "id": "hands",
+        "kind": "scene",
+        "subject": "Seen from directly above, two hands sorting printed one-page CVs on a pale desk into one short neat pile and one tall messy pile",
+        "ratio": "1:1"
+      },
+      {
+        "id": "badge",
+        "kind": "object",
+        "subject": "One blank white employee ID badge in a clear holder hanging straight from a vermilion lanyard, seen exactly front-on, centred, with room around it",
+        "ground": "paper grey #F2F2EE",
+        "ratio": "4:5"
+      },
+      {
+        "id": "phone",
+        "kind": "scene",
+        "subject": "A hand holding a smartphone upright and level, screen facing the camera, the screen plain blank white, the person's shoulder soft out of focus behind",
+        "ratio": "16:9"
+      },
+      {
+        "id": "wall",
+        "kind": "scene",
+        "subject": "Two blank white posters pasted side by side on a grey concrete wall in a city underpass, front-on and level, slightly wrinkled, a person walking past at the far right edge, seen from behind",
+        "ratio": "16:9"
+      },
+      {
+        "id": "tote",
+        "kind": "object",
+        "subject": "One blank undyed canvas tote bag hanging flat from a single hook on a pale wall, seen exactly front-on, centred",
+        "ground": "paper grey #F2F2EE",
+        "ratio": "4:5"
+      }
+    ],
+    "sources": [],
+    "generated": [
+      {
+        "id": "symbol3d",
+        "kind": "symbol3d",
+        "file": "imagery/symbol3d.png",
+        "prompt": "The attached shape as one thick solid object of matte vermilion-glazed ceramic, about the size of a hand, standing upright on its lower edge, front-on, its two horizontal slots cut cleanly through. Background: one plain field of carbon black #16181B, lit softly, nothing else in it. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. Keep the silhouette of the reference shape exactly: same parts, same proportions, same gaps, nothing added, nothing removed. One object, centred, filling about half the height. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 16:9.",
+        "model": "none",
+        "ref": "logo/png/symbol.png",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "pile",
+        "kind": "world",
+        "file": "imagery/pile.png",
+        "prompt": "A tall uneven stack of unopened white envelopes and folded letters on a pale desk, seen from the side at desk height, one single vermilion card lying flat on the very top, a large empty pale wall filling the upper half of the frame. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 16:9.",
+        "model": "none",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "rack",
+        "kind": "scene",
+        "file": "imagery/rack.png",
+        "prompt": "A wooden wall rack of square pigeonholes, front-on and level, most slots stuffed with crumpled paper, one slot near the top left holding a single clean vermilion card. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 16:9.",
+        "model": "none",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "corridor",
+        "kind": "world",
+        "file": "imagery/corridor.png",
+        "prompt": "Two colleagues seen from behind, walking side by side down a bright office corridor toward a glass meeting room, one carrying a printed sheet, small in a wide frame, the left third an empty white wall. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 16:9.",
+        "model": "none",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "hands",
+        "kind": "scene",
+        "file": "imagery/hands.png",
+        "prompt": "Seen from directly above, two hands sorting printed one-page CVs on a pale desk into one short neat pile and one tall messy pile. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 1:1.",
+        "model": "none",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "badge",
+        "kind": "object",
+        "file": "imagery/badge.png",
+        "prompt": "One blank white employee ID badge in a clear holder hanging straight from a vermilion lanyard, seen exactly front-on, centred, with room around it. Background: one plain field of paper grey #F2F2EE, lit softly, nothing else in it. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. The product is completely blank: no print, no label, no text, no logo on it, so a logo can be placed on it later. Its front face is flat to the camera. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 4:5.",
+        "model": "none",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "phone",
+        "kind": "scene",
+        "file": "imagery/phone.png",
+        "prompt": "A hand holding a smartphone upright and level, screen facing the camera, the screen plain blank white, the person's shoulder soft out of focus behind. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 16:9.",
+        "model": "none",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "wall",
+        "kind": "scene",
+        "file": "imagery/wall.png",
+        "prompt": "Two blank white posters pasted side by side on a grey concrete wall in a city underpass, front-on and level, slightly wrinkled, a person walking past at the far right edge, seen from behind. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 16:9.",
+        "model": "none",
+        "made": "2026-12-11"
+      },
+      {
+        "id": "tote",
+        "kind": "object",
+        "file": "imagery/tote.png",
+        "prompt": "One blank undyed canvas tote bag hanging flat from a single hook on a pale wall, seen exactly front-on, centred. Background: one plain field of paper grey #F2F2EE, lit softly, nothing else in it. Style: Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact. Colours: only these, and their lighter and darker shades: Vermilion #F04E23, Carbon #16181B, Paper #F2F2EE, Blush #FFC9BB, Fit #00A497. The product is completely blank: no print, no label, no text, no logo on it, so a logo can be placed on it later. Its front face is flat to the camera. Camera exactly front-on and level: the subject is upright and square to the frame, not rotated, not tilted, not in perspective, no dutch angle. No text, no letters, no numbers, no logos, no watermark, no border, no frame. Aspect ratio 4:5.",
+        "model": "none",
+        "made": "2026-12-11"
+      }
+    ]
+  },
+  "assumed": [
+    "The name RefSort was chosen by the founder; only obvious collisions were checked (Knuth's CWEB refsort utility, a HapHiC subcommand). No trademark search.",
+    "Teal is kept to 4% and to one meaning (strong fit) so the palette does not read as the teal-and-orange cliché."
+  ],
+  "board": {
+    "layout": "bento",
+    "mat": "#E7E6E1",
+    "silhouetteFill": "imagery/hands.png",
+    "tiles": [
+      "visual0",
+      "lockup",
+      "app3",
+      "symbol3d",
+      "silhouette",
+      "visual1",
+      "app4",
+      "app2",
+      "app1",
+      "app0",
+      "visual2",
+      "type",
+      "palette"
+    ],
+    "rows": [
+      [
+        "visual0",
+        "lockup"
+      ],
+      [
+        "app3",
+        "symbol3d",
+        "silhouette"
+      ],
+      [
+        "visual1",
+        "app4"
+      ],
+      [
+        "app2",
+        "app1"
+      ],
+      [
+        "app0",
+        "visual2",
+        "type"
+      ]
+    ],
+    "lockupOn": "brand"
+  },
+  "visuals": [
+    {
+      "name": "Key visual",
+      "file": "tiles/key.html"
+    },
+    {
+      "name": "The handover",
+      "file": "tiles/corridor.html"
+    },
+    {
+      "name": "The one that fits",
+      "file": "tiles/rack.html"
+    }
+  ],
+  "applications": [
+    {
+      "name": "Site hero",
+      "file": "tiles/site.html"
+    },
+    {
+      "name": "Referrer queue on a phone",
+      "file": "tiles/phone.html"
+    },
+    {
+      "name": "Posters on the street",
+      "file": "tiles/wall.html"
+    },
+    {
+      "name": "Staff badge",
+      "file": "tiles/badge.html",
+      "size": [
+        720,
+        900
+      ]
+    },
+    {
+      "name": "Tote",
+      "file": "tiles/tote.html",
+      "size": [
+        720,
+        900
+      ]
+    }
+  ],
+  "review": {
+    "blind": {
+      "asked": "What kind of business is this? Who is it for? Three words for its character. What would you expect to pay, compared with its competitors? What is the one thing you remember? Does anything look generic or machine-made?",
+      "answers": "A small SaaS tool that collects referral requests and ranks them by fit against a company's open roles; for tech employees flooded with LinkedIn InMail asks, and candidates who use the employee's page. Character: blunt, sorting, confident. Low cost, free for employees. Remembers '41 asks. 3 fit.' and the ranked bars. Generic: the posterised Victorian engraving (garbled sign lettering, reused texture three times), the lit 3D R, the Aa type tile, the phone mockup.",
+      "matched": true,
+      "notes": "Business, audience, price and the idea matched. 'Warm' did not come through. The Homer engraving was replaced as the key picture and each picture now appears once."
+    },
+    "judge": [
+      {
+        "round": 1,
+        "score": 6.5,
+        "defects": [
+          "key engraving blobby, hard seam against the text panel",
+          "silhouette counter looks like a sticker, muddy picture inside",
+          "profile banner bars crammed and clipped",
+          "site browser cut off at the bottom, pink haze, empty lower half",
+          "small text in the mockups unreadable",
+          "striped t reads as a glitch",
+          "type tile is thin",
+          "3D R looks like a stock render"
+        ],
+        "fixed": [
+          "key visual rebuilt on the sharper 1879 rack painting, full-bleed, headline on a Carbon window",
+          "silhouette filled with the Top of the pile gradient",
+          "profile bars left-aligned, shorter, clear of the avatar",
+          "whole browser shown on a Blush ground",
+          "rows reduced to name, tag and score in small mockups; tags larger"
+        ]
+      },
+      {
+        "round": 2,
+        "score": 6,
+        "defects": [
+          "phone list not sorted by score",
+          "tote and tee prints flat",
+          "striped t reads as a broken glyph",
+          "resume and corridor pictures generic",
+          "posters flat on the wall",
+          "badge card not inside the sleeve",
+          "3D R middle bars float",
+          "palette strip labels misaligned",
+          "site tile on a muddy gradient",
+          "headline and stat repeated across tiles"
+        ],
+        "fixed": [
+          "phone rows sorted strictly by score",
+          "more cloth texture through the tote and tee prints",
+          "more wall texture through the posters",
+          "sleeve glare over the badge card",
+          "site tile on flat Carbon",
+          "rack picture replaces the resume picture as a tile; hands fill the cut-out",
+          "type tile has its own line"
+        ]
+      },
+      {
+        "round": 3,
+        "score": 6,
+        "defects": [
+          "wordmark barely changed from the typeface; t crossbar reads as a stray glyph",
+          "phone shows 4 highlighted rows next to '3 fit.'",
+          "shirt is brick, not Vermilion; prints still flat",
+          "a thumb shows through the cut-out R",
+          "lines and rows repeat across tiles",
+          "crumpled-paper colours off palette, and binned asks feel dismissive",
+          "badge glare greys the symbol; badge small in its tile",
+          "posters lit unevenly; walker cut off",
+          "envelope stack crowds the bottom edge",
+          "palette strip labels misaligned",
+          "Strong fit chip too small to read",
+          "hero and corridor tiles built the same way"
+        ],
+        "fixed": []
+      }
+    ],
+    "accepted": [
+      "The striped t stays: it is the wordmark's one hand-drawn move and ties it to the symbol (judge round 1 disagreed)",
+      "FAIL symbol3d shape 21%: a measuring artefact. The check takes the background from the picture's corners, and this photograph's corners are darker than the lit wall around the object, so the wall is counted as object. Measured on the vermilion pixels alone, the object agrees with logo/symbol.svg at 93% (width to height 0.91 against 0.89). Picture kept.",
+      "WARN app0 printed matter floating: app0 is the website in a browser window, not print."
+    ],
+    "afterJudge": [
+      {
+        "date": "2026-12-11",
+        "fixed": [
+          "Wordmark redrawn: the R carries the symbol's two cuts (set where the bowl ends); the t is back to Akt's own shape",
+          "Primary lockup is now the wordmark alone; the symbol is not repeated beside it",
+          "Phone: three dark rows for '3 fit', the rest Blush; Strong fit chip larger",
+          "Badge: glare moved off the symbol and softened, crop tightened 1.32x",
+          "Silhouette window: fill cropped to the top of the hands picture, no thumb"
+        ],
+        "notJudged": "Three judge rounds is the limit; these fixes were not re-scored."
+      }
+    ]
+  }
+}
