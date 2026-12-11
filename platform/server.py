@@ -757,7 +757,7 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
             return self.dashboard(err=str(ex))
         new, updated = self.save_asks(u, "linkedin", asks)
         self.dashboard(msg=f"Read {info['conversations']} LinkedIn conversations: {len(asks)} mention a referral. "
-                           (f"{new} new, {updated} updated. Fit checks are running." if new or updated else "All of them were already here."))
+                           + (f"{new} new, {updated} updated. Fit checks are running." if new or updated else "All of them were already here."))
 
     def import_gmail(self, f):
         u = self.need_user(f, referrer=True)
