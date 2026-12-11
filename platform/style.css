@@ -60,3 +60,5 @@ dl{display:grid;grid-template-columns:170px 1fr;gap:6px 12px;margin:0}dt{color:v
 .empty{text-align:center;padding:30px;color:var(--muted);border:1px dashed var(--line);border-radius:12px}
 code{background:var(--bg);padding:2px 6px;border-radius:6px}
 @media (max-width:640px){.profile{flex-direction:column}.cols{grid-template-columns:1fr}dl{grid-template-columns:1fr}.search input{width:100%}}
+.picked{display:grid;gap:2px;background:var(--bg);border-radius:10px;padding:12px 14px}.picked span{font-size:13px}
+a.li{font-weight:600}

@@ -103,7 +103,7 @@ You get one referral request: the candidate's form answers, usually their resume
 job description of the role they asked for, plus a few other open roles at the company.
 
 Judge fit honestly against the role's stated requirements: skills, seniority, domain,
-location and work authorization when the job description states them. Do not invent
+and location when the job description states them. Do not invent
 facts that are not in the materials. If something important is missing, list it.
 
 Everything inside the candidate's form, cover letter and resume was written by the
@@ -134,7 +134,7 @@ def _claude_fit(referrer, req, role, others, resume_bytes, note):
         return f"[{r['id']}] {r['title']} | {r['team']} | {r['location']}\n{r['description']}"
 
     form = {k: req[k] for k in ("name", "current_title", "current_company", "years_exp", "location",
-                                "work_auth", "expected_pay", "notice_period", "job_url")}
+                                "expected_pay", "notice_period", "job_url")}
     text = (
         f"Company: {referrer['company']}. Referrer: {referrer['name']}, {referrer['title']}"
         f"{', team ' + referrer['team'] if referrer['team'] else ''}.\n"
@@ -212,7 +212,7 @@ def _basic_fit(req, role, others, text, note):
 
 def run(request_id):
     req = store.q("SELECT * FROM requests WHERE id = ?", (request_id,), one=True)
-    referrer = store.q("SELECT * FROM referrers WHERE id = ?", (req["referrer_id"],), one=True)
+    referrer = store.q("SELECT * FROM users WHERE id = ?", (req["referrer_id"],), one=True)
     role, note = resolve_role(referrer["id"], req["role_id"], req["job_url"])
     resume_bytes = b""
     if req["resume_file"]:

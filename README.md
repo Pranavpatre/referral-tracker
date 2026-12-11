@@ -80,10 +80,12 @@ Each time you download a new export, it shows only conversations you haven't rev
 
 `platform/` is a small web app (working name **Referly**) that changes where requests come in. Instead of digging through messages, you share a page:
 
-- **Your page, `/@yourname`.** It shows your company, title, team, a short bio, who you can refer, and your company's open roles, loaded from its careers board.
-- **People apply for a referral there, like a job application.** They pick a role or paste a job link, then add a resume (PDF), a cover letter, expected pay, work authorization, notice period and similar details.
+- **Everyone signs in and creates a profile first.** The profile has your name, a required LinkedIn profile link, your title, company, location and experience.
+- **Referrers get a page, `/@yourname`.** Tick "I can refer people to my company" in your profile. Your page shows your profile, a link to your LinkedIn, who you can refer, and your company's open roles, loaded from its careers board.
+- **Candidates ask from that page, like a job application.** Clicking a listed role fixes the role, so you don't paste a job link. For a role found elsewhere, use the main button and paste the link. The form fills itself from your profile; you add a resume (PDF), a cover letter, expected pay and notice period.
 - **Every request gets an automatic fit check.** It covers the role they asked for, strengths, gaps and missing information, and suggests better-fitting open roles. If they pasted a job link, it checks whether that role is still open.
-- **You work through them on a dashboard.** Filter by status or verdict, download the resume, mark someone referred or declined, and keep private notes. The app never contacts the candidate.
+- **Referrers work through requests on a dashboard.** Filter by status or verdict, download the resume, mark someone referred or declined, and keep private notes.
+- **Candidates follow their requests under "My requests".** They see only the status (Sent, In review, Referred, Not referred), never the fit check or your notes. The app never messages anyone.
 
 Run it locally (Python 3.10+, no packages needed):
 
@@ -91,7 +93,7 @@ Run it locally (Python 3.10+, no packages needed):
 cd platform && python3 server.py
 ```
 
-Then open http://127.0.0.1:8787, create your page and load your roles. Data is kept in `~/.referral-platform/`; set `REFERRAL_PLATFORM_HOME` to use a different folder.
+Then open http://127.0.0.1:8787, sign up, and create your profile. Tick the referrals box to get your page and load your roles. Data is kept in `~/.referral-platform/`; set `REFERRAL_PLATFORM_HOME` to use a different folder.
 
 **Fit checks.** Without Claude, the app uses a rough keyword match and says so on every result. For a real assessment that reads the resume, install the SDK and sign in, then restart the server:
 
@@ -102,7 +104,7 @@ ant auth login   # or set ANTHROPIC_API_KEY
 
 The app treats resumes and cover letters as data and tells the model to ignore instructions inside them.
 
-**Prototype limits.** It runs only on your own machine: people elsewhere can't reach your page until it is hosted. It has no email verification or password reset, and it doesn't send you notifications.
+**Prototype limits.** It runs only on your own machine: people elsewhere can't reach your page until it is hosted. Sign-in is email and password only: there's no email verification, no password reset and no LinkedIn sign-in yet. It doesn't send notifications.
 
 ## Layout
 

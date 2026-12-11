@@ -16,19 +16,24 @@ def data_dir():
 
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS referrers (
+CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
-  handle TEXT UNIQUE NOT NULL,
   email TEXT UNIQUE NOT NULL,
   pw_hash TEXT NOT NULL,
   name TEXT NOT NULL,
+  linkedin_url TEXT DEFAULT '',
   title TEXT DEFAULT '',
   company TEXT DEFAULT '',
+  location TEXT DEFAULT '',
+  years_exp TEXT DEFAULT '',
+  profile_done INTEGER DEFAULT 0,
+  -- referrer side (only used when gives_referrals = 1)
+  gives_referrals INTEGER DEFAULT 0,
+  handle TEXT UNIQUE,
   team TEXT DEFAULT '',
   bio TEXT DEFAULT '',
-  linkedin_url TEXT DEFAULT '',
-  careers_url TEXT DEFAULT '',
   refer_for TEXT DEFAULT '',
+  careers_url TEXT DEFAULT '',
   accepting INTEGER DEFAULT 1,
   roles_fetched_at REAL,
   created_at REAL NOT NULL
@@ -42,6 +47,7 @@ CREATE TABLE IF NOT EXISTS roles (
 CREATE TABLE IF NOT EXISTS requests (
   id INTEGER PRIMARY KEY,
   referrer_id INTEGER NOT NULL,
+  candidate_id INTEGER NOT NULL,
   created_at REAL NOT NULL,
   name TEXT NOT NULL,
   email TEXT NOT NULL,
@@ -50,7 +56,6 @@ CREATE TABLE IF NOT EXISTS requests (
   current_company TEXT DEFAULT '',
   years_exp TEXT DEFAULT '',
   location TEXT DEFAULT '',
-  work_auth TEXT DEFAULT '',
   expected_pay TEXT DEFAULT '',
   notice_period TEXT DEFAULT '',
   job_url TEXT DEFAULT '',
@@ -81,7 +86,7 @@ _conn = None
 def db():
     global _conn
     if _conn is None:
-        _conn = sqlite3.connect(data_dir() / "platform.db", check_same_thread=False)
+        _conn = sqlite3.connect(data_dir() / "referly.db", check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
     return _conn
@@ -124,7 +129,7 @@ def new_session(referrer_id):
 def session(token):
     if not token:
         return None
-    return q("SELECT s.csrf, r.* FROM sessions s JOIN referrers r ON r.id = s.referrer_id "
+    return q("SELECT s.csrf, r.* FROM sessions s JOIN users r ON r.id = s.referrer_id "
              "WHERE s.token = ? AND s.expires > ?", (token, time.time()), one=True)
 
 
@@ -142,7 +147,7 @@ def save_roles(referrer_id, jobs):
             "INSERT OR REPLACE INTO roles VALUES (?,?,?,?,?,?,?)",
             [(referrer_id, j["id"], j.get("title", ""), j.get("team", ""), j.get("location", ""),
               j.get("url", ""), j.get("description", "")) for j in jobs])
-        c.execute("UPDATE referrers SET roles_fetched_at = ? WHERE id = ?", (time.time(), referrer_id))
+        c.execute("UPDATE users SET roles_fetched_at = ? WHERE id = ?", (time.time(), referrer_id))
         c.commit()
 
 
