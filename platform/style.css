@@ -244,3 +244,8 @@ dl{display:grid;grid-template-columns:160px 1fr;gap:10px 16px;margin:0}dt{color:
 .admin-table th{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600}
 .admin-table td:not(:first-child),.admin-table th:not(:first-child){text-align:right}
 @media (max-width:760px){.admin-tables{grid-template-columns:1fr}.admin-table.wide{display:block;overflow-x:auto}}
+
+/* work email */
+.work-note{background:#F04E231a;color:#7A1F00;border-radius:4px;padding:14px 18px;margin:0 0 22px;font-size:15px;line-height:1.55}
+.work-note form.inline{display:inline}.work-note .link{color:var(--link)}
+.badge-card .verified{color:#00564F;font-size:14px;font-weight:600;margin:-4px 0 10px}

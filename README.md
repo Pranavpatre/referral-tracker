@@ -125,7 +125,7 @@ The app asks only for read-only Gmail access, searches the last 6 months for ema
 
 The app treats resumes, cover letters and imported messages as data and tells the model to ignore instructions inside them.
 
-**Accounts.** New sign-ups confirm their email before they can send asks or have their page listed; "Forgot your password?" emails a one-hour reset link. Without `SMTP_HOST` set, those emails are printed to the server log instead of sent. Referrers can block a candidate from an ask's page, and anyone can delete their account and every ask, resume and Gmail link tied to it from the bottom of their profile.
+**Accounts.** New sign-ups confirm their email before they can send asks or have their page listed; "Forgot your password?" emails a one-hour reset link. Without `SMTP_HOST` set, those emails are printed to the server log instead of sent. Referrers also confirm a work email (personal providers such as Gmail, Outlook and Yahoo are refused); their page stays hidden until they do, then shows a verified badge with the email's domain. Accounts in `ADMIN_EMAILS` are exempt. Candidates can use any email. Referrers can block a candidate from an ask's page, and anyone can delete their account and every ask, resume and Gmail link tied to it from the bottom of their profile.
 
 **Limits.** It doesn't send notifications, and there's no LinkedIn sign-in. It runs as one process with one SQLite file, which is plenty for a beta; rate limits are kept in memory, so run a single instance.
 

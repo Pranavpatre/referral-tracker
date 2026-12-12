@@ -112,7 +112,9 @@ def db():
                                  ("users", "email_verified", "INTEGER DEFAULT 1"),
                                  # Emails: referrers can turn off new-ask emails; candidates hear once when they're referred.
                                  ("users", "notify_asks", "INTEGER DEFAULT 1"),
-                                 ("requests", "referred_at", "REAL"), ("requests", "told_at", "REAL")):
+                                 ("requests", "referred_at", "REAL"), ("requests", "told_at", "REAL"),
+                                 # Referrers confirm a work email (not Gmail and the like) before their page goes live.
+                                 ("users", "work_email", "TEXT DEFAULT ''"), ("users", "work_verified", "INTEGER DEFAULT 0")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
@@ -172,6 +174,30 @@ def end_all_sessions(user_id, keep=None):
 
 def _h(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+# Personal email providers: a referrer must confirm an address at their employer, not one of these.
+PERSONAL_DOMAINS = set("""gmail.com googlemail.com yahoo.com ymail.com rocketmail.com outlook.com hotmail.com live.com msn.com
+icloud.com me.com mac.com aol.com proton.me protonmail.com pm.me zoho.com zohomail.com zohomail.in yandex.com yandex.ru
+mail.com gmx.com gmx.net gmx.de web.de rediffmail.com rediff.com qq.com 163.com 126.com tutanota.com tuta.io tutamail.com
+fastmail.com hey.com duck.com mail.ru inbox.com hushmail.com email.com usa.com""".split())
+PERSONAL_PREFIXES = ("gmail.", "yahoo.", "hotmail.", "outlook.", "live.", "aol.", "icloud.", "yandex.", "gmx.", "zoho")
+
+
+def email_domain(email):
+    return (email or "").rsplit("@", 1)[-1].strip().lower() if "@" in (email or "") else ""
+
+
+def personal_email(email):
+    d = email_domain(email)
+    return not d or d in PERSONAL_DOMAINS or d.startswith(PERSONAL_PREFIXES)
+
+
+def confirm_work_emails():
+    """Referrers whose confirmed sign-in email is already at a company domain need no second confirmation."""
+    for r in q("SELECT id, email FROM users WHERE email_verified = 1 AND work_verified = 0 AND work_email = ''"):
+        if not personal_email(r["email"]):
+            run("UPDATE users SET work_email = ?, work_verified = 1 WHERE id = ?", (r["email"].lower(), r["id"]))
 
 
 def new_token(user_id, kind, hours):
