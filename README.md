@@ -86,7 +86,7 @@ python3 tools/build_skill.py
 
 This writes `dist/referral-tracker/` and `dist/referral-tracker-skill.zip`: the same skill and scripts, renamed `referral-tracker`, with its own README and the license. Copy the folder into your agent's skills folder. It needs `python3` 3.8 or newer and an agent that can run shell commands; Gmail is optional.
 
-## Referral platform (prototype)
+## Referral platform
 
 `platform/` is a small web app called **RefSort** that changes where requests come in. Instead of digging through messages, you share a page:
 
@@ -121,11 +121,69 @@ ant auth login   # or set ANTHROPIC_API_KEY
 GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... python3 server.py
 ```
 
-The app asks only for read-only Gmail access, searches the last 6 months for emails that mention a referral, and keeps the access token in its local database. "Disconnect" on the dashboard deletes it.
+The app asks only for read-only Gmail access, searches the last 6 months for emails that mention a referral, and keeps the access token in its database, encrypted when `TOKEN_KEY` is set. "Disconnect" on the dashboard deletes it.
 
 The app treats resumes, cover letters and imported messages as data and tells the model to ignore instructions inside them.
 
-**Prototype limits.** It runs only on your own machine: people elsewhere can't reach your page until it is hosted. Sign-in is email and password only: there's no email verification, no password reset and no LinkedIn sign-in yet. It doesn't send notifications.
+**Accounts.** New sign-ups confirm their email before they can send asks or have their page listed; "Forgot your password?" emails a one-hour reset link. Without `SMTP_HOST` set, those emails are printed to the server log instead of sent. Referrers can block a candidate from an ask's page, and anyone can delete their account and every ask, resume and Gmail link tied to it from the bottom of their profile.
+
+**Limits.** It doesn't send notifications, and there's no LinkedIn sign-in. It runs as one process with one SQLite file, which is plenty for a beta; rate limits are kept in memory, so run a single instance.
+
+## Deploying the website
+
+The website is one Python process plus a SQLite file and a folder of resumes, so it needs **one small server with a disk that survives restarts**. Serverless hosts won't work.
+
+### Settings
+
+Set these as secrets on the host (`fly secrets set ...` or `/etc/refsort.env`), never in the repository. [deploy/refsort.env.example](deploy/refsort.env.example) lists them all.
+
+| Setting | What it does |
+|---|---|
+| `PUBLIC_URL` | The site's address, e.g. `https://refsort.app`. Used for share links, email links and the Gmail redirect. With `https://`, cookies are HTTPS-only and HSTS is on. |
+| `TRUST_PROXY=1` | Set when a proxy (Caddy, Fly) sits in front, so rate limits see the visitor's IP. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | Email for confirmation and password reset, through any SMTP provider (Postmark, Resend, Amazon SES). |
+| `ANTHROPIC_API_KEY` | Claude fit checks. Set a monthly spend limit in the Anthropic Console. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Gmail sync. Add `PUBLIC_URL/gmail/callback` as the redirect URI. Public use needs Google's app verification for the restricted Gmail scope; until then only test users you add can connect. |
+| `TOKEN_KEY` | Encrypts stored Gmail access (needs `pip install cryptography`, already in the image). Required for Gmail on a public site; without it Gmail stays off. Make one with `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Rotate with `TOKEN_KEY=new,old`, restart, then remove the old key. |
+| `CONTACT_EMAIL` | Shown as "Contact" in the footer. |
+| `REFERRAL_PLATFORM_HOME` | Where the database and resumes live (`/data` in the container). |
+
+### Option A: Fly.io
+
+```bash
+fly launch --no-deploy --copy-config     # edit app name, region and PUBLIC_URL in fly.toml first
+fly volumes create refsort_data --size 1
+fly secrets set SMTP_HOST=... SMTP_USER=... SMTP_PASSWORD=... MAIL_FROM="RefSort <hello@yourdomain>" ANTHROPIC_API_KEY=...
+fly deploy
+fly certs add yourdomain.com             # then point the domain at the app and update PUBLIC_URL
+```
+
+Keep one machine: the database is a file on its volume.
+
+### Option B: a plain Linux server
+
+On Ubuntu with Python 3.10+ and [Caddy](https://caddyserver.com) installed:
+
+1. Copy the repository to `/opt/refsort` and create a `refsort` user and `/var/lib/refsort` owned by it.
+2. Put your settings in `/etc/refsort.env` (`chmod 600`).
+3. Install [deploy/refsort.service](deploy/refsort.service) and start it with `sudo systemctl enable --now refsort`.
+4. Put your domain in [deploy/Caddyfile](deploy/Caddyfile), copy it to `/etc/caddy/Caddyfile` and reload Caddy. It gets the HTTPS certificate itself.
+5. Run `pip install anthropic cryptography` for Claude fit checks and encrypted Gmail access.
+
+Or run the same image as Fly does: `docker build -t refsort . && docker run -p 127.0.0.1:8787:8080 -v refsort-data:/data --env-file /etc/refsort.env refsort`.
+
+### Backups
+
+- **Database:** [Litestream](https://litestream.io) copies the SQLite file to S3, R2 or B2 continuously; see [deploy/litestream.yml](deploy/litestream.yml).
+- **Resumes:** they're files in `resumes/` next to the database, so Litestream doesn't cover them. Copy that folder to the same bucket on a schedule, for example nightly with `rclone sync`.
+
+Test a restore once before launch.
+
+### Before you open sign-ups
+
+- A privacy policy and terms: the site stores resumes and expected pay.
+- Email sending works from the real domain (SPF and DKIM set up with your provider).
+- `/healthz` is watched by an uptime monitor.
 
 ## Layout
 
@@ -145,7 +203,11 @@ platform/                         referral platform prototype (web app)
   imports.py                      LinkedIn export and Gmail import
   demo.py                         demo roles and asks for one account
   store.py                        SQLite storage
+  mailer.py                       confirmation and password-reset email (SMTP)
+  secretbox.py                    encryption for stored Gmail access (TOKEN_KEY)
   style.css
+Dockerfile, fly.toml              container and Fly.io config for the website
+deploy/                           Caddy, systemd, Litestream and settings examples
 ```
 
 ## License

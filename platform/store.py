@@ -71,6 +71,18 @@ CREATE TABLE IF NOT EXISTS requests (
   fit_json TEXT DEFAULT '',
   fit_engine TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,          -- 'verify' (confirm email) or 'reset' (new password)
+  expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blocks (
+  referrer_id INTEGER NOT NULL,
+  candidate_id INTEGER NOT NULL,
+  created_at REAL NOT NULL,
+  PRIMARY KEY (referrer_id, candidate_id)
+);
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   referrer_id INTEGER NOT NULL,
@@ -88,11 +100,16 @@ def db():
     if _conn is None:
         _conn = sqlite3.connect(data_dir() / "referly.db", check_same_thread=False)
         _conn.row_factory = sqlite3.Row
+        _conn.execute("PRAGMA journal_mode=WAL")  # safer with concurrent readers, and what Litestream backs up
+        _conn.execute("PRAGMA foreign_keys=ON")
+        _conn.execute("PRAGMA secure_delete=ON")  # overwrite deleted data (old tokens, deleted accounts) instead of leaving it in the file
         _conn.executescript(SCHEMA)
         # Columns added after the first release: asks brought in from LinkedIn or Gmail, and the Gmail link.
         for table, col, decl in (("requests", "source", "TEXT DEFAULT 'page'"), ("requests", "external_id", "TEXT DEFAULT ''"),
                                  ("users", "gmail_token", "TEXT DEFAULT ''"), ("users", "gmail_email", "TEXT DEFAULT ''"),
-                                 ("users", "synced_at", "REAL")):
+                                 ("users", "synced_at", "REAL"),
+                                 # Accounts made before email confirmation existed count as confirmed; new sign-ups set 0.
+                                 ("users", "email_verified", "INTEGER DEFAULT 1")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
@@ -142,6 +159,76 @@ def session(token):
 
 def end_session(token):
     run("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+def end_all_sessions(user_id, keep=None):
+    run("DELETE FROM sessions WHERE referrer_id = ? AND token != ?", (user_id, keep or ""))
+
+
+# --- one-time links (email confirmation, password reset); only a hash is stored ---
+
+def _h(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_token(user_id, kind, hours):
+    token = secrets.token_urlsafe(32)
+    run("DELETE FROM tokens WHERE user_id = ? AND kind = ?", (user_id, kind))
+    run("INSERT INTO tokens VALUES (?,?,?,?)", (_h(token), user_id, kind, time.time() + hours * 3600))
+    return token
+
+
+def use_token(token, kind):
+    """Return the user id for a valid token and spend it, or None."""
+    if not token:
+        return None
+    row = q("SELECT user_id FROM tokens WHERE token_hash = ? AND kind = ? AND expires > ?",
+            (_h(token), kind, time.time()), one=True)
+    if row:
+        run("DELETE FROM tokens WHERE token_hash = ?", (_h(token),))
+        return row["user_id"]
+    return None
+
+
+# --- encrypted secrets ---
+
+def reseal_secrets():
+    """Encrypt Gmail tokens stored before TOKEN_KEY was set, or re-encrypt them after a key rotation."""
+    import secretbox
+    n = 0
+    for r in q("SELECT id, gmail_token FROM users WHERE gmail_token != ''"):
+        if secretbox.needs_resealing(r["gmail_token"]):
+            try:
+                run("UPDATE users SET gmail_token = ? WHERE id = ?", (secretbox.reseal(r["gmail_token"]), r["id"]))
+                n += 1
+            except ValueError:  # can't open it with these keys: leave it; that person reconnects Gmail
+                pass
+    if n:  # rewrite the file so no old copy survives in the write-ahead log or free pages
+        with _lock:
+            db().execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            db().execute("VACUUM")
+    return n
+
+
+# --- deleting an account and everything tied to it ---
+
+def delete_user(user_id):
+    """Remove the account, its sessions and links, its page's roles, every ask sent to or by it, and their resumes."""
+    files = [r["resume_file"] for r in q("SELECT resume_file FROM requests WHERE (referrer_id = ? OR candidate_id = ?) "
+                                          "AND resume_file != ''", (user_id, user_id))]
+    with _lock:
+        c = db()
+        for sql in ("DELETE FROM requests WHERE referrer_id = ? OR candidate_id = ?",
+                    "DELETE FROM blocks WHERE referrer_id = ? OR candidate_id = ?"):
+            c.execute(sql, (user_id, user_id))
+        for sql in ("DELETE FROM roles WHERE referrer_id = ?", "DELETE FROM sessions WHERE referrer_id = ?",
+                    "DELETE FROM tokens WHERE user_id = ?", "DELETE FROM users WHERE id = ?"):
+            c.execute(sql, (user_id,))
+        c.commit()
+    for f in files:
+        p = data_dir() / "resumes" / f
+        if p.parent == data_dir() / "resumes" and p.exists():
+            p.unlink()
 
 
 # --- roles ---

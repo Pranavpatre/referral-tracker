@@ -1,0 +1,9 @@
+# Continuous backup of the SQLite database to S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2).
+# Run alongside the server: litestream replicate -config deploy/litestream.yml
+# Restore onto a new server: litestream restore -config deploy/litestream.yml /var/lib/refsort/referly.db
+# Credentials come from LITESTREAM_ACCESS_KEY_ID and LITESTREAM_SECRET_ACCESS_KEY in the environment.
+dbs:
+  - path: /var/lib/refsort/referly.db   # /data/referly.db on Fly.io
+    replicas:
+      - url: s3://your-bucket/refsort
+        # endpoint: https://<account-id>.r2.cloudflarestorage.com   # for Cloudflare R2

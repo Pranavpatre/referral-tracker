@@ -5,3 +5,6 @@ __pycache__/
 dist/
 refsort-brand/.work/
 platform/.demo-account
+.env
+*.env
+!deploy/refsort.env.example
