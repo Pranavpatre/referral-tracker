@@ -24,7 +24,7 @@ import store
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "referrals" / "scripts"))
 from tracker import WEIGHTS, apply_rubric  # noqa: E402
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-sonnet-5-5"  # about half the cost of Opus per fit check
 STOP = set("""a an and are as at be by for from has have i in is it of on or our that the this to
 we will with you your their they them who what when where which while within role team work
 working experience years year job company position about all also can more new not other
