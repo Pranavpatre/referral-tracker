@@ -109,7 +109,10 @@ def db():
                                  ("users", "gmail_token", "TEXT DEFAULT ''"), ("users", "gmail_email", "TEXT DEFAULT ''"),
                                  ("users", "synced_at", "REAL"),
                                  # Accounts made before email confirmation existed count as confirmed; new sign-ups set 0.
-                                 ("users", "email_verified", "INTEGER DEFAULT 1")):
+                                 ("users", "email_verified", "INTEGER DEFAULT 1"),
+                                 # Emails: referrers can turn off new-ask emails; candidates hear once when they're referred.
+                                 ("users", "notify_asks", "INTEGER DEFAULT 1"),
+                                 ("requests", "referred_at", "REAL"), ("requests", "told_at", "REAL")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()

@@ -226,3 +226,21 @@ dl{display:grid;grid-template-columns:160px 1fr;gap:10px 16px;margin:0}dt{color:
 .kit-why{margin-top:26px;max-width:680px}
 @media (max-width:760px){.kit-card{grid-template-columns:1fr;padding:20px}.how{grid-template-columns:1fr}.copy{flex-direction:column}.copy .btn{width:100%}.share .kit-link{margin-left:0}}
 .check-email .actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:22px}.check-email .actions form{margin:0}
+
+/* referred acknowledgment */
+.referred-form{display:grid;gap:8px;margin:0 0 22px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.referred-form .btn{justify-self:start}.referred-form small{color:var(--muted);font-size:13px;line-height:1.5}
+.referred-done{margin:0 0 22px;padding:14px 16px;border-radius:4px;background:#00A4971a;color:#00564F;font-size:15px}
+.dash-head .toggle-form + .toggle-form{margin-top:8px}
+
+/* admin */
+.admin h1{margin-bottom:8px}.admin-group{margin-top:34px}.admin-group h2{font-size:20px;margin-bottom:12px}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:6px;padding:16px 18px}
+.stat b{display:block;font-size:32px;letter-spacing:-.04em;line-height:1.05}.stat span{color:var(--muted);font-size:14px}
+.admin-tables{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.admin-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:6px;font-size:15px}
+.admin-table th,.admin-table td{text-align:left;padding:9px 14px;border-bottom:1px solid var(--line)}
+.admin-table th{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600}
+.admin-table td:not(:first-child),.admin-table th:not(:first-child){text-align:right}
+@media (max-width:760px){.admin-tables{grid-template-columns:1fr}.admin-table.wide{display:block;overflow-x:auto}}
