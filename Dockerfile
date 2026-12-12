@@ -12,9 +12,10 @@ WORKDIR /app
 RUN pip install --no-cache-dir "anthropic>=0.40" "cryptography>=42" && useradd --create-home --uid 10001 refsort \
     && mkdir -p /data && chown refsort /data
 
-# The server imports the job-board fetcher from the skill, so both folders are copied.
+# The server uses the skill's job-board fetcher, scorer (tracker.py) and fit rubric, so those are copied too.
 COPY platform/ /app/platform/
 COPY skills/referrals/scripts/ /app/skills/referrals/scripts/
+COPY skills/referrals/references/ /app/skills/referrals/references/
 
 USER refsort
 VOLUME /data

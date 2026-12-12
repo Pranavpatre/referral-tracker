@@ -1,7 +1,8 @@
-# Only platform/ and skills/referrals/scripts/ go into the image. Never local data or secrets.
+# Only platform/ and the skill's scripts/ and references/ go into the image. Never local data or secrets.
 *
 !platform/
 !skills/referrals/scripts/
+!skills/referrals/references/
 platform/__pycache__/
 platform/.demo-account
 skills/referrals/scripts/__pycache__/

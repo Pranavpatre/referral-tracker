@@ -1163,12 +1163,16 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             alts = "".join(f'<li><b>{e(a["title"])}</b> · {e(a["fit"])}. {e(a["reason"])}</li>' for a in fit.get("alternatives", []))
             engine = ("Checked by Claude." if r["fit_engine"] == "claude" else
                       "Basic keyword match. Connect Claude for a real read of the resume (see README).")
+            # Rubric breakdown (fit checks from before the rubric have no "scores" or "flags": both stay optional).
+            rubric = (fitcheck._scores_line(fit["scores"]) + (f' · evidence for {fit["evidence_coverage"]}% of the weight'
+                      if fit.get("evidence_coverage") is not None else "")) if isinstance(fit.get("scores"), dict) else ""
             role_line = (f'<a href="{e(safe_url(role["url"]))}" target="_blank" rel="noopener">{e(role["title"])}</a> · {e(role["team"])} · {e(role["location"])}'
                          if role else f'<span class="error">{e(fit.get("role_note"))}</span>')
             fit_html = f"""<div class="meter {e(vd)}"><i style="width:{sc}%"></i></div>
 <p style="font-size:19px;max-width:760px">{e(fit.get("summary"))}</p><p><b>Role</b> {role_line}</p>
-<div class="three"><div><h4>Strengths</h4>{ul(fit.get("strengths"))}</div><div><h4>Gaps</h4>{ul(fit.get("gaps"))}</div>
-<div><h4>Missing</h4>{ul(fit.get("missing_info"))}</div></div>
+{f'<p class="muted small">{e(rubric)}</p>' if rubric else ""}
+<div class="three four"><div><h4>Strengths</h4>{ul(fit.get("strengths"))}</div><div><h4>Gaps</h4>{ul(fit.get("gaps"))}</div>
+<div><h4>Flags</h4>{ul(fit.get("flags"))}</div><div><h4>Missing</h4>{ul(fit.get("missing_info"))}</div></div>
 {f"<h4>Roles they may fit better</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>"""
         facts = [("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>' if r["email"] else ""),
                  ("LinkedIn", linkedin_link(r["linkedin_url"], r["linkedin_url"])),
