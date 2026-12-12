@@ -114,7 +114,7 @@ FOOTER = ('<a href="mailto:' + e(os.environ["CONTACT_EMAIL"]) + '">Contact</a>' 
           "RefSort" if PUBLIC_URL else "Local prototype · data stays on this machine")
 
 
-def page(title, body, user=None, refresh=None, here=""):
+def page(title, body, user=None, refresh=None, here="", bar=True):
     def a(href, text):
         return f'<a href="{href}"{" class=here" if href == here else ""}>{text}</a>'
     if user:
@@ -132,7 +132,7 @@ def page(title, body, user=None, refresh=None, here=""):
         nav = (a("/refer", "Refer") + a("/get-referred", "Get referred") + '<a href="/login">Log in</a>'
                '<a class="btn small" href="/signup">Sign up</a>')
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
-    if user and not user["email_verified"]:
+    if bar and user and not user["email_verified"]:
         nav_note = (f'<div class="verify-bar">Confirm your email: we sent a link to <b>{e(user["email"])}</b>. '
                     f'Until then you can\'t send asks, and your page stays hidden. '
                     f'<form method="post" action="/verify/resend" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
@@ -281,14 +281,18 @@ class App(BaseHTTPRequestHandler):
             fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8", "replace")).items()}
         return {k: v.strip() for k, v in fields.items()}, files
 
-    def need_user(self, f=None, profile=True, referrer=False):
-        """Signed-in user, with a finished profile unless profile=False. Sends the response itself if not."""
+    def need_user(self, f=None, profile=True, referrer=False, verified=True):
+        """Signed-in user with a confirmed email (unless verified=False) and a finished profile (unless
+        profile=False). Sends the response itself if not."""
         u = self.user()
         if not u:
             self.redirect("/login?next=" + urllib.parse.quote(self.path))
             return None
         if f is not None and not secrets.compare_digest(f.get("csrf", ""), u["csrf"]):
             self.send("Bad form token. Go back, reload and try again.", 403, "text/plain")
+            return None
+        if verified and not u["email_verified"]:
+            self.redirect("/check-email")
             return None
         if profile and not u["profile_done"]:
             self.redirect("/profile?next=" + urllib.parse.quote(self.path))
@@ -320,6 +324,8 @@ class App(BaseHTTPRequestHandler):
                 return self.auth_page(path[1:])
             if path == "/verify":
                 return self.verify()
+            if path == "/check-email":
+                return self.check_email()
             if path == "/forgot":
                 return self.forgot_page()
             if path == "/reset":
@@ -363,14 +369,14 @@ class App(BaseHTTPRequestHandler):
         if path == "/reset":
             return self.reset_submit(f)
         if path == "/logout":
-            if self.need_user(f, profile=False):
+            if self.need_user(f, profile=False, verified=False):
                 store.end_session(self.cookie_token())
                 self.redirect("/", session_cookie("", 0))
             return
         if path == "/profile":
             return self.profile_submit(f)
         if path == "/account/delete":
-            u = self.need_user(f, profile=False)
+            u = self.need_user(f, profile=False, verified=False)
             if not u:
                 return
             if limited("delete", u["id"], 5, 3600) or not store.check_pw(f.get("password", ""), u["pw_hash"]):
@@ -762,7 +768,9 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
             self.send_verify(r)
         token = store.new_session(r["id"])
-        if not r["profile_done"]:
+        if not r["email_verified"]:
+            to = "/check-email"
+        elif not r["profile_done"]:
             to = "/profile" + ("?next=" + urllib.parse.quote(nxt) if nxt else "")
         else:
             to = nxt or ("/dashboard" if r["gives_referrals"] else "/")
@@ -787,12 +795,34 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                        f'<p><a class="btn" href="{nxt if u else "/login"}">Continue</a></p></section>', u))
 
     def verify_resend(self, f):
-        u = self.need_user(f, profile=False)
+        u = self.need_user(f, profile=False, verified=False)
         if not u:
             return
-        if not u["email_verified"] and not limited("verify-resend", u["id"], 3, 3600):
-            self.send_verify(u)
-        self.redirect(safe_next(urllib.parse.urlsplit(self.headers.get("Referer", "")).path) or "/profile")
+        if u["email_verified"]:
+            return self.redirect("/profile")
+        if limited("verify-resend", u["id"], 3, 3600):
+            return self.redirect("/check-email?sent=limit")
+        self.send_verify(u)
+        self.redirect("/check-email?sent=1")
+
+    def check_email(self):
+        """Where new accounts wait until they click the link in their confirmation email."""
+        u = self.user()
+        if not u:
+            return self.redirect("/login")
+        if u["email_verified"]:
+            return self.redirect("/profile" if not u["profile_done"] else "/dashboard" if u["gives_referrals"] else "/get-referred")
+        sent = self.query().get("sent")
+        note = (flash("Sent. The new link replaces the old one.") if sent == "1" else
+                flash(err="You've asked for 3 emails this hour. Check your spam folder, or try again later.") if sent == "limit" else "")
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        body = f"""<section class="card narrow check-email"><span class="eyebrow">One more step</span>
+<h1>Check your email.</h1>{note}
+<p>We sent a link to <b>{e(u["email"])}</b>. Click it to confirm your email, then you can set up your profile and your referral page.</p>
+<p class="muted small">It can take a minute. Not there? Check your spam or promotions folder. The link works for 48 hours.</p>
+<div class="actions"><form method="post" action="/verify/resend">{csrf}<button class="btn dark">Send it again</button></form>
+<form method="post" action="/logout">{csrf}<button class="link">Wrong email? Log out and sign up again</button></form></div></section>"""
+        self.send(page("Check your email", body, u, bar=False))
 
     def forgot_page(self, msg="", err=""):
         self.send(page("Reset password", f'<section class="card narrow"><h1>Reset your password</h1>{flash(msg, err)}'
@@ -1051,12 +1081,10 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             return (f'<div class="copy"><textarea id="kit-{key}" rows="{rows}" spellcheck="false">{e(texts[key])}</textarea>'
                     f'<button type="button" class="btn dark small" data-copy="kit-{key}">{label}</button></div>')
 
-        hidden = ("" if u["email_verified"] else
-                  '<p class="flash error">Your page goes live once you confirm your email. Until then this link shows a "not found" page.</p>')
         body = f"""<section class="kit"><a class="back" href="/dashboard">← Requests to me</a>
 <span class="eyebrow">Reply kit</span><h1>Answer every referral DM with one link.</h1>
 <p class="lead muted">Don't read and answer each ask in LinkedIn. Send people to your page, where they add their resume and the role,
-and RefSort sorts them by fit. Edit any text below before you copy it.</p>{hidden}
+and RefSort sorts them by fit. Edit any text below before you copy it.</p>
 
 <div class="kit-card"><span class="step">1</span><div><h2>The reply</h2>
 <p class="muted">Paste this as your answer to a referral DM on LinkedIn.</p>{box("reply", 4)}

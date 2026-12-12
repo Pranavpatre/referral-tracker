@@ -7,7 +7,7 @@ primary_region = "sin"   # pick the region nearest your users: fly platform regi
   dockerfile = "Dockerfile"
 
 [env]
-  PUBLIC_URL = "https://refsort.fly.dev"   # change to your domain once it points here
+  PUBLIC_URL = "https://refsort.com"
   TRUST_PROXY = "1"
   PORT = "8080"
 

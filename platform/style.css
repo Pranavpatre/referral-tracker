@@ -225,3 +225,4 @@ dl{display:grid;grid-template-columns:160px 1fr;gap:10px 16px;margin:0}dt{color:
 .how.two{grid-template-columns:1fr}.how h3{font-size:16px;margin-bottom:6px}.how ol{margin:0;font-size:15px}
 .kit-why{margin-top:26px;max-width:680px}
 @media (max-width:760px){.kit-card{grid-template-columns:1fr;padding:20px}.how{grid-template-columns:1fr}.copy{flex-direction:column}.copy .btn{width:100%}.share .kit-link{margin-left:0}}
+.check-email .actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:22px}.check-email .actions form{margin:0}
