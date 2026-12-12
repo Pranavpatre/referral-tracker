@@ -1,0 +1,22 @@
+# systemd unit for a plain Linux server. Copy to /etc/systemd/system/refsort.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now refsort
+# Secrets go in /etc/refsort.env (chmod 600), never in this file or the repository.
+[Unit]
+Description=RefSort website
+After=network-online.target
+
+[Service]
+User=refsort
+WorkingDirectory=/opt/refsort
+EnvironmentFile=/etc/refsort.env
+Environment=REFERRAL_PLATFORM_HOME=/var/lib/refsort TRUST_PROXY=1 HOST=127.0.0.1 PORT=8787
+ExecStart=/usr/bin/python3 /opt/refsort/platform/server.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/refsort
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
