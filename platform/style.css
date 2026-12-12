@@ -211,3 +211,17 @@ dl{display:grid;grid-template-columns:160px 1fr;gap:10px 16px;margin:0}dt{color:
 .verify-bar form.inline{display:inline}.verify-bar .link{font-weight:700;text-decoration:underline}
 .link.danger{color:#B3261E}
 .btn.danger{background:#B3261E;color:#fff}.danger-zone h2{margin-top:4px}
+
+/* reply kit */
+.share .kit-link{margin-left:auto;font-weight:500}
+.kit{max-width:860px}.kit h1{max-width:720px}.kit .lead{font-size:18px;max-width:680px;margin-bottom:30px}
+.kit-card{display:grid;grid-template-columns:44px 1fr;gap:18px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:26px 28px;margin-bottom:18px}
+.kit-card .step{width:36px;height:36px;border-radius:4px;background:var(--vermilion);color:var(--carbon);font-weight:700;display:grid;place-items:center;font-size:18px}
+.kit-card h2{margin:4px 0 8px}.kit-card h4{margin:18px 0 8px}
+.kit-card ol{margin:12px 0;padding-left:22px;line-height:1.7}.kit-card ol li{margin-bottom:2px}
+.copy{display:flex;gap:10px;align-items:flex-start;margin:8px 0}
+.copy textarea{resize:vertical;font-size:15px;line-height:1.5;background:var(--surface)}.copy .btn{flex:none;min-width:96px;justify-content:center}
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:16px;border-top:1px solid var(--line);padding-top:16px}
+.how.two{grid-template-columns:1fr}.how h3{font-size:16px;margin-bottom:6px}.how ol{margin:0;font-size:15px}
+.kit-why{margin-top:26px;max-width:680px}
+@media (max-width:760px){.kit-card{grid-template-columns:1fr;padding:20px}.how{grid-template-columns:1fr}.copy{flex-direction:column}.copy .btn{width:100%}.share .kit-link{margin-left:0}}

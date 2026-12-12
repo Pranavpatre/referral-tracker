@@ -105,7 +105,8 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
     name: ((HERE / "assets" / name).read_bytes(), ctype)
     for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
-                        ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg")]
+                        ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
+                        ("kit.js", "text/javascript; charset=utf-8")]
 }
 
 
@@ -329,6 +330,8 @@ class App(BaseHTTPRequestHandler):
                 return self.my_requests()
             if path == "/dashboard":
                 return self.dashboard()
+            if path == "/dashboard/reply-kit":
+                return self.reply_kit()
             if path == "/gmail/connect":
                 return self.gmail_connect()
             if path == "/gmail/callback":
@@ -1003,7 +1006,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 f'<div class="meta"><span class="st {e(r["status"])}">{e(r["status"])}</span><span>{ago(r["created_at"])}</span></div></a>')
         share = f'{e(self.base_url())}/@{e(u["handle"])}'
         empty = (f'<div class="empty">No asks match these filters. <a href="/dashboard">Show all</a></div>' if qy else
-                 f'<div class="empty">No asks yet. Share your page: <code>{share}</code></div>')
+                 f'<div class="empty">No asks yet. Share your page: <code>{share}</code><br>'
+                 f'<a href="/dashboard/reply-kit">Get a ready reply that sends people there</a></div>')
         if total == 0:
             tally = "No asks yet."
         else:
@@ -1015,10 +1019,84 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             '<span>Every ask is scored against the real roles. Without them, RefSort can\'t tell who fits.</span></div>'
             '<a class="btn" href="/profile#roles">Add your careers page</a></div>')
         body = f"""<section><div class="dash-head"><div><span class="eyebrow">Requests to me</span><h1 class="tally">{tally}</h1>{toggle(u, "/dashboard")}</div>{self.import_card(u)}</div>
-<div class="share">Your page <a href="/@{e(u["handle"])}">{share}</a></div>{flash(msg, err)}{load}
+<div class="share">Your page <a href="/@{e(u["handle"])}">{share}</a><a class="kit-link" href="/dashboard/reply-kit">Reply kit: answer every referral DM with this link →</a></div>{flash(msg, err)}{load}
 <nav class="tabs">{tabs}</nav><div class="pills">{pills}</div>
 <div class="bars">{"".join(items) or empty}</div></section>"""
         self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err) else None, here="/dashboard"))
+
+    # ---------- reply kit: send people to the page instead of answering in DMs ----------
+    def reply_kit(self):
+        u = self.need_user(referrer=True)
+        if not u:
+            return
+        link = f'{self.base_url()}/@{u["handle"]}'
+        bare = re.sub(r"^https?://", "", link)
+        company = u["company"] or "my company"
+        first = (u["name"] or "").split()[0] if u["name"] else ""
+        texts = {
+            "reply": (f"Thanks for reaching out! I take all referral requests for {company} through one page, so I can see "
+                      f"your resume and the role side by side: {link} It takes about 5 minutes, and I go through every request there."),
+            "short": f"Thanks for asking! I take referral requests here: {link}",
+            "email": (f"Hi,\n\nThanks for reaching out about a referral at {company}. I handle all referral requests through one page, "
+                      f"where you can add your resume, the role you want and a short note: {link}\n\nIt takes about 5 minutes, and "
+                      f"your request is checked against the open roles, so it doesn't get lost in my inbox.\n\nBest,\n{first}"),
+            "headline": f"Referral requests: {bare}",
+            "about": (f"Asking for a referral at {company}? Please send it through my page rather than a DM: {link} "
+                      f"I see every request there with your resume and the role."),
+            "featured": f"Ask me for a referral at {company}",
+            "filter": '(referral OR "refer me") -from:linkedin.com -category:promotions',
+        }
+
+        def box(key, rows=3, label="Copy"):
+            return (f'<div class="copy"><textarea id="kit-{key}" rows="{rows}" spellcheck="false">{e(texts[key])}</textarea>'
+                    f'<button type="button" class="btn dark small" data-copy="kit-{key}">{label}</button></div>')
+
+        hidden = ("" if u["email_verified"] else
+                  '<p class="flash error">Your page goes live once you confirm your email. Until then this link shows a "not found" page.</p>')
+        body = f"""<section class="kit"><a class="back" href="/dashboard">← Requests to me</a>
+<span class="eyebrow">Reply kit</span><h1>Answer every referral DM with one link.</h1>
+<p class="lead muted">Don't read and answer each ask in LinkedIn. Send people to your page, where they add their resume and the role,
+and RefSort sorts them by fit. Edit any text below before you copy it.</p>{hidden}
+
+<div class="kit-card"><span class="step">1</span><div><h2>The reply</h2>
+<p class="muted">Paste this as your answer to a referral DM on LinkedIn.</p>{box("reply", 4)}
+<h4>Shorter version</h4>{box("short", 2)}</div></div>
+
+<div class="kit-card"><span class="step">2</span><div><h2>Make it a two-second shortcut</h2>
+<p class="muted">Save the reply as a text shortcut on your phone and laptop. Typing <code>;ref</code> anywhere, LinkedIn included,
+then fills in the whole message. Nothing is sent for you: you still press send.</p>
+<div class="how"><div><h3>iPhone</h3><ol><li>Copy the reply above.</li><li>Settings → General → Keyboard → Text Replacement → <b>+</b>.</li>
+<li>Paste it into <b>Phrase</b>, type <code>;ref</code> as the <b>Shortcut</b>, then Save.</li></ol></div>
+<div><h3>Mac</h3><ol><li>Copy the reply above.</li><li>System Settings → Keyboard → Text Replacements… → <b>+</b>.</li>
+<li>Type <code>;ref</code> under <b>Replace</b> and paste the reply under <b>With</b>.</li></ol>
+<p class="muted small">With iCloud on, iPhone and Mac share these shortcuts.</p></div>
+<div><h3>Android (Gboard)</h3><ol><li>Copy the shorter version above.</li><li>Gboard settings → Dictionary → Personal dictionary → your language → <b>+</b>.</li>
+<li>Paste it as the word and type <code>;ref</code> as the shortcut.</li></ol>
+<p class="muted small">Some keyboards cap the length, which is why the shorter version is there.</p></div></div></div></div>
+
+<div class="kit-card"><span class="step">3</span><div><h2>Get fewer DMs in the first place</h2>
+<p class="muted">Put your page on your LinkedIn profile, so people find it before they message you.</p>
+<div class="how two"><div><h3>Add to your headline</h3>{box("headline", 1)}</div>
+<div><h3>Add to your About section</h3>{box("about", 3)}</div>
+<div><h3>Featured link</h3><p class="muted small">Profile → Add section → Featured → Add a link. Paste your page, then use this title:</p>
+{box("featured", 1, "Copy title")}<div class="copy"><textarea id="kit-link" rows="1" spellcheck="false">{e(link)}</textarea>
+<button type="button" class="btn dark small" data-copy="kit-link">Copy link</button></div></div></div></div></div>
+
+<div class="kit-card"><span class="step">4</span><div><h2>Referral emails: reply automatically</h2>
+<p class="muted">Gmail can answer referral emails for you with a saved reply. This is Gmail's own feature, set up in your account.</p>
+{box("email", 8, "Copy email")}
+<ol><li>Gmail → Settings → See all settings → <b>Advanced</b> → Templates: <b>Enable</b> → Save changes.</li>
+<li>Compose a new email, paste the text above, then ⋮ → Templates → Save draft as template → <b>Save as new template</b>. Call it "Referral reply".</li>
+<li>In the Gmail search bar, open the search options. Paste this into <b>Has the words</b>:</li></ol>
+{box("filter", 1, "Copy filter")}
+<ol start="4"><li>Click <b>Create filter</b>, tick <b>Send template</b>, choose "Referral reply", then <b>Create filter</b>.</li></ol>
+<p class="muted small">It answers every email that matches, so check your sent mail for the first few days, and narrow the words if it
+replies to emails it shouldn't.</p></div></div>
+
+<p class="muted small kit-why">Why isn't the LinkedIn reply automatic? LinkedIn bans tools that send messages for you, and accounts that
+use them get restricted. RefSort never logs in to LinkedIn for you.</p></section>
+<script src="/assets/kit.js" defer></script>"""
+        self.send(page("Reply kit", body, u, here="/dashboard"))
 
     # ---------- bringing in asks from LinkedIn and Gmail ----------
     def import_card(self, u, wide=False):
