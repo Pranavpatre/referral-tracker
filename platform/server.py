@@ -158,9 +158,9 @@ def is_admin(u):
 
 
 def page_live(u):
-    """A referrer page is public once the email and a work email are confirmed and the company named belongs to that
-    work email's domain (admins are exempt)."""
-    return bool(u["email_verified"] and ((u["work_verified"] and u["company_ok"]) or is_admin(u)))
+    """A referrer page is public once the account email is confirmed. A confirmed work email, and a company that matches
+    its domain, add a badge but never hold a page back."""
+    return bool(u["email_verified"])
 
 
 def google_signin():
@@ -532,8 +532,8 @@ and you get the bonus.</p></div></section>"""
         u = self.user()
         q = (self.query().get("q") or "").strip()[:80]
         sql = ("SELECT handle, name, title, company FROM users WHERE gives_referrals = 1 AND accepting = 1 AND profile_done = 1 "
-               "AND email_verified = 1 AND (work_verified = 1 AND company_ok = 1" + " OR LOWER(email) = ?" * len(ADMIN_EMAILS) + ")")
-        args = tuple(sorted(ADMIN_EMAILS))
+               "AND email_verified = 1")
+        args = ()
         if q:
             sql += " AND (company LIKE ? OR name LIKE ? OR title LIKE ? OR team LIKE ?)"
             args += (f"%{q}%",) * 4
@@ -627,7 +627,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         hidden = self.work_note(r) if me and me["id"] == r["id"] else ""
         body = hidden + f"""<div class="page"><aside class="badge-card"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
 <h1>{e(r["name"])}</h1><p class="role">{e(r["title"])}{" at " if r["title"] and r["company"] else ""}<b>{e(r["company"])}</b>{" · " + e(r["team"]) if r["team"] else ""}</p>
-{f'<p class="verified">✓ Verified work email · @{e(store.email_domain(r["work_email"]))}</p>' if r["work_verified"] and r["work_email"] and not store.personal_email(r["work_email"]) else ""}
+{self.badge(r)}
 {linkedin_link(r["linkedin_url"])}
 {f'<p class="who" style="border:0;padding:0">{e(r["bio"])}</p>' if r["bio"] else ""}
 {f'<p class="who"><b>Who I can refer</b><br>{e(r["refer_for"])}</p>' if r["refer_for"] else ""}
@@ -936,8 +936,8 @@ show ads or use tracking cookies.</p>
 <h2>What we keep</h2>
 <ul><li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
 your name, email and Google account ID, and nothing from your Gmail, Drive or contacts.</li>
-<li><b>Your profile:</b> LinkedIn link, title, company, team and location. Referrers also give a work email, which we use once
-to confirm they work there.</li>
+<li><b>Your profile:</b> LinkedIn link, title, company, team and location. Referrers can add a work email, which we use once
+to confirm where they work.</li>
 <li><b>Referral asks:</b> what a candidate sends with an ask: resume, note, expected pay, notice period, job link and contact
 details, plus the fit check RefSort writes about it and the referrer's status and notes.</li>
 <li><b>Imported asks:</b> if a referrer uploads their LinkedIn data export, we keep only the conversations that mention a referral.
@@ -983,8 +983,7 @@ employer, a recruiter or an agent of any company listed on it. It isn't affiliat
 an interview or a job.</p>
 <h2>Your account</h2>
 <ul><li>You must be at least 18, give true information and keep your password to yourself. One account per person.</li>
-<li>If you take referrals, you must work at the company you name and confirm a work email there that is yours.</li>
-<li>Your page may stay hidden until we've checked that your company and your work email's domain match.</li></ul>
+<li>If you take referrals, you must work at the company you name. If you add a work email, it must be yours.</li></ul>
 <h2>Using it fairly</h2>
 <p>Don't:</p>
 <ul><li>send spam, mass asks, harassment or anything unlawful</li>
@@ -1053,8 +1052,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         self.check_company(uid)
         u = self.reload_user()
         live = store.q("SELECT company_ok FROM users WHERE id = ?", (uid,), one=True)["company_ok"]
-        msg = ("Your referral page is live, with a verified badge for your company's domain." if live else
-               "Next we check that your company matches this email's domain. Your page goes live once it does; we'll email you.")
+        msg = ("Your page now shows a verified badge with your company." if live else
+               "Your page now shows a verified badge with this email's domain.")
         self.send(page("Work email confirmed", '<section class="card narrow"><span class="eyebrow">Done</span><h1>Work email confirmed.</h1>'
                        f'<p>{e(msg)}</p><p><a class="btn" href="{"/profile#company" if u and not live else "/dashboard" if u else "/login"}">Continue</a></p></section>', u))
 
@@ -1066,6 +1065,16 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             self.send_work_verify(u)
             return self.dashboard(msg=f'Sent a new link to {u["work_email"]}.')
         self.dashboard(err="You've asked for 3 emails this hour. Check your spam folder, or try again later.")
+
+    def badge(self, r):
+        """What a referrer's page shows about where they work: nothing unconfirmed, the work email's domain once it is
+        confirmed, and the company too when it matches that domain."""
+        if not (r["work_verified"] and r["work_email"]) or store.personal_email(r["work_email"]):
+            return ""
+        dom = e(store.email_domain(r["work_email"]))
+        if r["company_ok"]:
+            return f'<p class="verified">✓ Works at {e(r["company"])} · verified @{dom} email</p>'
+        return f'<p class="verified">✓ Verified work email · @{dom}</p>'
 
     def check_company(self, uid):
         """Does the company named belong to the work email's domain? A new pair that needs a look goes to the admins."""
@@ -1090,14 +1099,17 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         pick = ""
         if known:
             buttons = "".join(f'<button class="btn dark small" name="company" value="{e(c)}">Yes, {e(c)}</button>' for c in known[:5])
-            pick = (f'<p>People with an @{e(domain)} email are listed at <b>{e(", ".join(known[:5]))}</b>. Is that your company?</p>'
+            pick = (f'<p><b>Which company are you at?</b> People with an @{e(domain)} email are listed at '
+                    f'<b>{e(", ".join(known[:5]))}</b>.</p>'
                     f'<form method="post" action="/profile/company" class="actions">{csrf}{buttons}</form>'
-                    f'<p class="muted small">If not, keep <b>{e(u["company"])}</b> and we\'ll check it.</p>')
+                    f'<p class="muted small">Or keep <b>{e(u["company"])}</b>; your page stays live either way.</p>')
         if row and row["status"] == "rejected":
-            return (f'<div class="work-note" id="company"><b>We couldn\'t match {e(u["company"])} to @{e(domain)}, so your page is hidden.</b> '
-                    'Check the company name below, or use the work email you have at that company.' + pick + '</div>')
-        return (f'<div class="work-note" id="company"><b>We\'re checking that {e(u["company"])} uses @{e(domain)}.</b> '
-                'Your page goes live once we have, usually within a day. We\'ll email you.' + pick + '</div>')
+            return (f'<div class="work-note" id="company"><b>{e(u["company"])} doesn\'t seem to use @{e(domain)}.</b> Your page is live, '
+                    'and shows your verified email domain without the company. Check the company name below, '
+                    'or use the work email you have at that company.' + pick + '</div>')
+        if pick:
+            return f'<div class="work-note" id="company">{pick}</div>'
+        return ""
 
     def company_choose(self, f):
         u = self.need_user(f, referrer=True)
@@ -1112,18 +1124,15 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         self.profile_page(msg=f"Saved: {choice}.")
 
     def work_note(self, u):
-        """Banner for referrers whose page is hidden until they confirm a work email."""
-        if not u["gives_referrals"] or page_live(u):
+        """A tip for referrers without a confirmed work email: confirming one adds a badge candidates trust."""
+        if not u["gives_referrals"] or u["work_verified"] or is_admin(u):
             return ""
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
-        if u["work_verified"] and not u["company_ok"]:
-            return ('<div class="work-note"><b>Your page is hidden while we check that your company matches your work email.</b> '
-                    '<a href="/profile#company">See the details</a></div>')
         if not u["work_email"]:
-            return ('<div class="work-note"><b>Your page is hidden until you confirm a work email.</b> '
-                    'Add the email you use at your company, so candidates know you really work there. '
+            return ('<div class="work-note"><b>Add your work email for a verified badge.</b> '
+                    'Candidates trust a page that shows you really work there. '
                     '<a href="/profile#work">Add your work email</a></div>')
-        return (f'<div class="work-note"><b>Your page is hidden until you confirm your work email.</b> We sent a link to '
+        return (f'<div class="work-note"><b>Confirm your work email to show the verified badge.</b> We sent a link to '
                 f'<b>{e(u["work_email"])}</b>. <form method="post" action="/verify-work/resend" class="inline">{csrf}'
                 '<button class="link">Send it again</button></form> · <a href="/profile#work">Change it</a></div>')
 
@@ -1214,11 +1223,11 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         known = store.domain_companies(u["work_email"] or ("" if personal else u["email"]))
         suggested = known[0] if len(known) == 1 and not asker else ""  # the one company already confirmed for this domain
         work_val = f.get("work_email", u["work_email"] or ("" if personal else u["email"]))
-        work_hint = ("We email a link to confirm you work there. Your page shows only the domain, like @acme.com, never the address. "
-                     "Personal addresses (Gmail, Outlook, Yahoo and so on) aren't accepted.")
+        work_hint = ("Optional, for a verified badge. We email a link to confirm it; your page shows only the domain, like @acme.com. "
+                     "Personal addresses (Gmail, Outlook, Yahoo and so on) can't confirm where you work.")
         if u["work_verified"]:
             work_hint = "Confirmed. Changing it means confirming the new one."
-        work_field = "" if asker else (f'<div id="work">{field("Work email", "work_email", work_val, "email", req=not is_admin(u), hint=work_hint)}</div>')
+        work_field = "" if asker else (f'<div id="work">{field("Work email", "work_email", work_val, "email", hint=work_hint)}</div>')
         page_fields = "" if asker else f"""<fieldset><legend>Your page</legend>
 {field("About you, for your page", "bio", v("bio"), "textarea", hint="What you work on, in a few lines.")}
 {field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
@@ -1230,7 +1239,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 {field("Name", "name", v("name"), req=True)}
 {field("LinkedIn profile URL", "linkedin_url", v("linkedin_url"), "url", req=True, hint="e.g. https://www.linkedin.com/in/your-name")}
 {field("Title", "title", v("title"), hint="e.g. Senior Software Engineer")}
-{field("Company", "company", v("company") or suggested, req=not asker)}
+{field("Company", "company", v("company") or suggested, req=not asker, attrs='list="known-companies"' if known else "",
+        hint=("People with your email's domain are at: " + ", ".join(known[:5]) + ". Pick yours, or type it.") if len(known) > 1 and not asker else "")}
+{('<datalist id="known-companies">' + "".join(f'<option value="{e(c)}">' for c in known) + '</datalist>') if known else ""}
 {work_field}
 {field("Team", "team", v("team"))}
 {field("Location", "location", v("location"))}
@@ -1268,13 +1279,11 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return self.profile_page(err="Add your company so people know where you can refer them.", f=f)
         we = (f.get("work_email") or "").strip().lower()
         if not asker:
-            if not we and not is_admin(u):
-                return self.profile_page(err="Add your work email, the one you use at your company. It shows candidates you really work there.", f=f)
             if we and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", we):
                 return self.profile_page(err="That work email doesn't look right.", f=f)
             if we and store.personal_email(we) and not is_admin(u):
-                return self.profile_page(err="Use your work email, like you@yourcompany.com. Personal addresses such as Gmail or "
-                                             "Outlook can't show that you work there.", f=f)
+                return self.profile_page(err="That's a personal address, so it can't show where you work. Use your work email, like "
+                                             "you@yourcompany.com, or leave the field empty.", f=f)
         if f.get("careers_url") and not safe_url(f["careers_url"]):
             return self.profile_page(err="The careers page link must start with https://.", f=f)
         first = not u["profile_done"]
@@ -1285,6 +1294,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                   (f["name"], li, f.get("title", ""), f.get("company", ""), f.get("location", ""), 1 if gives else 0,
                    handle, f.get("team", ""), f.get("bio", "")[:2000], f.get("refer_for", "")[:1000],
                    f.get("careers_url", ""), u["id"]))
+        if gives and not asker and not we and u["work_email"]:
+            store.run("UPDATE users SET work_email = '', work_verified = 0 WHERE id = ?", (u["id"],))
         if gives and not asker and we and we != (u["work_email"] or "").lower():
             same = we == u["email"].lower() and u["email_verified"]
             store.run("UPDATE users SET work_email = ?, work_verified = ? WHERE id = ?", (we, 1 if same else 0, u["id"]))
@@ -1734,8 +1745,8 @@ RefSort emails them only when you mark them referred. Submit the referral in you
         p_rows = "".join(row(x, [("approve", "Approve", "btn small"), ("reject", "Reject", "link")]) for x in pending)
         r_rows = "".join(row(x, [("reject", "Reject", "link")]) for x in recent)
         return (f'<section class="admin-group" id="companies"><h2>Companies to check ({len(pending)})</h2>'
-                '<p class="muted small">A referrer\'s page stays hidden until their company matches their work email\'s domain. '
-                'Approve a pair once and everyone at that domain who names that company goes live. Rejecting emails them to fix it.</p>'
+                '<p class="muted small">Pages are never held back. Approving a pair adds "Works at company" to the badge of everyone '
+                'at that domain who names that company; rejecting emails them to check it.</p>'
                 f'<table class="admin-table wide">{head}<tbody>{p_rows or "<tr><td colspan=4 class=muted>Nothing to check</td></tr>"}</tbody></table>'
                 f'<h2 style="margin-top:24px">Recently approved</h2><p class="muted small">Plain name matches are approved on their own; '
                 f'reject any that look wrong.</p><table class="admin-table wide">{head}<tbody>'
@@ -1752,14 +1763,15 @@ RefSort emails them only when you mark them referred. Submit the referral in you
         if row:
             for uid in store.decide_company(d, key, approve):
                 p = store.q("SELECT * FROM users WHERE id = ?", (uid,), one=True)
-                if approve and page_live(p):
-                    mailer.send(p["email"], "Your RefSort page is live",
-                                f'Hi {first_name(p["name"])},\n\nWe checked that {row["company"]} uses @{d}, so your referral page is live:\n'
-                                f'{self.base_url()}/@{p["handle"]}\n\nShare it whenever someone asks you for a referral.\n')
+                if approve and p["work_verified"]:
+                    mailer.send(p["email"], f'Your RefSort page now shows you work at {row["company"]}',
+                                f'Hi {first_name(p["name"])},\n\nWe checked that {row["company"]} uses @{d}, so your page now shows '
+                                f'"Works at {row["company"]}" with your verified email:\n{self.base_url()}/@{p["handle"]}\n')
                 elif not approve:
                     mailer.send(p["email"], "Check the company on your RefSort page",
-                                f'Hi {first_name(p["name"])},\n\nWe couldn\'t match {row["company"]} to your work email at @{d}, so your '
-                                f'referral page is hidden for now. Check the company name, or use the work email you have at that company:\n'
+                                f'Hi {first_name(p["name"])},\n\nWe couldn\'t match {row["company"]} to your work email at @{d}. Your page '
+                                f'stays live, but its badge shows only the email domain. Check the company name, or use the work email '
+                                f'you have at that company:\n'
                                 f'{self.base_url()}/profile#company\n\nIf it is right, write to ' + (CONTACT or 'us through the Contact link on RefSort') + ' and we\'ll fix it.\n')
         self.redirect("/admin#companies")
 
@@ -1792,12 +1804,11 @@ RefSort emails them only when you mark them referred. Submit the referral in you
             ("Referrers", [
                 ("Referrer pages", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1")),
                 ("Taking requests now", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 AND accepting = 1 "
-                                          f"AND email_verified = 1 AND (work_verified = 1 AND company_ok = 1 OR {admin_sql})", admins)),
+                                          "AND email_verified = 1")),
                 ("Work email confirmed", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND work_verified = 1")),
-                ("Waiting on work email", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 "
-                                            f"AND work_verified = 0 AND NOT {admin_sql}", admins)),
-                ("Waiting on company check", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 "
-                                               f"AND work_verified = 1 AND company_ok = 0 AND NOT {admin_sql}", admins)),
+                ("Company matches domain", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND work_verified = 1 AND company_ok = 1")),
+                ("No work email confirmed", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 "
+                                              f"AND work_verified = 0 AND NOT {admin_sql}", admins)),
                 ("With open roles loaded", n("SELECT COUNT(DISTINCT referrer_id) FROM roles")),
                 ("Got at least one ask", n(f"SELECT COUNT(DISTINCT referrer_id) FROM requests WHERE {site}")),
                 ("Referred someone", n("SELECT COUNT(DISTINCT referrer_id) FROM requests WHERE status = 'referred'")),
