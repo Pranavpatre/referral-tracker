@@ -89,6 +89,11 @@ def main():
     for f in sorted((SRC / "scripts").iterdir()):
         if f.is_file() and f.suffix in (".py", ".html"):
             shutil.copy2(f, OUT / "scripts" / f.name)
+    if (SRC / "references").is_dir():
+        (OUT / "references").mkdir()
+        for f in sorted((SRC / "references").iterdir()):
+            if f.is_file() and f.suffix == ".md":
+                shutil.copy2(f, OUT / "references" / f.name)
     (OUT / "README.md").write_text(README, encoding="utf-8")
     shutil.copy2(ROOT / "LICENSE", OUT / "LICENSE")
 

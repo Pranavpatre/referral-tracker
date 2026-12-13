@@ -11,8 +11,11 @@ dashboard, and the candidate can follow the status of what they sent.
 Run:  python3 server.py  [--port 8787]
 """
 import argparse
+import base64
+import hashlib
 import html
 import json
+import os
 import re
 import secrets
 import sys
@@ -20,6 +23,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+import urllib.request
 from collections import defaultdict, deque
 from email.parser import BytesParser
 from email.policy import HTTP
@@ -33,8 +37,17 @@ sys.path.insert(0, str(HERE.parent / "skills" / "referrals" / "scripts"))
 
 import fetch_jobs  # noqa: E402  (shared with the Claude Code plugin)
 import fitcheck  # noqa: E402
+import functions  # noqa: E402
 import imports  # noqa: E402
+import mailer  # noqa: E402
+import secretbox  # noqa: E402
 import store  # noqa: E402
+
+# Public deployment settings (all optional for local use; see README, "Deploying").
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")  # e.g. https://refsort.app
+SECURE = PUBLIC_URL.startswith("https://")  # cookies only over HTTPS, plus HSTS
+TRUST_PROXY = os.environ.get("TRUST_PROXY") == "1"
+ADMIN_EMAILS = {x.strip().lower() for x in os.environ.get("ADMIN_EMAILS", "").split(",") if x.strip()}  # who sees /admin  # behind Caddy/Fly: read the client IP from X-Forwarded-For
 
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_EXPORT = 200 * 1024 * 1024  # LinkedIn export zip
@@ -46,6 +59,21 @@ VERDICTS = {"strong": "Strong fit", "possible": "Possible fit", "needs_info": "N
 HANDLE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,29}$")
 LINKEDIN_RE = re.compile(r"^https?://([a-z]{2,3}\.)?linkedin\.com/in/[^/?#\s]+/?(\?.*)?$", re.I)
 _ask_log = defaultdict(deque)  # user id -> recent submit times
+_hits = defaultdict(deque)  # (bucket, key) -> recent times; one process, so memory is enough
+_hits_lock = threading.Lock()
+
+
+def limited(bucket, key, n, window):
+    """True if `key` has used up `n` tries in the last `window` seconds; otherwise counts this try."""
+    now = time.time()
+    with _hits_lock:
+        log = _hits[(bucket, key)]
+        while log and log[0] < now - window:
+            log.popleft()
+        if len(log) >= n:
+            return True
+        log.append(now)
+        return False
 
 
 def e(s):
@@ -81,37 +109,90 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
     name: ((HERE / "assets" / name).read_bytes(), ctype)
     for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
-                        ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg")]
+                        ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
+                        ("kit.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
+                        ("heat.js", "text/javascript; charset=utf-8")]
 }
 
 
-def page(title, body, user=None, refresh=None, here=""):
+CONTACT = os.environ.get("CONTACT_EMAIL", "")
+FOOTER = ('<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
+          + (' · <a href="mailto:' + e(CONTACT) + '">Contact</a>' if CONTACT else ""))
+
+
+def page(title, body, user=None, refresh=None, here="", bar=True):
     def a(href, text):
         return f'<a href="{href}"{" class=here" if href == here else ""}>{text}</a>'
     if user:
         links = []
         if user["profile_done"] and user["gives_referrals"]:
             links += [a("/dashboard", "Requests to me"), a(f'/@{e(user["handle"])}', "My page")]
-        links.append(a("/", "Find referrers"))
+        links.append(a("/get-referred", "Get referred"))
         if user["profile_done"]:
             links.append(a("/me/requests", "My asks"))
         links.append(a("/profile", "Profile"))
+        if is_admin(user):
+            links.append(a("/admin", "Admin"))
         links.append(f'<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
                      '<button class="link">Log out</button></form>')
         nav = "".join(links)
     else:
-        nav = '<a href="/login">Log in</a><a class="btn small" href="/signup">Make my referral page</a>'
+        nav = (a("/refer", "Refer") + a("/get-referred", "Get referred") + '<a href="/login">Log in</a>'
+               '<a class="btn small" href="/signup">Sign up</a>')
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
+    if bar and user and not user["email_verified"]:
+        nav_note = (f'<div class="verify-bar">Confirm your email: we sent a link to <b>{e(user["email"])}</b>. '
+                    f'Until then you can\'t send asks, and your page stays hidden. '
+                    f'<form method="post" action="/verify/resend" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
+                    f'<button class="link">Send it again</button></form></div>')
+        body = nav_note + body
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
 <title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body>
 <header class="top"><a class="logo" href="/"><img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
 <main>{body}</main>
-<footer><div class="in"><img src="/assets/reversed.svg" alt="RefSort"><span>Local prototype · data stays on this machine</span></div></footer></body></html>"""
+<footer><div class="in"><img src="/assets/reversed.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>
+<script src="/assets/track.js" defer></script></body></html>"""
+
+
+# Screens for usage counts: one name per kind of page, so /@ann and /@bob both count as /@:handle.
+SCREENS = {"/", "/refer", "/get-referred", "/signup", "/login", "/check-email", "/verify", "/verify-work", "/forgot", "/reset",
+           "/profile", "/me/requests", "/dashboard", "/dashboard/reply-kit", "/privacy", "/terms"}
+BOT_RE = re.compile(r"bot|crawl|spider|slurp|preview|curl|wget|python|headless|facebookexternalhit|monitor|fly-", re.I)
+
+
+def screen_of(path):
+    """(screen, handle) for a page path, or (None, "") for anything not counted."""
+    if path in SCREENS:
+        return path, ""
+    if re.match(r"^/dashboard/r/\d+$", path):
+        return "/dashboard/r/:id", ""
+    m = re.match(r"^/@([a-z0-9-]+)(/ask|/thanks)?$", path)
+    if m:
+        return "/@:handle" + (m.group(2) or ""), m.group(1)
+    return None, ""
+
+
+def is_admin(u):
+    return bool(u and u["email_verified"] and u["email"].lower() in ADMIN_EMAILS)
+
+
+def page_live(u):
+    """A referrer page is public once the account email is confirmed. A confirmed work email, and a company that matches
+    its domain, add a badge but never hold a page back."""
+    return bool(u["email_verified"])
+
+
+def google_signin():
+    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
 
 
 def flash(msg="", err=""):
     return (f'<p class="flash ok">{e(msg)}</p>' if msg else "") + (f'<p class="flash error">{e(err)}</p>' if err else "")
+
+
+def session_cookie(token, max_age=14 * 86400):
+    return f"sid={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax" + ("; Secure" if SECURE else "")
 
 
 def make_handle(linkedin_url, name, user_id):
@@ -132,6 +213,18 @@ def toggle(u, back):
             f'<input type="hidden" name="back" value="{e(back)}">'
             f'<button class="toggle{" on" if on else ""}" role="switch" aria-checked="{"true" if on else "false"}">'
             f'<span class="knob"></span>Taking referral requests <b>{"On" if on else "Off"}</b></button></form>')
+
+
+def notify_toggle(u, back):
+    on = bool(u["notify_asks"])
+    return (f'<form method="post" action="/profile/notify" class="toggle-form"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+            f'<input type="hidden" name="back" value="{e(back)}">'
+            f'<button class="toggle{" on" if on else ""}" role="switch" aria-checked="{"true" if on else "false"}">'
+            f'<span class="knob"></span>Email me about new asks <b>{"On" if on else "Off"}</b></button></form>')
+
+
+def first_name(name):
+    return (name or "").split()[0] if (name or "").split() else "there"
 
 
 def avatar(name):
@@ -156,20 +249,61 @@ def linkedin_link(u, text="LinkedIn profile"):
 
 class App(BaseHTTPRequestHandler):
     server_version = "RefSort/0.2"
+    timeout = 60  # drop connections that stall (slow clients holding threads)
+
+    def base_url(self):
+        """The site's public address, for links people copy and for OAuth and email links."""
+        return PUBLIC_URL or f'http://{self.headers.get("Host", "127.0.0.1:8787")}'
+
+    def client_ip(self):
+        if TRUST_PROXY and self.headers.get("X-Forwarded-For"):
+            return self.headers["X-Forwarded-For"].split(",")[-1].strip()
+        return self.client_address[0]
 
     # ---------- plumbing ----------
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
 
+    def framed(self):
+        """An admin's heatmap preview: this page may sit in a frame on /admin/heatmap and isn't counted."""
+        return "heatmap_frame=1" in (urllib.parse.urlsplit(self.path).query or "") and is_admin(self.user())
+
+    def count_view(self, body):
+        """Count a page view and tag the page with its screen name, for the click recorder. Admins and bots aren't counted."""
+        if self.command != "GET" or not isinstance(body, str) or self.framed():
+            return body
+        screen, handle = screen_of(urllib.parse.urlsplit(self.path).path)
+        agent = self.headers.get("User-Agent", "")
+        u = self.user()
+        if not screen or not agent or BOT_RE.search(agent) or is_admin(u):
+            return body
+        ref = urllib.parse.urlsplit(self.headers.get("Referer", "")).hostname or ""
+        own = urllib.parse.urlsplit(self.base_url()).hostname or ""
+        source = "" if not ref or ref == own or ref.endswith("." + own) or ref in ("127.0.0.1", "localhost") else ref.removeprefix("www.")
+        try:
+            store.log_event(store.visitor_id(self.client_ip(), agent), u["id"] if u else None, "view", screen, handle,
+                            device="mobile" if re.search(r"Mobi|Android|iPhone", agent) else "desktop", source=source)
+        except Exception:
+            pass  # counting must never break a page
+        return body.replace("<body>", f'<body data-screen="{e(screen)}">', 1)
+
     def send(self, body, status=200, ctype="text/html; charset=utf-8", headers=None):
+        if status == 200 and ctype.startswith("text/html"):
+            body = self.count_view(body)
         data = body.encode() if isinstance(body, str) else body
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        frame = ctype.startswith("text/html") and self.framed()
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if frame else "DENY")
         self.send_header("Referrer-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
+                                                    "form-action 'self' https://accounts.google.com; frame-ancestors "
+                                                    + ("'self'" if frame else "'none'") + "; base-uri 'none'")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if SECURE:
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -178,6 +312,8 @@ class App(BaseHTTPRequestHandler):
     def redirect(self, to, cookie=None):
         self.send_response(303)
         self.send_header("Location", to)
+        if SECURE:
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         if cookie is not None:
             self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Length", "0")
@@ -225,14 +361,18 @@ class App(BaseHTTPRequestHandler):
             fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8", "replace")).items()}
         return {k: v.strip() for k, v in fields.items()}, files
 
-    def need_user(self, f=None, profile=True, referrer=False):
-        """Signed-in user, with a finished profile unless profile=False. Sends the response itself if not."""
+    def need_user(self, f=None, profile=True, referrer=False, verified=True):
+        """Signed-in user with a confirmed email (unless verified=False) and a finished profile (unless
+        profile=False). Sends the response itself if not."""
         u = self.user()
         if not u:
             self.redirect("/login?next=" + urllib.parse.quote(self.path))
             return None
         if f is not None and not secrets.compare_digest(f.get("csrf", ""), u["csrf"]):
             self.send("Bad form token. Go back, reload and try again.", 403, "text/plain")
+            return None
+        if verified and not u["email_verified"]:
+            self.redirect("/check-email")
             return None
         if profile and not u["profile_done"]:
             self.redirect("/profile?next=" + urllib.parse.quote(self.path))
@@ -246,8 +386,15 @@ class App(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
         try:
+            if path == "/healthz":
+                store.q("SELECT 1")
+                return self.send("ok", ctype="text/plain")
             if path == "/":
                 return self.home()
+            if path == "/refer":
+                return self.refer_page()
+            if path == "/get-referred":
+                return self.seek_page()
             if path in ("/favicon.svg", "/favicon.ico"):
                 path = "/assets/favicon.svg"
             if path.startswith("/assets/") and path[8:] in ASSETS:
@@ -255,12 +402,36 @@ class App(BaseHTTPRequestHandler):
                 return self.send(data, ctype=ctype, headers={"Cache-Control": "public, max-age=86400"})
             if path in ("/signup", "/login"):
                 return self.auth_page(path[1:])
+            if path == "/verify":
+                return self.verify()
+            if path == "/check-email":
+                return self.check_email()
+            if path == "/verify-work":
+                return self.verify_work()
+            if path == "/admin":
+                return self.admin_page()
+            if path in ("/privacy", "/terms"):
+                return self.legal(path[1:])
+            if path == "/admin/insights":
+                return self.insights_page()
+            if path == "/admin/heatmap":
+                return self.heatmap_page()
+            if path == "/auth/google":
+                return self.google_start()
+            if path == "/auth/google/callback":
+                return self.google_callback()
+            if path == "/forgot":
+                return self.forgot_page()
+            if path == "/reset":
+                return self.reset_page()
             if path == "/profile":
                 return self.profile_page()
             if path == "/me/requests":
                 return self.my_requests()
             if path == "/dashboard":
                 return self.dashboard()
+            if path == "/dashboard/reply-kit":
+                return self.reply_kit()
             if path == "/gmail/connect":
                 return self.gmail_connect()
             if path == "/gmail/callback":
@@ -277,21 +448,58 @@ class App(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/import/linkedin" and not self.user():
+            return self.send("Log in first.", 401, "text/plain", headers={"Connection": "close"})
+        if path == "/t":
+            return self.click()
         try:
             f, files = self.form(MAX_EXPORT if path == "/import/linkedin" else MAX_UPLOAD)
         except ValueError as ex:
             return self.send(str(ex), 413, "text/plain")
         if path in ("/signup", "/login"):
             return self.auth_submit(path[1:], f)
+        if path == "/verify-work/resend":
+            return self.verify_work_resend(f)
+        if path == "/verify/resend":
+            return self.verify_resend(f)
+        if path == "/forgot":
+            return self.forgot_submit(f)
+        if path == "/reset":
+            return self.reset_submit(f)
         if path == "/logout":
-            if self.need_user(f, profile=False):
+            if self.need_user(f, profile=False, verified=False):
                 store.end_session(self.cookie_token())
-                self.redirect("/", "sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+                self.redirect("/", session_cookie("", 0))
             return
         if path == "/profile":
             return self.profile_submit(f)
+        if path == "/account/delete":
+            u = self.need_user(f, profile=False, verified=False)
+            if not u:
+                return
+            ok = (store.check_pw(f.get("password", ""), u["pw_hash"]) if u["has_password"]
+                  else f.get("confirm_email", "").lower() == u["email"].lower())
+            if limited("delete", u["id"], 5, 3600) or not ok:
+                return self.profile_page(err=("That password isn't right" if u["has_password"] else "That email doesn't match your account")
+                                         + ", so nothing was deleted.")
+            store.delete_user(u["id"])
+            return self.send(page("Account deleted", '<section class="card narrow"><h1>Your account and data are deleted.</h1>'
+                                  '<p><a href="/">Back to RefSort</a></p></section>'),
+                             headers={"Set-Cookie": session_cookie("", 0)})
         if path == "/profile/roles":
             return self.roles_refresh(f)
+        if path == "/profile/company":
+            return self.company_choose(f)
+        if path == "/admin/company":
+            return self.admin_company(f)
+        if path == "/feedback":
+            return self.feedback_submit(f)
+        if path == "/profile/notify":
+            u = self.need_user(f, referrer=True)
+            if u:
+                store.run("UPDATE users SET notify_asks = 1 - notify_asks WHERE id = ?", (u["id"],))
+                self.redirect(safe_next(f.get("back", "")) or "/dashboard")
+            return
         if path == "/profile/accepting":
             u = self.need_user(f, referrer=True)
             if u:
@@ -308,7 +516,7 @@ class App(BaseHTTPRequestHandler):
                 store.run("UPDATE users SET gmail_token = '', gmail_email = '' WHERE id = ?", (u["id"],))
                 self.dashboard(msg="Gmail disconnected. RefSort no longer has access.")
             return
-        m = re.match(r"^/dashboard/r/(\d+)/(status|recheck)$", path)
+        m = re.match(r"^/dashboard/r/(\d+)/(status|recheck|block|unblock|referred)$", path)
         if m:
             return self.request_action(int(m.group(1)), m.group(2), f)
         m = re.match(r"^/@([a-z0-9-]+)/ask$", path)
@@ -317,44 +525,135 @@ class App(BaseHTTPRequestHandler):
         self.not_found()
 
     def referrer(self, handle):
-        return store.q("SELECT * FROM users WHERE handle = ? AND gives_referrals = 1 AND profile_done = 1",
-                       (handle,), one=True)
+        r = store.q("SELECT * FROM users WHERE handle = ? AND gives_referrals = 1 AND profile_done = 1",
+                    (handle,), one=True)
+        if r and not page_live(r):
+            u = self.user()
+            return r if u and u["id"] == r["id"] else None  # unconfirmed pages are visible only to their owner
+        return r
 
     # ---------- public pages ----------
+    WINS = """<section class="wins"><div class="win"><span class="eyebrow">For candidates</span><h3>Get seen, not buried.</h3>
+<ul><li>Ask on one page: resume, note, expected pay, job link</li><li>Checked against the real opening</li>
+<li>If you fit, you're at the top of the list</li></ul></div>
+<div class="win"><span class="eyebrow">For referrers</span><h3>Refer the best. Get paid for it.</h3>
+<ul><li>Every ask scored against your open roles</li><li>Strengths and gaps written out</li>
+<li>Refer with confidence and earn the bonus</li></ul></div>
+<div class="win"><span class="eyebrow">For companies</span><h3>Better hires through referrals.</h3>
+<ul><li>Referrals matched to the role's must-haves</li><li>Vouched for by employees who know them</li>
+<li>Candidates who can do the job</li></ul></div></section>"""
+
     def home(self):
-        people = store.q("SELECT handle, name, title, company FROM users WHERE gives_referrals = 1 AND accepting = 1 "
-                         "AND profile_done = 1 ORDER BY created_at DESC LIMIT 60")
-        cards = "".join(
-            f'<a class="person" href="/@{e(p["handle"])}">{avatar(p["name"])}<div><b>{e(p["name"])}</b>'
-            f'<span>{e(p["title"])}{" · " if p["title"] and p["company"] else ""}{e(p["company"])}</span></div></a>'
-            for p in people) or '<div class="empty">No one is taking referral requests yet. Be the first.</div>'
+        u = self.user()
+        body = f"""<section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
+<h1>Referral asks pile up. The right ones get lost.</h1>
+<p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
+on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
+<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
+<li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
+<section class="choose"><a class="side refer" href="/refer"><span class="eyebrow">I work at a company</span><h2>Refer</h2>
+<p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
+<span class="go">Start referring →</span></a>
+<a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
+<p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
+<span class="go">Get referred →</span></a></section>
+{self.WINS}"""
+        self.send(page("Referrals that work for everyone", body, u, here="/"))
+
+    def refer_page(self):
         u = self.user()
         if not u:
-            cta = '<a class="btn" href="/signup">Make my referral page</a><a class="btn ghost" href="#people">Find a referrer</a>'
+            cta = '<a class="btn" href="/signup">Make my referral page</a>'
         elif not u["profile_done"]:
             cta = '<a class="btn" href="/profile">Finish your profile</a>'
         elif u["gives_referrals"]:
-            cta = '<a class="btn" href="/dashboard">See your asks</a><a class="btn ghost" href="#people">Find a referrer</a>'
+            cta = '<a class="btn" href="/dashboard">See your asks</a>'
         else:
-            cta = '<a class="btn" href="#people">Find a referrer</a>'
-        body = f"""<section class="hero"><div><span class="eyebrow">For people who refer</span>
-<h1>Your referral asks, best fit first.</h1>
-<p>One page for every referral request. Candidates ask there instead of your LinkedIn inbox, each ask is checked
-against your company's open roles, and you read the strongest first.</p><div class="ctas">{cta}</div></div>
+            cta = '<a class="btn" href="/profile">Add your company to get a page</a>'
+        body = f"""<section class="hero"><div><span class="eyebrow">Refer</span>
+<h1>Refer the right people. Earn the bonus.</h1>
+<p>RefSort turns the referral asks piling up in your LinkedIn inbox into one list, sorted by fit. The candidates who fit get seen,
+you refer them in minutes and collect your company's referral bonus, and your company hires people already checked against the real role.</p>
+<div class="ctas">{cta}<a class="btn ghost" href="/get-referred">I want to get referred</a></div></div>
 <figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
-<section class="steps"><div><b>01</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.</p></div>
-<div><b>02</b><h3>Every ask is checked</h3><p>Resume, note and job link go through a fit check against the real open roles. LinkedIn and Gmail asks join in.</p></div>
-<div><b>03</b><h3>Read the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, not lost on page four of your inbox.</p></div></section>
-<section id="people"><span class="eyebrow">Taking referral requests now</span><h2>Find someone at your next company</h2><div class="people">{cards}</div></section>"""
-        self.send(page("Referrals", body, u, here="/"))
+<section class="steps"><div><b>01</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
+Asks already in your LinkedIn DMs come in too.</p></div>
+<div><b>02</b><h3>Every ask is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
+<div><b>03</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
+and you get the bonus.</p></div></section>"""
+        self.send(page("Refer the right people", body, u, here="/refer"))
+
+    def seek_page(self):
+        u = self.user()
+        q = (self.query().get("q") or "").strip()[:80]
+        sql = ("SELECT handle, name, title, company FROM users WHERE gives_referrals = 1 AND accepting = 1 AND profile_done = 1 "
+               "AND email_verified = 1")
+        args = ()
+        if q:
+            sql += " AND (company LIKE ? OR name LIKE ? OR title LIKE ? OR team LIKE ?)"
+            args += (f"%{q}%",) * 4
+        people = store.q(sql + " ORDER BY created_at DESC LIMIT 60", args)
+        cards = "".join(
+            f'<a class="person" href="/@{e(p["handle"])}">{avatar(p["name"])}<div><b>{e(p["name"])}</b>'
+            f'<span>{e(p["title"])}{" · " if p["title"] and p["company"] else ""}{e(p["company"])}</span></div></a>'
+            for p in people)
+        invite = f'{e(self.base_url())}/refer'
+        if not cards:
+            who = f'at {e(q)} ' if q else ''
+            cards = (f'<div class="empty invite"><b>No one {who}is on RefSort yet.</b> If you know someone there, send them '
+                     f'<code>{invite}</code> so they can make a referral page and you can ask them properly.'
+                     + (' <a href="/get-referred#people">See everyone on RefSort</a>' if q else '') + '</div>')
+        if not u:
+            cta = '<a class="btn" href="/signup?next=/get-referred">Create my profile</a>'
+        elif not u["profile_done"]:
+            cta = '<a class="btn" href="/profile?next=/get-referred">Finish your profile</a>'
+        else:
+            cta = '<a class="btn" href="/me/requests">See my asks</a>'
+        body = f"""<section class="hero"><div><span class="eyebrow">Get referred</span>
+<h1>Get referred by someone inside.</h1>
+<p>A referral is the surest way into a company, but asks sent as LinkedIn DMs mostly go unread. On RefSort you ask on the
+referrer's own page, your ask is checked against the real opening, and if you fit, you're at the top of their list.</p>
+<div class="ctas">{cta}<a class="btn ghost" href="#people">Referrers on RefSort</a></div></div>
+<figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
+<section class="steps"><div><b>01</b><h3>Make your profile once</h3><p>Your title, experience and resume, ready to attach to every ask.</p></div>
+<div><b>02</b><h3>Open your referrer's page</h3><p>From the link they share on LinkedIn, or the list below. Their open roles are filtered to your kind of work.</p></div>
+<div><b>03</b><h3>Ask once, properly</h3><p>Resume, a short note, expected pay and the job link. Everything they need to refer you, in one place.</p></div></section>
+<section id="people"><span class="eyebrow">Taking referral requests now</span><h2>Referrers on RefSort</h2>
+<p class="muted" style="max-width:640px;margin-top:-6px">Employees who have a RefSort page and are taking requests. Most people will share their page link
+with you directly; if someone you know isn't here yet, invite them.</p>
+<form class="search" method="get" action="/get-referred#people"><input name="q" value="{e(q)}" placeholder="Company, name or team">
+<button class="btn dark small">Search</button></form>
+<div class="people">{cards}</div></section>"""
+        self.send(page("Get referred", body, u, here="/get-referred"))
 
     def public_page(self, handle):
         r = self.referrer(handle)
         if not r:
             return self.not_found()
-        qy = self.query().get("q", "")
+        qs = self.query()
+        qy, show_all = qs.get("q", ""), qs.get("all") == "1"
         roles = store.roles(r["id"], qy)
         total = len(store.roles(r["id"]))
+        me = self.user()
+        # A signed-in visitor with a profile sees the roles in their own function first.
+        fit_note, mine = "", set()
+        if me and me["profile_done"] and me["id"] != r["id"] and total:
+            mine, matched = functions.matching_roles(roles, me["title"], me["team"])
+            if mine:
+                what = e(functions.label(mine))
+                keep_q = f"&q={urllib.parse.quote(qy)}" if qy else ""
+                if show_all:
+                    fit_note = (f'<p class="role-filter">Showing all roles. '
+                                f'<a href="/@{e(handle)}?{keep_q.lstrip("&")}">Show only {what} roles</a></p>')
+                elif matched:
+                    roles = matched
+                    fit_note = (f'<p class="role-filter">Showing {len(matched)} {what} role{"s" if len(matched) != 1 else ""}, '
+                                f'from your profile. <a href="/@{e(handle)}?all=1{keep_q}">Show all {total} roles</a></p>')
+                elif not qy:
+                    fit_note = (f'<p class="role-filter">No {what} roles are open right now, so here are all of them. '
+                                f'<a href="/profile">Edit your profile</a></p>')
+        elif me and not me["profile_done"] and total:
+            fit_note = '<p class="role-filter"><a href="/profile">Fill in your profile</a> to see the roles that match your work first.</p>'
         teams = defaultdict(list)
         for x in roles:
             teams[x["team"] or "Other"].append(x)
@@ -376,20 +675,21 @@ against your company's open roles, and you read the strongest first.</p><div cla
         ask_btn = (f'<a class="btn" href="/@{e(handle)}/ask">Ask {first} for a referral</a>'
                    f'<p class="muted small" style="margin:10px 0 0">Found the role somewhere else? Ask here and paste the job link.</p>'
                    if r["accepting"] else "")
-        me = self.user()
         if not role_html:
             role_html = (f'<div class="empty">No roles match that search.</div>' if qy else
                          f'<div class="empty">{first} hasn\'t loaded {e(r["company"] or "the company")}\'s open roles yet. '
                          f'{"You can still ask with a job link." if r["accepting"] else ""}</div>')
-        body = f"""<div class="page"><aside class="badge-card"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
+        hidden = self.work_note(r) if me and me["id"] == r["id"] else ""
+        body = hidden + f"""<div class="page"><aside class="badge-card"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
 <h1>{e(r["name"])}</h1><p class="role">{e(r["title"])}{" at " if r["title"] and r["company"] else ""}<b>{e(r["company"])}</b>{" · " + e(r["team"]) if r["team"] else ""}</p>
+{self.badge(r)}
 {linkedin_link(r["linkedin_url"])}
 {f'<p class="who" style="border:0;padding:0">{e(r["bio"])}</p>' if r["bio"] else ""}
 {f'<p class="who"><b>Who I can refer</b><br>{e(r["refer_for"])}</p>' if r["refer_for"] else ""}
 {closed}{ask_btn}<p class="foot">Ask me on RefSort</p></div></aside>
 <section><div class="roles-head"><div><span class="eyebrow">Open roles · {total}</span><h2>Roles at {e(r["company"] or "the company")}</h2></div>
-<form class="search"><input name="q" value="{e(qy)}" placeholder="Search roles, teams, places"><button class="btn dark small">Search</button></form></div>
-{role_html}</section></div>"""
+<form class="search">{'<input type="hidden" name="all" value="1">' if show_all else ""}<input name="q" value="{e(qy)}" placeholder="Search roles, teams, places"><button class="btn dark small">Search</button></form></div>
+{fit_note}{role_html}</section></div>"""
         self.send(page(r["name"], body, me, here=f"/@{handle}"))
 
     # ---------- asking for a referral ----------
@@ -403,6 +703,11 @@ against your company's open roles, and you read the strongest first.</p><div cla
         if u["id"] == r["id"]:
             return self.send(page("Your page", '<section class="card narrow"><h1>This is your own page.</h1>'
                                   '<p>Share it with people who want a referral from you.</p></section>', u))
+        if not u["email_verified"]:
+            return self.send(page("Confirm your email", '<section class="card narrow"><h1>Confirm your email first.</h1>'
+                                  '<p>We sent a link when you signed up. Use "Send it again" at the top if you can\'t find it.</p></section>', u))
+        if store.q("SELECT 1 FROM blocks WHERE referrer_id = ? AND candidate_id = ?", (r["id"], u["id"]), one=True):
+            return self.send(page("Closed", f'<section class="card narrow"><h1>{e(r["name"])} isn\'t taking requests from you.</h1></section>', u))
         if not r["accepting"]:
             return self.send(page("Closed", f'<section class="card narrow"><h1>{e(r["name"])} isn\'t taking requests right now.</h1></section>', u))
         f = f or {}
@@ -455,6 +760,9 @@ against your company's open roles, and you read the strongest first.</p><div cla
             return
         if u["id"] == r["id"]:
             return self.redirect(f"/@{handle}")
+        if not u["email_verified"] or store.q("SELECT 1 FROM blocks WHERE referrer_id = ? AND candidate_id = ?",
+                                              (r["id"], u["id"]), one=True):
+            return self.redirect(f"/@{handle}/ask")
         log = _ask_log[u["id"]]
         while log and log[0] < time.time() - 3600:
             log.popleft()
@@ -494,7 +802,18 @@ against your company's open roles, and you read the strongest first.</p><div cla
             f"VALUES (?, ?, ?, {', '.join('?' * len(vals))}, ?, ?)",
             [r["id"], u["id"], time.time(), *vals.values(), stored, Path(fname).name[:200]])
         threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()
+        if r["notify_asks"]:
+            who = " at ".join(x for x in (vals["current_title"], vals["current_company"]) if x)
+            mailer.send(r["email"], f'New referral ask from {u["name"]}',
+                        f'Hi {first_name(r["name"])},\n\n{u["name"]}{f" ({who})" if who else ""} asked you for a referral for '
+                        f'{self.role_name(r["id"], vals["role_id"], vals["job_url"])}.\n\nRefSort is checking their resume against the role. '
+                        f'See the ask and its fit score:\n{self.base_url()}/dashboard/r/{rid}\n\n'
+                        f'To stop these emails, turn off "Email me about new asks" on your dashboard: {self.base_url()}/dashboard\n')
         self.redirect(f"/@{handle}/thanks")
+
+    def role_name(self, referrer_id, role_id, job_url):
+        role = store.q("SELECT title FROM roles WHERE referrer_id = ? AND id = ?", (referrer_id, role_id), one=True) if role_id else None
+        return role["title"] if role else ("the role at " + job_url if job_url else "a role")
 
     def thanks(self, handle):
         r = self.referrer(handle)
@@ -503,7 +822,9 @@ against your company's open roles, and you read the strongest first.</p><div cla
         self.send(page("Sent", f'<section class="card narrow"><span class="eyebrow">Done</span><h1>Request sent.</h1><p>{e(r["name"])} will review it. '
                        'You can follow its status under <a href="/me/requests">My requests</a>. '
                        'If they refer you, the company\'s recruiting team usually reaches out by email.</p>'
-                       f'<p><a href="/@{e(handle)}">Back to {e(r["name"])}\'s page</a></p></section>', self.user()))
+                       f'<p><a href="/@{e(handle)}">Back to {e(r["name"])}\'s page</a></p></section>'
+                       + self.feedback_box(self.user(), "ask_sent", "How easy was it to ask for a referral here?", f"/@{handle}/thanks"),
+                       self.user()))
 
     def my_requests(self):
         u = self.need_user()
@@ -522,8 +843,10 @@ against your company's open roles, and you read the strongest first.</p><div cla
                          f'<div class="meta"><span class="st {e(q["status"])}">{e(CANDIDATE_STATUS.get(q["status"], q["status"]))}</span>'
                          f'<span>{ago(q["created_at"])}</span></div></div>')
         body = (f'<section><span class="eyebrow">Asks you have sent</span><h1 class="tally">{len(items)} ask{"s" if len(items) != 1 else ""}.</h1><div class="bars">'
-                f'{"".join(items) or "<div class=empty>You haven&#x27;t asked anyone yet. <a href=/#people>Find someone at your next company</a>.</div>"}'
+                f'{"".join(items) or "<div class=empty>You haven&#x27;t asked anyone yet. <a href=/get-referred>See how to get referred</a>.</div>"}'
                 f'</div></section>')
+        if any(q["status"] == "referred" for q in rows):
+            body += self.feedback_box(u, "referred", "You were referred. How did RefSort help?", "/me/requests")
         self.send(page("My asks", body, u, here="/me/requests"))
 
     # ---------- accounts ----------
@@ -542,37 +865,397 @@ against your company's open roles, and you read the strongest first.</p><div cla
         else:
             fields = field("Email", "email", f.get("email", ""), "email", req=True) + field("Password", "password", "", "password", req=True)
             title, button = "Log in", "Log in"
-            other = f'<span class="muted">New here?</span> <a href="/signup{q}">Sign up</a>'
+            other = (f'<span class="muted">New here?</span> <a href="/signup{q}">Sign up</a>'
+                     f' <span class="muted">·</span> <a href="/forgot">Forgot your password?</a>')
             intro = ""
         side = ("Make your referral page." if kind == "signup" else "Your asks, sorted.")
+        google = (f'<a class="btn google" href="/auth/google{q}">Continue with Google</a><div class="or"><span>or</span></div>'
+                  if google_signin() else "")
+        if kind == "signup":
+            other += ('<p class="muted small">By signing up you agree to the <a href="/terms">Terms</a> and the '
+                      '<a href="/privacy">Privacy policy</a>.</p>')
         self.send(page(title, f'<section class="auth"><div class="side"><img src="/assets/symbol.svg" alt=""><div class="d">{side}</div></div>'
-                       f'<div class="main"><h1>{title}</h1>{intro}{flash(err=err)}<form method="post" class="grid">'
+                       f'<div class="main"><h1>{title}</h1>{intro}{flash(err=err)}{google}<form method="post" class="grid">'
                        f'{hidden}{fields}<button class="btn">{button}</button></form><p style="margin-top:22px">{other}</p></div></section>'),
                   400 if err else 200)
 
     def auth_submit(self, kind, f):
         email = f.get("email", "").lower()
         nxt = safe_next(f.get("next", ""))
+        ip = self.client_ip()
         if kind == "login":
+            if limited("login-ip", ip, 20, 900) or limited("login-email", email, 10, 900):
+                return self.auth_page("login", "Too many tries. Wait 15 minutes, or reset your password.", f)
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
             if not r or not store.check_pw(f.get("password", ""), r["pw_hash"]):
                 return self.auth_page("login", "Wrong email or password.", f)
         else:
+            if limited("signup-ip", ip, 5, 3600):
+                return self.auth_page("signup", "Too many sign-ups from this network. Try again in an hour.", f)
             if len(f.get("password", "")) < 8:
                 return self.auth_page("signup", "Password must be at least 8 characters.", f)
             if not f.get("name") or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
                 return self.auth_page("signup", "Please enter your name and a valid email.", f)
             if store.q("SELECT 1 FROM users WHERE email = ?", (email,), one=True):
                 return self.auth_page("signup", "That email already has an account. Log in instead.", f)
-            store.run("INSERT INTO users (email, pw_hash, name, created_at) VALUES (?,?,?,?)",
-                      (email, store.hash_pw(f["password"]), f["name"], time.time()))
+            store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified) VALUES (?,?,?,?,0)",
+                      (email, store.hash_pw(f["password"]), f["name"][:200], time.time()))
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
+            self.send_verify(r)
         token = store.new_session(r["id"])
-        if not r["profile_done"]:
+        if not r["email_verified"]:
+            to = "/check-email"
+        elif not r["profile_done"]:
             to = "/profile" + ("?next=" + urllib.parse.quote(nxt) if nxt else "")
         else:
             to = nxt or ("/dashboard" if r["gives_referrals"] else "/")
-        self.redirect(to, f"sid={token}; Path=/; Max-Age={14 * 86400}; HttpOnly; SameSite=Lax")
+        self.redirect(to, session_cookie(token))
+
+    # ---------- Sign in with Google (name and email only; nothing from Gmail) ----------
+    def google_start(self):
+        if not google_signin():
+            return self.redirect("/login")
+        state, nonce, verifier = (secrets.token_urlsafe(24) for _ in range(3))
+        nxt = safe_next(self.query().get("next", ""))
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
+            "client_id": os.environ["GOOGLE_CLIENT_ID"], "redirect_uri": self.base_url() + "/auth/google/callback",
+            "response_type": "code", "scope": "openid email profile", "state": state, "nonce": nonce,
+            "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"})
+        val = ".".join([state, nonce, verifier, base64.urlsafe_b64encode(nxt.encode()).decode().rstrip("=")])
+        self.redirect(url, f'gsi={val}; Path=/auth/google; Max-Age=600; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
+
+    def google_callback(self):
+        qy = self.query()
+        c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
+        parts = c["gsi"].value.split(".") if "gsi" in c else []
+        if len(parts) != 4 or not secrets.compare_digest(qy.get("state", ""), parts[0]):
+            return self.auth_page("login", "That Google sign-in expired. Try again.")
+        state, nonce, verifier, nxt = parts[0], parts[1], parts[2], safe_next(base64.urlsafe_b64decode(parts[3] + "=" * (-len(parts[3]) % 4)).decode())
+        if "code" not in qy:
+            return self.auth_page("login", "Google sign-in was cancelled.")
+        try:
+            body = urllib.parse.urlencode({
+                "code": qy["code"], "client_id": os.environ["GOOGLE_CLIENT_ID"], "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+                "redirect_uri": self.base_url() + "/auth/google/callback", "grant_type": "authorization_code",
+                "code_verifier": verifier}).encode()
+            with urllib.request.urlopen(urllib.request.Request("https://oauth2.googleapis.com/token", body, method="POST"), timeout=20) as r:
+                tok = json.load(r)
+            # The ID token came straight from Google's token endpoint over HTTPS, so its claims are checked, not its signature
+            # (OpenID Connect Core 3.1.3.7).
+            seg = tok["id_token"].split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)))
+        except Exception:
+            return self.auth_page("login", "Couldn't finish signing in with Google. Try again.")
+        if (claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com")
+                or claims.get("aud") != os.environ["GOOGLE_CLIENT_ID"] or claims.get("exp", 0) < time.time()
+                or not secrets.compare_digest(str(claims.get("nonce", "")), nonce)):
+            return self.auth_page("login", "Couldn't finish signing in with Google. Try again.")
+        email, sub = (claims.get("email") or "").lower(), str(claims.get("sub", ""))
+        if not email or not sub or claims.get("email_verified") not in (True, "true"):
+            return self.auth_page("login", "Your Google account has no confirmed email. Sign up with email and a password instead.")
+        r = store.q("SELECT * FROM users WHERE google_sub = ?", (sub,), one=True)
+        if not r:
+            r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
+            if r and not r["email_verified"]:
+                # Someone may have signed up with this address without owning it: Google proves the owner, so their password goes.
+                store.run("UPDATE users SET pw_hash = ?, has_password = 0 WHERE id = ?", (store.hash_pw(secrets.token_urlsafe(32)), r["id"]))
+                store.end_all_sessions(r["id"])
+            if r:
+                store.run("UPDATE users SET google_sub = ?, email_verified = 1 WHERE id = ?", (sub, r["id"]))
+            else:
+                if limited("signup-ip", self.client_ip(), 5, 3600):
+                    return self.auth_page("signup", "Too many sign-ups from this network. Try again in an hour.")
+                name = (claims.get("name") or email.split("@")[0])[:200]
+                store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified, google_sub, has_password) "
+                          "VALUES (?,?,?,?,1,?,0)", (email, store.hash_pw(secrets.token_urlsafe(32)), name, time.time(), sub))
+            store.confirm_work_emails()  # a company Google account confirms the work email too
+            r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
+        token = store.new_session(r["id"])
+        to = (("/profile" + ("?next=" + urllib.parse.quote(nxt) if nxt else "")) if not r["profile_done"] else
+              nxt or ("/dashboard" if r["gives_referrals"] else "/"))
+        self.send_response(303)
+        self.send_header("Location", to)
+        self.send_header("Set-Cookie", session_cookie(token))
+        self.send_header("Set-Cookie", f'gsi=; Path=/auth/google; Max-Age=0; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
+        if SECURE:
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ---------- privacy policy and terms ----------
+    def legal(self, kind):
+        contact = (f'<a href="mailto:{e(CONTACT)}">{e(CONTACT)}</a>' if CONTACT else "the Contact link at the foot of every page")
+        if kind == "privacy":
+            title = "Privacy policy"
+            body = f"""<p class="muted">Last updated 13 December 2026.</p>
+<p>RefSort lets employees take referral requests on a page of their own, and lets candidates ask them there. This page says what
+we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
+show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
+<h2>What we keep</h2>
+<ul><li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
+your name, email and Google account ID, and nothing from your Gmail, Drive or contacts.</li>
+<li><b>Your profile:</b> LinkedIn link, title, company, team and location. Referrers can add a work email, which we use once
+to confirm where they work.</li>
+<li><b>Referral asks:</b> what a candidate sends with an ask: resume, note, expected pay, notice period, job link and contact
+details, plus the fit check RefSort writes about it and the referrer's status and notes.</li>
+<li><b>Imported asks:</b> if a referrer uploads their LinkedIn data export, we keep only the conversations that mention a referral.
+The rest of the file is read and discarded, never stored.</li>
+<li><b>Usage counts:</b> which pages are opened, where on a page people click (the position and the link or button
+label, never anything typed), the kind of device, and the site that sent the visitor. RefSort records this itself, without cookies,
+under an anonymous ID that changes every day. When you're signed in, it's linked to your account so we can see whether people come
+back. It's kept for 90 days and never shared.</li>
+<li><b>Ratings:</b> if you answer a one-tap "how was it?" question, your rating and comment.</li>
+<li><b>Server logs:</b> the page address of each request, kept briefly to keep the site running.</li></ul>
+<h2>Who sees it</h2>
+<ul><li><b>A referrer's page is public:</b> name, title, company, team, the text they write and their company's open roles. The
+work email itself is never shown, only its domain, like @acme.com.</li>
+<li><b>An ask is private:</b> only the referrer you sent it to, and you, can see it and its resume.</li>
+<li><b>RefSort's operator</b> can reach the database to run and fix the service, and sees overall counts. We look at individual
+records only to fix a problem, stop abuse or answer you.</li>
+<li><b>Services we use to run RefSort,</b> each only for its job:
+<ul><li>Fly.io hosts the site and the database, on encrypted disks.</li>
+<li>Resend sends our emails.</li>
+<li>Google handles "Sign in with Google".</li>
+<li>Anthropic, when the fit check uses Claude, reads the ask, its resume and the open roles to score the fit. Under Anthropic's API
+terms, that data isn't used to train its models.</li></ul></li></ul>
+<p>We never sell your data or share it for advertising.</p>
+<h2>Emails</h2>
+<p>We send emails to confirm your address, reset a password, tell a referrer about a new ask (they can turn this off), and tell a
+candidate once when they've been referred.</p>
+<h2>Cookies</h2>
+<p>One cookie keeps you signed in, and a short-lived one protects "Sign in with Google". There are no advertising or tracking cookies.</p>
+<h2>How long we keep it, and deleting it</h2>
+<p>We keep your data while you have an account. "Delete my account" at the bottom of your profile removes your profile, your page,
+every ask you sent or received and their resumes, straight away. Daily backups are kept for 5 days, so deleted data is gone from
+them within 5 days.</p>
+<h2>Your rights</h2>
+<p>You can see and correct your profile at any time, and delete everything yourself. For a copy of your data, or any other
+privacy question, write to {contact}.</p>
+<h2>Security</h2>
+<p>The site is served only over HTTPS. Passwords are hashed, stored Gmail access is encrypted, and the database sits on an
+encrypted disk. No system is perfectly secure; if we learn of a breach that affects you, we'll tell you.</p>
+<h2>Changes</h2>
+<p>If we change this policy in a way that matters, we'll email account holders before it takes effect.</p>"""
+        else:
+            title = "Terms of use"
+            body = f"""<p class="muted">Last updated 13 December 2026.</p>
+<p>These terms apply when you use RefSort. By creating an account, you agree to them.</p>
+<h2>What RefSort is</h2>
+<p>RefSort is a free tool. Employees take referral requests on their own page, and candidates ask them there. RefSort isn't an
+employer, a recruiter or an agent of any company listed on it. It isn't affiliated with them, and it doesn't promise a referral,
+an interview or a job.</p>
+<h2>Your account</h2>
+<ul><li>You must be at least 18, give true information and keep your password to yourself. One account per person.</li>
+<li>If you take referrals, you must work at the company you name. If you add a work email, it must be yours.</li></ul>
+<h2>Using it fairly</h2>
+<p>Don't:</p>
+<ul><li>send spam, mass asks, harassment or anything unlawful</li>
+<li>pretend to be someone else, or misstate where you work</li>
+<li>upload anyone else's details without their permission</li>
+<li>scrape the site, or try to get around its limits or security</li></ul>
+<p>Referrers follow their own employer's referral rules. Whether to refer someone, and any referral bonus, is between the referrer
+and their employer.</p>
+<h2>Your content</h2>
+<p>You own what you upload: your resume, notes and page. You let RefSort store it, show it to the people it's meant for and process
+it, including the automated fit check, only to run the service. Fit checks are automated estimates. They can be wrong, and they
+aren't a hiring decision.</p>
+<h2>Ending things</h2>
+<p>You can delete your account at any time from your profile. We may hide a page or close an account that breaks these terms or
+misstates who someone works for.</p>
+<h2>No guarantees</h2>
+<p>RefSort is provided as it is, without warranties, and we may change or stop it. As far as the law allows, we aren't liable for
+indirect losses, or for decisions referrers, candidates or companies make.</p>
+<h2>Changes and contact</h2>
+<p>If these terms change in a way that matters, we'll email account holders first. Questions: {contact}.</p>"""
+        self.send(page(title, f'<section class="card legal"><span class="eyebrow">RefSort</span><h1>{title}</h1>{body}</section>', self.user()))
+
+    # ---------- email confirmation and password reset ----------
+    def send_verify(self, u):
+        link = f'{self.base_url()}/verify?t={store.new_token(u["id"], "verify", 48)}'
+        mailer.send(u["email"], "Confirm your email for RefSort",
+                    f'Hi {u["name"]},\n\nConfirm your email to start using RefSort:\n{link}\n\n'
+                    "The link works for 48 hours. If you didn't sign up, ignore this email.\n")
+
+    def verify(self):
+        uid = store.use_token(self.query().get("t", ""), "verify")
+        if not uid:
+            return self.send(page("Link expired", '<section class="card narrow"><h1>That link has expired or was already used.</h1>'
+                                  '<p>Log in and use "Send it again" at the top of the page for a new one.</p></section>', self.user()), 400)
+        store.run("UPDATE users SET email_verified = 1 WHERE id = ?", (uid,))
+        u = self.reload_user()
+        nxt = "/profile" if not u or not u["profile_done"] else "/dashboard" if u["gives_referrals"] else "/get-referred"
+        self.send(page("Email confirmed", f'<section class="card narrow"><span class="eyebrow">Done</span><h1>Email confirmed.</h1>'
+                       f'<p><a class="btn" href="{nxt if u else "/login"}">Continue</a></p></section>', u))
+
+    def verify_resend(self, f):
+        u = self.need_user(f, profile=False, verified=False)
+        if not u:
+            return
+        if u["email_verified"]:
+            return self.redirect("/profile")
+        if limited("verify-resend", u["id"], 3, 3600):
+            return self.redirect("/check-email?sent=limit")
+        self.send_verify(u)
+        self.redirect("/check-email?sent=1")
+
+    def send_work_verify(self, u):
+        link = f'{self.base_url()}/verify-work?t={store.new_token(u["id"], "work", 72)}'
+        mailer.send(u["work_email"], "Confirm your work email for RefSort",
+                    f'Hi {first_name(u["name"])},\n\nConfirm this is your work email, so your RefSort referral page can go live:\n{link}\n\n'
+                    "Your page shows only the domain (like @yourcompany.com), never the address. The link works for 72 hours. "
+                    "If you didn't ask for this, ignore this email.\n")
+
+    def verify_work(self):
+        uid = store.use_token(self.query().get("t", ""), "work")
+        u = self.user()
+        if not uid:
+            return self.send(page("Link expired", '<section class="card narrow"><h1>That link has expired or was already used.</h1>'
+                                  '<p>Open your dashboard and use "Send it again" for a new one.</p></section>', u), 400)
+        store.run("UPDATE users SET work_verified = 1 WHERE id = ?", (uid,))
+        self.check_company(uid)
+        u = self.reload_user()
+        live = store.q("SELECT company_ok FROM users WHERE id = ?", (uid,), one=True)["company_ok"]
+        msg = ("Your page now shows a verified badge with your company." if live else
+               "Your page now shows a verified badge with this email's domain.")
+        self.send(page("Work email confirmed", '<section class="card narrow"><span class="eyebrow">Done</span><h1>Work email confirmed.</h1>'
+                       f'<p>{e(msg)}</p><p><a class="btn" href="{"/profile#company" if u and not live else "/dashboard" if u else "/login"}">Continue</a></p></section>', u))
+
+    def verify_work_resend(self, f):
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        if u["work_email"] and not u["work_verified"] and not limited("work-resend", u["id"], 3, 3600):
+            self.send_work_verify(u)
+            return self.dashboard(msg=f'Sent a new link to {u["work_email"]}.')
+        self.dashboard(err="You've asked for 3 emails this hour. Check your spam folder, or try again later.")
+
+    def badge(self, r):
+        """What a referrer's page shows about where they work: nothing unconfirmed, the work email's domain once it is
+        confirmed, and the company too when it matches that domain."""
+        if not (r["work_verified"] and r["work_email"]) or store.personal_email(r["work_email"]):
+            return ""
+        dom = e(store.email_domain(r["work_email"]))
+        if r["company_ok"]:
+            return f'<p class="verified">✓ Works at {e(r["company"])} · verified @{dom} email</p>'
+        return f'<p class="verified">✓ Verified work email · @{dom}</p>'
+
+    def check_company(self, uid):
+        """Does the company named belong to the work email's domain? A new pair that needs a look goes to the admins."""
+        status, new = store.refresh_company_ok(uid)
+        u = store.q("SELECT name, company, work_email FROM users WHERE id = ?", (uid,), one=True)
+        if status == "pending" and new and u and u["work_email"]:
+            for to in sorted(ADMIN_EMAILS):
+                mailer.send(to, f'Company to check: {u["company"]} · @{store.base_domain(store.email_domain(u["work_email"]))}',
+                            f'{u["name"]} says they work at {u["company"]}, with a work email at '
+                            f'@{store.email_domain(u["work_email"])}.\n\nApprove or reject it here:\n{self.base_url()}/admin#companies\n')
+        return status
+
+    def company_check(self, u):
+        """On the profile: whether the company matches the work email's domain, with a choice when it doesn't."""
+        if not u["gives_referrals"] or not u["work_email"] or not u["company"] or u["company_ok"] or is_admin(u):
+            return ""
+        domain = store.base_domain(store.email_domain(u["work_email"]))
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        row = store.q("SELECT status FROM domains WHERE domain = ? AND company_key = ?",
+                      (domain, store.company_key(u["company"])), one=True)
+        known = [c for c in store.domain_companies(u["work_email"]) if store.company_key(c) != store.company_key(u["company"])]
+        pick = ""
+        if known:
+            buttons = "".join(f'<button class="btn dark small" name="company" value="{e(c)}">Yes, {e(c)}</button>' for c in known[:5])
+            pick = (f'<p><b>Which company are you at?</b> People with an @{e(domain)} email are listed at '
+                    f'<b>{e(", ".join(known[:5]))}</b>.</p>'
+                    f'<form method="post" action="/profile/company" class="actions">{csrf}{buttons}</form>'
+                    f'<p class="muted small">Or keep <b>{e(u["company"])}</b>; your page stays live either way.</p>')
+        if row and row["status"] == "rejected":
+            return (f'<div class="work-note" id="company"><b>{e(u["company"])} doesn\'t seem to use @{e(domain)}.</b> Your page is live, '
+                    'and shows your verified email domain without the company. Check the company name below, '
+                    'or use the work email you have at that company.' + pick + '</div>')
+        if pick:
+            return f'<div class="work-note" id="company">{pick}</div>'
+        return ""
+
+    def company_choose(self, f):
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        choice = f.get("company", "")
+        if choice not in store.domain_companies(u["work_email"]):
+            return self.profile_page(err="Pick one of the companies shown, or edit the company name.")
+        store.run("UPDATE users SET company = ? WHERE id = ?", (choice, u["id"]))
+        self.check_company(u["id"])
+        self.reload_user()
+        self.profile_page(msg=f"Saved: {choice}.")
+
+    def work_note(self, u):
+        """A tip for referrers without a confirmed work email: confirming one adds a badge candidates trust."""
+        if not u["gives_referrals"] or u["work_verified"] or is_admin(u):
+            return ""
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        if not u["work_email"]:
+            return ('<div class="work-note"><b>Add your work email for a verified badge.</b> '
+                    'Candidates trust a page that shows you really work there. '
+                    '<a href="/profile#work">Add your work email</a></div>')
+        return (f'<div class="work-note"><b>Confirm your work email to show the verified badge.</b> We sent a link to '
+                f'<b>{e(u["work_email"])}</b>. <form method="post" action="/verify-work/resend" class="inline">{csrf}'
+                '<button class="link">Send it again</button></form> · <a href="/profile#work">Change it</a></div>')
+
+    def check_email(self):
+        """Where new accounts wait until they click the link in their confirmation email."""
+        u = self.user()
+        if not u:
+            return self.redirect("/login")
+        if u["email_verified"]:
+            return self.redirect("/profile" if not u["profile_done"] else "/dashboard" if u["gives_referrals"] else "/get-referred")
+        sent = self.query().get("sent")
+        note = (flash("Sent. The new link replaces the old one.") if sent == "1" else
+                flash(err="You've asked for 3 emails this hour. Check your spam folder, or try again later.") if sent == "limit" else "")
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        body = f"""<section class="card narrow check-email"><span class="eyebrow">One more step</span>
+<h1>Check your email.</h1>{note}
+<p>We sent a link to <b>{e(u["email"])}</b>. Click it to confirm your email, then you can set up your profile and your referral page.</p>
+<p class="muted small">It can take a minute. Not there? Check your spam or promotions folder. The link works for 48 hours.</p>
+<div class="actions"><form method="post" action="/verify/resend">{csrf}<button class="btn dark">Send it again</button></form>
+<form method="post" action="/logout">{csrf}<button class="link">Wrong email? Log out and sign up again</button></form></div></section>"""
+        self.send(page("Check your email", body, u, bar=False))
+
+    def forgot_page(self, msg="", err=""):
+        self.send(page("Reset password", f'<section class="card narrow"><h1>Reset your password</h1>{flash(msg, err)}'
+                       '<p class="muted">We\'ll email you a link to choose a new one.</p>'
+                       f'<form method="post" action="/forgot" class="grid">{field("Email", "email", "", "email", req=True)}'
+                       '<div><button class="btn">Email me a link</button></div></form></section>', self.user()))
+
+    def forgot_submit(self, f):
+        email = f.get("email", "").lower()
+        if limited("forgot-ip", self.client_ip(), 5, 3600) or limited("forgot-email", email, 3, 3600):
+            return self.forgot_page(err="Too many requests. Try again in an hour.")
+        u = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
+        if u:
+            link = f'{self.base_url()}/reset?t={store.new_token(u["id"], "reset", 1)}'
+            mailer.send(u["email"], "Reset your RefSort password",
+                        f'Hi {u["name"]},\n\nChoose a new password here:\n{link}\n\n'
+                        "The link works for one hour. If you didn't ask for this, ignore this email; your password stays the same.\n")
+        # Same answer either way, so this form can't be used to find out who has an account.
+        self.forgot_page(msg="If that email has an account, a reset link is on its way. It works for one hour.")
+
+    def reset_page(self, token="", err=""):
+        token = token or self.query().get("t", "")
+        pw = field("New password", "password", "", "password", req=True, attrs='minlength="8"', hint="At least 8 characters.")
+        self.send(page("New password", f'<section class="card narrow"><h1>Choose a new password</h1>{flash(err=err)}'
+                       f'<form method="post" action="/reset" class="grid"><input type="hidden" name="t" value="{e(token)}">'
+                       f'{pw}'
+                       '<div><button class="btn">Save password</button></div></form></section>'), 400 if err else 200)
+
+    def reset_submit(self, f):
+        if len(f.get("password", "")) < 8:
+            return self.reset_page(f.get("t", ""), "Password must be at least 8 characters.")
+        uid = store.use_token(f.get("t", ""), "reset")
+        if not uid:
+            return self.reset_page(f.get("t", ""), 'That link has expired or was already used. Ask for a new one on the "Forgot your password?" page.')
+        # Owning the inbox proves the email too. Every old session ends.
+        store.run("UPDATE users SET pw_hash = ?, email_verified = 1, has_password = 1 WHERE id = ?", (store.hash_pw(f["password"]), uid))
+        store.end_all_sessions(uid)
+        self.redirect("/dashboard", session_cookie(store.new_session(uid)))
 
     # ---------- profile (first step after sign-up) ----------
     def profile_page(self, msg="", err="", f=None):
@@ -594,34 +1277,55 @@ against your company's open roles, and you read the strongest first.</p><div cla
             top = "<span class=\"eyebrow\">Step 2 of 2</span><h1>Create your profile</h1><p class=\"muted\">The person you ask sees it with your request.</p>"
         elif first:
             top = ("<span class=\"eyebrow\">Step 2 of 2</span><h1>Make your referral page</h1><p class=\"muted\">Tell candidates where you work and who you can refer. "
-                   "Your page address comes from your LinkedIn link.</p>")
+                   "Your page address comes from your LinkedIn link. Next, bring in the referral asks already sitting in your "
+                   "LinkedIn messages, so every one is sorted by fit.</p>")
         else:
-            share = f'http://{e(self.headers.get("Host", "localhost"))}/@{e(u["handle"])}'
+            share = f'{e(self.base_url())}/@{e(u["handle"])}'
             top = (f'<div class="row"><h1>Your profile</h1>{toggle(u, "/profile") if has_page else ""}</div>'
                    + (f'<p class="muted">Your page: <a href="/@{e(u["handle"])}">{share}</a></p>' if has_page else ""))
+        personal = store.personal_email(u["email"])
+        known = store.domain_companies(u["work_email"] or ("" if personal else u["email"]))
+        suggested = known[0] if len(known) == 1 and not asker else ""  # the one company already confirmed for this domain
+        work_val = f.get("work_email", u["work_email"] or ("" if personal else u["email"]))
+        work_hint = ("Optional, for a verified badge. We email a link to confirm it; your page shows only the domain, like @acme.com. "
+                     "Personal addresses (Gmail, Outlook, Yahoo and so on) can't confirm where you work.")
+        if u["work_verified"]:
+            work_hint = "Confirmed. Changing it means confirming the new one."
+        work_field = "" if asker else (f'<div id="work">{field("Work email", "work_email", work_val, "email", hint=work_hint)}</div>')
         page_fields = "" if asker else f"""<fieldset><legend>Your page</legend>
 {field("About you, for your page", "bio", v("bio"), "textarea", hint="What you work on, in a few lines.")}
 {field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
 {field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Greenhouse, Lever, Ashby, SmartRecruiters or Workable board, e.g. https://job-boards.greenhouse.io/yourcompany")}
 </fieldset>"""
-        body = f"""<section class="card narrow">{top}{note}
+        body = f"""<section class="card narrow">{top}{note}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
 <form method="post" action="/profile" class="grid">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
 <fieldset><legend>About you</legend>
 {field("Name", "name", v("name"), req=True)}
 {field("LinkedIn profile URL", "linkedin_url", v("linkedin_url"), "url", req=True, hint="e.g. https://www.linkedin.com/in/your-name")}
 {field("Title", "title", v("title"), hint="e.g. Senior Software Engineer")}
-{field("Company", "company", v("company"), req=not asker)}
+{field("Company", "company", v("company") or suggested, req=not asker, attrs='list="known-companies"' if known else "",
+        hint=("People with your email's domain are at: " + ", ".join(known[:5]) + ". Pick yours, or type it.") if len(known) > 1 and not asker else "")}
+{('<datalist id="known-companies">' + "".join(f'<option value="{e(c)}">' for c in known) + '</datalist>') if known else ""}
+{work_field}
 {field("Team", "team", v("team"))}
 {field("Location", "location", v("location"))}
 </fieldset>
 {page_fields}
 <div><button class="btn">{"Make my referral page" if first and not asker else "Create profile" if first else "Save profile"}</button></div></form></section>"""
         if has_page:
+            body += f'<section class="card narrow">{self.import_card(u, wide=True)}</section>'
             n = len(store.roles(u["id"]))
             fetched = f'{n} roles, updated {ago(u["roles_fetched_at"])}' if u["roles_fetched_at"] else "No roles loaded yet."
             body += (f'<section class="card narrow" id="roles"><span class="eyebrow">Open roles</span><h2>{e(fetched)}</h2>'
                      f'<p class="muted">RefSort checks every ask against these. Add your careers page above, then load them.</p>'
                      f'<form method="post" action="/profile/roles">{csrf}<button class="btn dark">Load roles from careers page</button></form></section>')
+        body += (f'<section class="card narrow danger-zone" id="delete"><span class="eyebrow">Your data</span><h2>Delete my account</h2>'
+                 '<p class="muted">Removes your profile, your page and its roles, every ask you sent or received with their resumes, '
+                 'and your Gmail link. This can\'t be undone.</p>'
+                 f'<form method="post" action="/account/delete" class="grid">{csrf}'
+                 + (field("Type your password to confirm", "password", "", "password", req=True) if u["has_password"] else
+                    field("Type your email to confirm", "confirm_email", "", "email", req=True, hint=u["email"]))
+                 + '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
         self.send(page("Profile", body, u, here="/profile"), 400 if err else 200)
 
     def profile_submit(self, f):
@@ -637,6 +1341,13 @@ against your company's open roles, and you read the strongest first.</p><div cla
         asker = safe_next(f.get("next", "")).startswith("/@") or (u["profile_done"] and not u["gives_referrals"])
         if not f.get("company") and not asker:
             return self.profile_page(err="Add your company so people know where you can refer them.", f=f)
+        we = (f.get("work_email") or "").strip().lower()
+        if not asker:
+            if we and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", we):
+                return self.profile_page(err="That work email doesn't look right.", f=f)
+            if we and store.personal_email(we) and not is_admin(u):
+                return self.profile_page(err="That's a personal address, so it can't show where you work. Use your work email, like "
+                                             "you@yourcompany.com, or leave the field empty.", f=f)
         if f.get("careers_url") and not safe_url(f["careers_url"]):
             return self.profile_page(err="The careers page link must start with https://.", f=f)
         first = not u["profile_done"]
@@ -647,6 +1358,15 @@ against your company's open roles, and you read the strongest first.</p><div cla
                   (f["name"], li, f.get("title", ""), f.get("company", ""), f.get("location", ""), 1 if gives else 0,
                    handle, f.get("team", ""), f.get("bio", "")[:2000], f.get("refer_for", "")[:1000],
                    f.get("careers_url", ""), u["id"]))
+        if gives and not asker and not we and u["work_email"]:
+            store.run("UPDATE users SET work_email = '', work_verified = 0 WHERE id = ?", (u["id"],))
+        if gives and not asker and we and we != (u["work_email"] or "").lower():
+            same = we == u["email"].lower() and u["email_verified"]
+            store.run("UPDATE users SET work_email = ?, work_verified = ? WHERE id = ?", (we, 1 if same else 0, u["id"]))
+            if not same:
+                self.send_work_verify(self.reload_user())
+        if gives and not asker:
+            self.check_company(u["id"])
         u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
         if first and nxt:
@@ -663,7 +1383,12 @@ against your company's open roles, and you read the strongest first.</p><div cla
             return
         if not u["careers_url"]:
             return self.profile_page(err="Add your careers page URL first.")
+        if limited("roles", u["id"], 10, 3600):
+            return self.profile_page(err="Roles were loaded many times this hour. Try again later.")
         ats, token = fetch_jobs.detect(u["careers_url"])
+        # The server only ever calls the five boards' own APIs; the board name goes into their URL, so keep it plain.
+        if ats and not (re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", token or "") and token.strip(".")):
+            ats = None
         if not ats:
             return self.profile_page(err="That careers page isn't a supported job board. Look for a Greenhouse, Lever, "
                                          "Ashby, SmartRecruiters or Workable link on it and use that instead.")
@@ -733,9 +1458,10 @@ against your company's open roles, and you read the strongest first.</p><div cla
                 f'<div class="who"><b>{e(r["name"])}{chip}{src}</b><span>{e(sub)}</span></div>'
                 f'<div class="score">{score}</div></div>'
                 f'<div class="meta"><span class="st {e(r["status"])}">{e(r["status"])}</span><span>{ago(r["created_at"])}</span></div></a>')
-        share = f'http://{e(self.headers.get("Host", "localhost"))}/@{e(u["handle"])}'
+        share = f'{e(self.base_url())}/@{e(u["handle"])}'
         empty = (f'<div class="empty">No asks match these filters. <a href="/dashboard">Show all</a></div>' if qy else
-                 f'<div class="empty">No asks yet. Share your page: <code>{share}</code></div>')
+                 f'<div class="empty">No asks yet. Share your page: <code>{share}</code><br>'
+                 f'<a href="/dashboard/reply-kit">Get a ready reply that sends people there</a></div>')
         if total == 0:
             tally = "No asks yet."
         else:
@@ -746,35 +1472,112 @@ against your company's open roles, and you read the strongest first.</p><div cla
             '<div class="load-roles"><div><b>Load your company\'s open roles to sort these.</b>'
             '<span>Every ask is scored against the real roles. Without them, RefSort can\'t tell who fits.</span></div>'
             '<a class="btn" href="/profile#roles">Add your careers page</a></div>')
-        body = f"""<section><div class="dash-head"><div><span class="eyebrow">Requests to me</span><h1 class="tally">{tally}</h1></div>{toggle(u, "/dashboard")}</div>
-<div class="share">Your page <a href="/@{e(u["handle"])}">{share}</a></div>{flash(msg, err)}{load}
+        body = f"""<section><div class="dash-head"><div><span class="eyebrow">Requests to me</span><h1 class="tally">{tally}</h1>{toggle(u, "/dashboard")}{notify_toggle(u, "/dashboard")}</div>{self.import_card(u)}</div>
+{self.work_note(u)}<div class="share">Your page <a href="/@{e(u["handle"])}">{share}</a><a class="kit-link" href="/dashboard/reply-kit">Reply kit: answer every referral DM with this link →</a></div>{flash(msg, err)}{load}
 <nav class="tabs">{tabs}</nav><div class="pills">{pills}</div>
-<div class="bars">{"".join(items) or empty}</div></section>{self.import_card(u)}"""
+<div class="bars">{"".join(items) or empty}</div></section>"""
+        if store.q("SELECT COUNT(*) FROM requests WHERE referrer_id = ? AND opened_at IS NOT NULL", (u["id"],), one=True)[0] >= 3:
+            body += self.feedback_box(u, "queue", "Is this list saving you time compared with your LinkedIn inbox?", "/dashboard")
         self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err) else None, here="/dashboard"))
 
+    # ---------- reply kit: send people to the page instead of answering in DMs ----------
+    def reply_kit(self):
+        u = self.need_user(referrer=True)
+        if not u:
+            return
+        link = f'{self.base_url()}/@{u["handle"]}'
+        bare = re.sub(r"^https?://", "", link)
+        company = u["company"] or "my company"
+        first = (u["name"] or "").split()[0] if u["name"] else ""
+        texts = {
+            "reply": (f"Thanks for reaching out! I take all referral requests for {company} through one page, so I can see "
+                      f"your resume and the role side by side: {link} It takes about 5 minutes, and I go through every request there."),
+            "short": f"Thanks for asking! I take referral requests here: {link}",
+            "email": (f"Hi,\n\nThanks for reaching out about a referral at {company}. I handle all referral requests through one page, "
+                      f"where you can add your resume, the role you want and a short note: {link}\n\nIt takes about 5 minutes, and "
+                      f"your request is checked against the open roles, so it doesn't get lost in my inbox.\n\nBest,\n{first}"),
+            "headline": f"Referral requests: {bare}",
+            "about": (f"Asking for a referral at {company}? Please send it through my page rather than a DM: {link} "
+                      f"I see every request there with your resume and the role."),
+            "featured": f"Ask me for a referral at {company}",
+            "filter": '(referral OR "refer me") -from:linkedin.com -category:promotions',
+        }
+
+        def box(key, rows=3, label="Copy"):
+            return (f'<div class="copy"><textarea id="kit-{key}" rows="{rows}" spellcheck="false">{e(texts[key])}</textarea>'
+                    f'<button type="button" class="btn dark small" data-copy="kit-{key}">{label}</button></div>')
+
+        body = f"""<section class="kit"><a class="back" href="/dashboard">← Requests to me</a>
+<span class="eyebrow">Reply kit</span><h1>Answer every referral DM with one link.</h1>
+<p class="lead muted">Don't read and answer each ask in LinkedIn. Send people to your page, where they add their resume and the role,
+and RefSort sorts them by fit. Edit any text below before you copy it.</p>
+
+<div class="kit-card"><span class="step">1</span><div><h2>The reply</h2>
+<p class="muted">Paste this as your answer to a referral DM on LinkedIn.</p>{box("reply", 4)}
+<h4>Shorter version</h4>{box("short", 2)}</div></div>
+
+<div class="kit-card"><span class="step">2</span><div><h2>Make it a two-second shortcut</h2>
+<p class="muted">Save the reply as a text shortcut on your phone and laptop. Typing <code>;ref</code> anywhere, LinkedIn included,
+then fills in the whole message. Nothing is sent for you: you still press send.</p>
+<div class="how"><div><h3>iPhone</h3><ol><li>Copy the reply above.</li><li>Settings → General → Keyboard → Text Replacement → <b>+</b>.</li>
+<li>Paste it into <b>Phrase</b>, type <code>;ref</code> as the <b>Shortcut</b>, then Save.</li></ol></div>
+<div><h3>Mac</h3><ol><li>Copy the reply above.</li><li>System Settings → Keyboard → Text Replacements… → <b>+</b>.</li>
+<li>Type <code>;ref</code> under <b>Replace</b> and paste the reply under <b>With</b>.</li></ol>
+<p class="muted small">With iCloud on, iPhone and Mac share these shortcuts.</p></div>
+<div><h3>Android (Gboard)</h3><ol><li>Copy the shorter version above.</li><li>Gboard settings → Dictionary → Personal dictionary → your language → <b>+</b>.</li>
+<li>Paste it as the word and type <code>;ref</code> as the shortcut.</li></ol>
+<p class="muted small">Some keyboards cap the length, which is why the shorter version is there.</p></div></div></div></div>
+
+<div class="kit-card"><span class="step">3</span><div><h2>Get fewer DMs in the first place</h2>
+<p class="muted">Put your page on your LinkedIn profile, so people find it before they message you.</p>
+<div class="how two"><div><h3>Add to your headline</h3>{box("headline", 1)}</div>
+<div><h3>Add to your About section</h3>{box("about", 3)}</div>
+<div><h3>Featured link</h3><p class="muted small">Profile → Add section → Featured → Add a link. Paste your page, then use this title:</p>
+{box("featured", 1, "Copy title")}<div class="copy"><textarea id="kit-link" rows="1" spellcheck="false">{e(link)}</textarea>
+<button type="button" class="btn dark small" data-copy="kit-link">Copy link</button></div></div></div></div></div>
+
+<div class="kit-card"><span class="step">4</span><div><h2>Referral emails: reply automatically</h2>
+<p class="muted">Gmail can answer referral emails for you with a saved reply. This is Gmail's own feature, set up in your account.</p>
+{box("email", 8, "Copy email")}
+<ol><li>Gmail → Settings → See all settings → <b>Advanced</b> → Templates: <b>Enable</b> → Save changes.</li>
+<li>Compose a new email, paste the text above, then ⋮ → Templates → Save draft as template → <b>Save as new template</b>. Call it "Referral reply".</li>
+<li>In the Gmail search bar, open the search options. Paste this into <b>Has the words</b>:</li></ol>
+{box("filter", 1, "Copy filter")}
+<ol start="4"><li>Click <b>Create filter</b>, tick <b>Send template</b>, choose "Referral reply", then <b>Create filter</b>.</li></ol>
+<p class="muted small">It answers every email that matches, so check your sent mail for the first few days, and narrow the words if it
+replies to emails it shouldn't.</p></div></div>
+
+<p class="muted small kit-why">Why isn't the LinkedIn reply automatic? LinkedIn bans tools that send messages for you, and accounts that
+use them get restricted. RefSort never logs in to LinkedIn for you.</p></section>
+<script src="/assets/kit.js" defer></script>"""
+        self.send(page("Reply kit", body, u, here="/dashboard"))
+
     # ---------- bringing in asks from LinkedIn and Gmail ----------
-    def import_card(self, u):
+    def import_card(self, u, wide=False):
+        """LinkedIn and Gmail sync. Compact at the top of the dashboard; wide on the profile page."""
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
-        synced = f' Last synced {ago(u["synced_at"])}.' if u["synced_at"] else ""
+        synced = f'<span class="muted small">Last synced {ago(u["synced_at"])}.</span>' if u["synced_at"] else ""
         if u["gmail_token"]:
-            gmail = (f'<p>Connected as <b>{e(u["gmail_email"])}</b>.{synced}</p><div class="actions">'
-                     f'<form method="post" action="/import/gmail">{csrf}<button class="btn dark small">Sync Gmail now</button></form>'
-                     f'<form method="post" action="/gmail/disconnect">{csrf}<button class="link">Disconnect</button></form></div>')
+            gmail = (f'<div class="sync-row"><span>Gmail · <b>{e(u["gmail_email"])}</b></span><div class="actions">'
+                     f'<form method="post" action="/import/gmail">{csrf}<button class="btn dark small">Sync Gmail</button></form>'
+                     f'<form method="post" action="/gmail/disconnect">{csrf}<button class="link">Disconnect</button></form></div></div>')
         elif imports.gmail_configured():
-            gmail = ('<p class="muted small">Read-only. RefSort looks only for emails that mention a referral, '
-                     'and never sends or changes anything.</p><a class="btn dark small" href="/gmail/connect">Connect Gmail</a>')
+            gmail = ('<div class="sync-row"><span>Gmail <span class="muted small">read-only, referral emails only</span></span>'
+                     '<a class="btn dark small" href="/gmail/connect">Connect Gmail</a></div>')
         else:
-            gmail = ('<p class="muted small">Not set up on this server yet. Whoever runs it adds a Google OAuth client '
-                     '(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET); see the README.</p>')
-        return f"""<section class="imports"><span class="eyebrow">Bring in asks from elsewhere</span>
-<h2>Old asks join the same sorted list.</h2>
-<p class="muted" style="max-width:620px">Referral asks that reached you before your page did get the same fit check.</p>
-<div class="cols"><div class="card" style="margin:0"><h3>LinkedIn messages</h3>
-<p class="muted small">In LinkedIn: Settings → Data privacy → Get a copy of your data → tick Messages and Invitations.
-LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's read on this machine.</p>
-<form method="post" action="/import/linkedin" enctype="multipart/form-data" class="grid">{csrf}
-<input type="file" name="export" accept=".zip,application/zip" required><div><button class="btn dark small">Upload and sync</button></div></form></div>
-<div class="card" style="margin:0"><h3>Gmail</h3>{gmail}</div></div></section>"""
+            gmail = ""  # Gmail import is off until GMAIL_IMPORT=1 (Google must review the Gmail permission first)
+        linkedin = (f'<form method="post" action="/import/linkedin" enctype="multipart/form-data" class="sync-row">{csrf}'
+                    f'<label class="file"><span>LinkedIn export</span><input type="file" name="export" accept=".zip,application/zip" required></label>'
+                    f'<button class="btn dark small">Upload and sync</button></form>')
+        how = ('<details><summary>How to get your LinkedIn export</summary><p class="muted small">In LinkedIn: Settings → Data privacy → '
+               'Get a copy of your data → tick Messages and Invitations. LinkedIn emails you a zip, usually within a day. '
+               'Upload it as it is; it\'s read on this machine.</p></details>')
+        where = "LinkedIn and Gmail" if imports.gmail_configured() else "LinkedIn"
+        intro = (f"<h2>Bring in the asks already in your inbox.</h2><p class=\"muted\">Referral requests sent to your {where} "
+                 "before you had a page get the same fit check and join one sorted list.</p>" if wide else
+                 f"<b>Bring in your {where} asks</b>")
+        return (f'<section class="sync{" wide" if wide else ""}" id="sync">{"<span class=\"eyebrow\">Sync</span>" if wide else ""}'
+                f'{intro}{linkedin}{gmail}{how}{synced}</section>')
 
     def save_asks(self, u, source, asks):
         """Store imported asks; returns (new, updated). Re-imports update the text and re-run the fit check."""
@@ -805,6 +1608,8 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
         u = self.need_user(f, referrer=True)
         if not u:
             return
+        if limited("import", u["id"], 10, 3600):
+            return self.dashboard(err="That's a lot of uploads for one hour. Try again later.")
         if "export" not in files:
             return self.dashboard(err="Choose the LinkedIn export zip first.")
         try:
@@ -819,10 +1624,12 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
         u = self.need_user(f, referrer=True)
         if not u:
             return
+        if limited("import", u["id"], 10, 3600):
+            return self.dashboard(err="That's a lot of syncs for one hour. Try again later.")
         if not u["gmail_token"] or not imports.gmail_configured():
             return self.dashboard(err="Connect Gmail first.")
         try:
-            asks = imports.gmail_asks(u["gmail_token"], u["gmail_email"])
+            asks = imports.gmail_asks(secretbox.unseal(u["gmail_token"]), u["gmail_email"])
         except Exception as ex:  # network or revoked access
             return self.dashboard(err=f"Couldn't read Gmail ({ex}). Try again, or disconnect and connect it again.")
         new, updated = self.save_asks(u, "gmail", asks)
@@ -834,7 +1641,7 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
             return
         if not imports.gmail_configured():
             return self.dashboard(err="Gmail isn't set up on this server.")
-        self.redirect(imports.gmail_auth_url(self.headers.get("Host", "127.0.0.1:8787"), u["csrf"]))
+        self.redirect(imports.gmail_auth_url(self.base_url(), u["csrf"]))
 
     def gmail_callback(self):
         u = self.need_user(referrer=True)
@@ -846,12 +1653,12 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
         if "code" not in qy:
             return self.dashboard(err="Gmail wasn't connected" + (f" ({qy['error']})." if qy.get("error") else "."))
         try:
-            token, email = imports.gmail_exchange(self.headers.get("Host", "127.0.0.1:8787"), qy["code"])
+            token, email = imports.gmail_exchange(self.base_url(), qy["code"])
         except Exception as ex:
             return self.dashboard(err=f"Couldn't finish connecting Gmail: {ex}")
         if not token:
             return self.dashboard(err="Google didn't return lasting access. Remove RefSort at myaccount.google.com/permissions and connect again.")
-        store.run("UPDATE users SET gmail_token = ?, gmail_email = ? WHERE id = ?", (token, email, u["id"]))
+        store.run("UPDATE users SET gmail_token = ?, gmail_email = ? WHERE id = ?", (secretbox.seal(token), email, u["id"]))
         self.reload_user()
         self.redirect("/dashboard")
 
@@ -869,6 +1676,8 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
             safe = re.sub(r"[^\w.-]", "_", r["resume_name"] or "resume.pdf")
             return self.send(p.read_bytes(), ctype="application/pdf",
                              headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+        if not r["opened_at"]:
+            store.run("UPDATE requests SET opened_at = ? WHERE id = ?", (time.time(), rid))
         fit = json.loads(r["fit_json"]) if r["fit_json"] else {}
         role = fit.get("role")
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
@@ -888,12 +1697,16 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
             alts = "".join(f'<li><b>{e(a["title"])}</b> · {e(a["fit"])}. {e(a["reason"])}</li>' for a in fit.get("alternatives", []))
             engine = ("Checked by Claude." if r["fit_engine"] == "claude" else
                       "Basic keyword match. Connect Claude for a real read of the resume (see README).")
+            # Rubric breakdown (fit checks from before the rubric have no "scores" or "flags": both stay optional).
+            rubric = (fitcheck._scores_line(fit["scores"]) + (f' · evidence for {fit["evidence_coverage"]}% of the weight'
+                      if fit.get("evidence_coverage") is not None else "")) if isinstance(fit.get("scores"), dict) else ""
             role_line = (f'<a href="{e(safe_url(role["url"]))}" target="_blank" rel="noopener">{e(role["title"])}</a> · {e(role["team"])} · {e(role["location"])}'
                          if role else f'<span class="error">{e(fit.get("role_note"))}</span>')
             fit_html = f"""<div class="meter {e(vd)}"><i style="width:{sc}%"></i></div>
 <p style="font-size:19px;max-width:760px">{e(fit.get("summary"))}</p><p><b>Role</b> {role_line}</p>
-<div class="three"><div><h4>Strengths</h4>{ul(fit.get("strengths"))}</div><div><h4>Gaps</h4>{ul(fit.get("gaps"))}</div>
-<div><h4>Missing</h4>{ul(fit.get("missing_info"))}</div></div>
+{f'<p class="muted small">{e(rubric)}</p>' if rubric else ""}
+<div class="three four"><div><h4>Strengths</h4>{ul(fit.get("strengths"))}</div><div><h4>Gaps</h4>{ul(fit.get("gaps"))}</div>
+<div><h4>Flags</h4>{ul(fit.get("flags"))}</div><div><h4>Missing</h4>{ul(fit.get("missing_info"))}</div></div>
 {f"<h4>Roles they may fit better</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>"""
         facts = [("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>' if r["email"] else ""),
                  ("LinkedIn", linkedin_link(r["linkedin_url"], r["linkedin_url"])),
@@ -903,7 +1716,25 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
                  ("Job link", f'<a href="{e(safe_url(r["job_url"]))}" target="_blank" rel="noopener">{e(r["job_url"])}</a>' if safe_url(r["job_url"]) else ""),
                  ("Resume", f'<a href="/dashboard/r/{rid}/resume">{e(r["resume_name"] or "resume.pdf")}</a>' if r["resume_file"] else "")]
         dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in facts if v)
+        if r["candidate_id"]:
+            blocked = store.q("SELECT 1 FROM blocks WHERE referrer_id = ? AND candidate_id = ?", (u["id"], r["candidate_id"]), one=True)
+            block_form = (f'<form method="post" action="/dashboard/r/{rid}/{"unblock" if blocked else "block"}" style="margin-top:8px">{csrf}'
+                          + ('<span class="muted small">You blocked this person. </span><button class="link">Unblock</button>' if blocked else
+                             '<button class="link danger">Block this person</button> <span class="muted small">They can\'t send you asks; '
+                             'this one is marked declined.</span>') + '</form>')
+        else:
+            block_form = ""
         opts = "".join(f'<option value="{s}"{" selected" if s == r["status"] else ""}>{s.title()}</option>' for s in STATUSES)
+        can_tell = bool(r["candidate_id"] and r["email"])
+        if r["status"] == "referred":
+            told = (f' {e(first_name(r["name"]))} was emailed {ago(r["told_at"])}.' if r["told_at"] else
+                    "" if can_tell else " They asked outside RefSort, so let them know yourself.")
+            referred = f'<div class="referred-done"><b>Referred{" " + ago(r["referred_at"]) if r["referred_at"] else ""}.</b>{told}</div>'
+        else:
+            referred = (f'<form method="post" action="/dashboard/r/{rid}/referred" class="referred-form">{csrf}'
+                        f'<button class="btn">I\'ve referred them</button><small>Do this after you submit the referral in your company\'s system. '
+                        + (f'RefSort marks the ask referred and emails {e(first_name(r["name"]))} to let them know.' if can_tell else
+                           'They asked outside RefSort, so RefSort can\'t email them: let them know yourself.') + '</small></form>')
         src = f'<span class="src" style="opacity:1">{SOURCES[r["source"]]}</span>' if r["source"] in SOURCES else ""
         label = "Checking" if pend else VERDICTS.get(r["verdict"], "")
         body = f"""<a class="back" href="/dashboard">← All asks</a>
@@ -913,36 +1744,530 @@ LinkedIn emails you a zip, usually within a day. Upload it here as it is; it's r
 {fit_html}
 <div class="split" style="margin-top:40px"><section class="card"><span class="eyebrow">{"Their message" if r["source"] in SOURCES else "Application"}</span>
 {f"<dl>{dl}</dl>" if dl else ""}<div class="letter" style="margin-top:{18 if dl else 0}px">{e(r["cover_letter"]) or '<span class="muted">No cover letter.</span>'}</div></section>
-<section class="card"><span class="eyebrow">Your decision</span><form method="post" action="/dashboard/r/{rid}/status" class="grid">{csrf}
+<section class="card"><span class="eyebrow">Your decision</span>{referred}<form method="post" action="/dashboard/r/{rid}/status" class="grid">{csrf}
 <label>Status<select name="status">{opts}</select></label>{field("Private note", "note", r["note"], "textarea")}
 <div><button class="btn">Save</button></div></form>
 <form method="post" action="/dashboard/r/{rid}/recheck" style="margin-top:16px">{csrf}<button class="link">Run the fit check again</button></form>
-<p class="muted small" style="margin-top:16px">The candidate sees only the status, never the fit check or your note.
-RefSort never messages them. Reply by email, and submit the referral in your company's own system.</p></section></div>"""
+{block_form}<p class="muted small" style="margin-top:16px">The candidate sees only the status, never the fit check or your note.
+RefSort emails them only when you mark them referred. Submit the referral in your company's own system.</p></section></div>"""
+        if r["status"] == "referred":
+            body += self.feedback_box(u, "referred_someone", "How easy was it to decide and refer with RefSort?", f"/dashboard/r/{rid}")
         self.send(page(r["name"], body, u, refresh=4 if pend else None, here="/dashboard"))
 
     def request_action(self, rid, action, f):
         u = self.need_user(f, referrer=True)
         if not u:
             return
-        r = store.q("SELECT id FROM requests WHERE id = ? AND referrer_id = ?", (rid, u["id"]), one=True)
+        r = store.q("SELECT * FROM requests WHERE id = ? AND referrer_id = ?", (rid, u["id"]), one=True)
         if not r:
             return self.not_found()
-        if action == "status" and f.get("status") in STATUSES:
+        if action == "block" and r["candidate_id"]:
+            store.run("INSERT OR IGNORE INTO blocks VALUES (?,?,?)", (u["id"], r["candidate_id"], time.time()))
+            store.run("UPDATE requests SET status = 'declined' WHERE referrer_id = ? AND candidate_id = ? AND status IN ('new','reviewing')",
+                      (u["id"], r["candidate_id"]))
+        elif action == "unblock":
+            store.run("DELETE FROM blocks WHERE referrer_id = ? AND candidate_id = ?", (u["id"], r["candidate_id"]))
+        elif action == "status" and f.get("status") in STATUSES:
             store.run("UPDATE requests SET status = ?, note = ? WHERE id = ?", (f["status"], f.get("note", "")[:4000], rid))
+            if f["status"] == "referred":
+                self.mark_referred(u, r)
+        elif action == "referred":
+            store.run("UPDATE requests SET status = 'referred' WHERE id = ?", (rid,))
+            self.mark_referred(u, r)
         elif action == "recheck":
             store.run("UPDATE requests SET fit_state = 'pending' WHERE id = ?", (rid,))
             threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()
         self.redirect(f"/dashboard/r/{rid}")
 
+    def mark_referred(self, u, r):
+        """Record when the ask was referred, and email the candidate once (only asks sent through RefSort)."""
+        store.run("UPDATE requests SET referred_at = COALESCE(referred_at, ?) WHERE id = ?", (time.time(), r["id"]))
+        if not (r["candidate_id"] and r["email"]) or r["told_at"]:
+            return
+        company = u["company"] or "their company"
+        mailer.send(r["email"], f'{u["name"]} referred you at {company}',
+                    f'Hi {first_name(r["name"])},\n\nGood news: {u["name"]} has referred you for '
+                    f'{self.role_name(u["id"], r["role_id"], r["job_url"])} at {company}.\n\n'
+                    f"What happens next is up to {company}'s recruiting team, who usually get in touch directly if they want to "
+                    "move forward. A referral doesn't guarantee an interview.\n\n"
+                    f"See all your asks: {self.base_url()}/me/requests\n\nGood luck!\nRefSort\n")
+        store.run("UPDATE requests SET told_at = ? WHERE id = ?", (time.time(), r["id"]))
+
+    # ---------- usage: clicks, feedback ----------
+    def click(self):
+        """Click beacon from track.js: screen, position, link label. Anonymous; no form token, so it's tightly checked."""
+        if limited("click", self.client_ip(), 300, 3600):
+            return self.send("", 204, "text/plain")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            d = json.loads(self.rfile.read(min(n, 2000)) or b"{}")
+            screen, x, y = str(d.get("s", "")), int(d.get("x", 0)), int(d.get("y", 0))
+        except (ValueError, TypeError):
+            return self.send("", 204, "text/plain")
+        agent = self.headers.get("User-Agent", "")
+        u = self.user()
+        known = screen in SCREENS or screen in ("/dashboard/r/:id", "/@:handle", "/@:handle/ask", "/@:handle/thanks")
+        if known and -2000 <= x <= 2000 and 0 <= y <= 30000 and agent and not BOT_RE.search(agent) and not is_admin(u):
+            store.log_event(store.visitor_id(self.client_ip(), agent), u["id"] if u else None, "click", screen,
+                            re.sub(r"\s+", " ", str(d.get("l", "")))[:40], x, y, "mobile" if d.get("m") else "desktop")
+        self.send("", 204, "text/plain")
+
+    MOMENTS = {"ask_sent": "candidate", "referred": "candidate", "queue": "referrer", "referred_someone": "referrer"}
+
+    def feedback_box(self, u, moment, question, back):
+        """One-tap 1 to 5 rating with an optional comment, asked once per person per moment."""
+        if not u or moment not in self.MOMENTS:
+            return ""
+        if store.q("SELECT 1 FROM feedback WHERE user_id = ? AND moment = ?", (u["id"], moment), one=True):
+            return ('<section class="card narrow feedback"><b>Thanks for telling us.</b></section>'
+                    if self.query().get("thanks_feedback") == "1" else "")
+        faces = "".join(f'<button class="face" name="score" value="{i}" title="{t}">{i}</button>'
+                        for i, t in enumerate(["Very hard", "Hard", "Okay", "Easy", "Very easy"], 1))
+        return (f'<section class="card narrow feedback"><form method="post" action="/feedback">'
+                f'<input type="hidden" name="csrf" value="{e(u["csrf"])}"><input type="hidden" name="moment" value="{moment}">'
+                f'<input type="hidden" name="back" value="{e(back)}"><b>{e(question)}</b>'
+                '<span class="muted small">1 is very hard, 5 is very easy. Tap one; a comment is optional.</span>'
+                '<input name="comment" maxlength="500" placeholder="Anything we should fix? (optional)">'
+                f'<div class="faces">{faces}</div></form></section>')
+
+    def feedback_submit(self, f):
+        u = self.need_user(f, profile=False)
+        if not u:
+            return
+        moment = f.get("moment", "")
+        try:
+            score = int(f.get("score", ""))
+        except ValueError:
+            score = 0
+        if moment in self.MOMENTS and 1 <= score <= 5:
+            store.run("INSERT OR IGNORE INTO feedback (t, user_id, side, moment, score, comment) VALUES (?,?,?,?,?,?)",
+                      (time.time(), u["id"], self.MOMENTS[moment], moment, score, f.get("comment", "")[:500]))
+        back = safe_next(f.get("back", "")) or "/"
+        self.redirect(back + ("&" if "?" in back else "?") + "thanks_feedback=1")
+
+    # ---------- admin: insights (funnels, drop-off, repeat, response, sentiment) and heatmaps ----------
+    def insights_page(self):
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        if not is_admin(u):
+            return self.not_found()
+        try:
+            days = max(1, min(90, int(self.query().get("days", "30"))))
+        except ValueError:
+            days = 30
+        now, start = time.time(), time.time() - days * 86400
+        q, one = store.q, (lambda sql, a=(): store.q(sql, a, one=True)[0] or 0)
+        admins = tuple(sorted(ADMIN_EMAILS))
+        not_admin = "NOT (" + (" OR ".join(["LOWER(email) = ?"] * len(admins)) or "0") + ")"
+
+        def pct(a, b):
+            return f"{100 * a / b:.0f}%" if b else "–"
+
+        def median(xs):
+            xs = sorted(xs)
+            return xs[len(xs) // 2] if xs else None
+
+        def hours(h):
+            return "–" if h is None else (f"{h * 60:.0f} min" if h < 1 else f"{h:.1f} h" if h < 48 else f"{h / 24:.1f} days")
+
+        def funnel(title, note, steps):
+            top = steps[0][1] if steps else 0
+            rows, prev = "", None
+            for name, n in steps:
+                drop = "" if prev is None else (f'<span class="drop">−{pct(prev - n, prev)}</span>' if prev else "")
+                width = 100 * n / top if top else 0
+                rows += (f'<div class="fstep"><div class="fname">{e(name)}</div><div class="fbar"><i style="width:{width:.1f}%"></i></div>'
+                         f'<div class="fnum"><b>{n:,}</b> {pct(n, top)} {drop}</div></div>')
+                prev = n
+            return f'<section class="admin-group"><h2>{e(title)}</h2><p class="muted small">{e(note)}</p><div class="funnel">{rows}</div></section>'
+
+        # --- screen views, sessions and exits (a session ends after 30 minutes without a page view) ---
+        views = q("SELECT visitor, user_id, screen, obj, t, device, source FROM events WHERE kind = 'view' AND t > ? ORDER BY visitor, t", (start,))
+        by_visitor = defaultdict(list)
+        for v in views:
+            by_visitor[v["visitor"]].append(v)
+        sessions = []
+        for vs in by_visitor.values():
+            cur = [vs[0]]
+            for a, b in zip(vs, vs[1:]):
+                if b["t"] - a["t"] > 1800:
+                    sessions.append(cur)
+                    cur = []
+                cur.append(b)
+            sessions.append(cur)
+        stat = defaultdict(lambda: {"views": 0, "visitors": set(), "sessions": 0, "exits": 0, "landings": 0, "phone": 0})
+        for sess in sessions:
+            seen = set()
+            for v in sess:
+                st = stat[v["screen"]]
+                st["views"] += 1
+                st["phone"] += v["device"] == "mobile"
+                st["visitors"].add(v["visitor"])
+                if v["screen"] not in seen:
+                    st["sessions"] += 1
+                    seen.add(v["screen"])
+            stat[sess[0]["screen"]]["landings"] += 1
+            stat[sess[-1]["screen"]]["exits"] += 1
+        screen_rows = "".join(
+            f'<tr><td><a href="/admin/heatmap?screen={urllib.parse.quote(k)}&days={days}">{e(k)}</a></td><td>{v["views"]:,}</td>'
+            f'<td>{len(v["visitors"]):,}</td><td>{pct(v["phone"], v["views"])}</td><td>{v["landings"]:,}</td><td>{v["exits"]:,}</td>'
+            f'<td>{pct(v["exits"], v["sessions"])}</td></tr>'
+            for k, v in sorted(stat.items(), key=lambda kv: -kv[1]["views"]))
+        bounce = sum(1 for sess in sessions if len(sess) == 1)
+        phone_visits = sum(1 for sess in sessions if sess[0]["device"] == "mobile")  # a visit counts by the device it started on
+        desk_visits = len(sessions) - phone_visits
+        sources = defaultdict(int)
+        for sess in sessions:
+            sources[sess[0]["source"] or "Direct or unknown"] += 1
+        source_rows = "".join(f"<tr><td>{e(k)}</td><td>{n:,}</td><td>{pct(n, len(sessions))}</td></tr>"
+                              for k, n in sorted(sources.items(), key=lambda kv: -kv[1])[:10])
+
+        def path_funnel(steps):
+            """Visitors who saw each screen in order on the same day (the anonymous ID changes daily)."""
+            counts = [0] * len(steps)
+            for vs in by_visitor.values():
+                i, last = 0, 0.0
+                for v in vs:
+                    if i < len(steps) and v["screen"] == steps[i] and v["t"] >= last:
+                        counts[i] += 1
+                        last, i = v["t"], i + 1
+            return list(zip(steps, counts))
+
+        # --- account funnels from the database ---
+        cohort = (start,) + admins
+        refs = q(f"SELECT * FROM users WHERE created_at > ? AND {not_admin} AND gives_referrals = 1", cohort)
+        ref_ids = [r["id"] for r in refs]
+        handles = {r["handle"]: r["id"] for r in refs if r["handle"]}
+        visited = {x["obj"] for x in q("SELECT DISTINCT obj, user_id FROM events WHERE kind = 'view' AND screen = '/@:handle'")
+                   if x["obj"] in handles and x["user_id"] != handles[x["obj"]]}
+        req = q("SELECT * FROM requests WHERE source = 'page'")
+        got = {x["referrer_id"] for x in req}
+        opened = {x["referrer_id"] for x in req if x["opened_at"]}
+        referred_by = {x["referrer_id"] for x in req if x["status"] == "referred"}
+        signups = one(f"SELECT COUNT(*) FROM users WHERE created_at > ? AND {not_admin}", cohort)
+        cands = q(f"SELECT * FROM users WHERE created_at > ? AND {not_admin} AND gives_referrals = 0", cohort)
+        asked_by = defaultdict(list)
+        for x in req:
+            asked_by[x["candidate_id"]].append(x)
+        ref_funnel = funnel("Referrer journey", f"Accounts made in the last {days} days that set up a referral page.", [
+            ("Made a referral page", len(refs)),
+            ("Confirmed their email", sum(1 for r in refs if r["email_verified"])),
+            ("Confirmed a work email", sum(1 for r in refs if r["work_verified"])),
+            ("Loaded open roles", sum(1 for r in refs if r["roles_fetched_at"])),
+            ("Page visited by someone else", sum(1 for r in refs if r["handle"] in visited)),
+            ("Received an ask", sum(1 for i in ref_ids if i in got)),
+            ("Opened an ask", sum(1 for i in ref_ids if i in opened)),
+            ("Referred someone", sum(1 for i in ref_ids if i in referred_by))])
+        cand_funnel = funnel("Candidate journey", f"Accounts made in the last {days} days without a referral page.", [
+            ("Signed up", len(cands)),
+            ("Confirmed their email", sum(1 for c in cands if c["email_verified"])),
+            ("Finished their profile", sum(1 for c in cands if c["profile_done"])),
+            ("Sent an ask", sum(1 for c in cands if asked_by[c["id"]])),
+            ("An ask was opened", sum(1 for c in cands if any(x["opened_at"] for x in asked_by[c["id"]]))),
+            ("Got referred", sum(1 for c in cands if any(x["status"] == "referred" for x in asked_by[c["id"]])))])
+        visit_ref = funnel("Referrer sign-up, screen by screen", "Visitors who saw each screen in this order on the same day.",
+                           path_funnel(["/refer", "/signup", "/check-email", "/profile", "/dashboard"]))
+        visit_ask = funnel("Asking, screen by screen", "Visitors who saw each screen in this order on the same day.",
+                           path_funnel(["/@:handle", "/@:handle/ask", "/@:handle/thanks"]))
+
+        # --- responses: are referrers answering? ---
+        win = [x for x in req if x["created_at"] > start]
+        open_h = [(x["opened_at"] - x["created_at"]) / 3600 for x in win if x["opened_at"]]
+        ref_h = [(x["referred_at"] - x["created_at"]) / 3600 for x in win if x["referred_at"]]
+        old_enough = [x for x in win if now - x["created_at"] > 7 * 86400]
+        resp = [("Asks sent on RefSort", f"{len(win):,}"), ("Opened", pct(len(open_h), len(win))),
+                ("Time to first open (median)", hours(median(open_h))),
+                ("Answered within 7 days", pct(sum(1 for x in old_enough if x["status"] != "new"), len(old_enough))),
+                ("Referred", pct(sum(1 for x in win if x["status"] == "referred"), len(win))),
+                ("Declined", pct(sum(1 for x in win if x["status"] == "declined"), len(win))),
+                ("Time to referral (median)", hours(median(ref_h)))]
+
+        # --- repeat use ---
+        askers = defaultdict(int)
+        for x in req:
+            if x["candidate_id"]:
+                askers[x["candidate_id"]] += 1
+        active = q("SELECT user_id, COUNT(DISTINCT CAST(t / 86400 AS INT)) d, MAX(t) last FROM events "
+                   "WHERE user_id IS NOT NULL AND t > ? GROUP BY user_id", (start,))
+        active_ids = {a["user_id"]: a for a in active}
+        all_refs = {r["id"] for r in q(f"SELECT id FROM users WHERE gives_referrals = 1 AND profile_done = 1 AND {not_admin}", admins)}
+        week = now - 7 * 86400
+        came_back = q(f"SELECT u.id FROM users u WHERE u.created_at < ? AND {not_admin.replace('email', 'u.email')} AND EXISTS "
+                      "(SELECT 1 FROM events v WHERE v.user_id = u.id AND v.t > u.created_at + 86400)", (now - 86400,) + admins)
+        older = one(f"SELECT COUNT(*) FROM users WHERE created_at < ? AND created_at > ? AND {not_admin}", (now - 86400, now - 90 * 86400) + admins)
+        repeat = [("Candidates who asked more than once", pct(sum(1 for n in askers.values() if n > 1), len(askers))),
+                  ("Asks per candidate (average)", f"{sum(askers.values()) / len(askers):.1f}" if askers else "–"),
+                  ("People who came back after their first day", pct(len(came_back), older)),
+                  (f"Referrers active on 2+ days (last {days} days)", pct(sum(1 for i in all_refs if i in active_ids and active_ids[i]["d"] >= 2), len(all_refs))),
+                  ("Signed-in people active in the last 7 days", f'{sum(1 for a in active if a["last"] > week):,}'),
+                  ("Referrers active in the last 7 days", f'{sum(1 for i in all_refs if i in active_ids and active_ids[i]["last"] > week):,}')]
+
+        # --- sentiment ---
+        fb = q("SELECT f.*, u.name FROM feedback f JOIN users u ON u.id = f.user_id WHERE f.t > ? ORDER BY f.t DESC", (start,))
+        labels = {"ask_sent": "Candidate, after sending an ask", "referred": "Candidate, after being referred",
+                  "queue": "Referrer, about their list of asks", "referred_someone": "Referrer, after referring someone"}
+        senti = ""
+        for m, label in labels.items():
+            xs = [x["score"] for x in fb if x["moment"] == m]
+            dist = " ".join(f"{i}: {xs.count(i)}" for i in range(1, 6))
+            senti += (f'<tr><td>{e(label)}</td><td>{len(xs)}</td><td>{(sum(xs) / len(xs)):.1f} / 5</td><td class="muted small">{dist}</td></tr>'
+                      if xs else f'<tr><td>{e(label)}</td><td>0</td><td>–</td><td></td></tr>')
+        comments = "".join(f'<li><b>{x["score"]}/5</b> · {e(labels.get(x["moment"], x["moment"]))} · <span class="muted small">{ago(x["t"])}</span>'
+                           f'<br>{e(x["comment"])}</li>' for x in fb if x["comment"])[:20000]
+
+        def kv(rows):
+            return "".join(f'<div class="stat"><b>{e(v)}</b><span>{e(k)}</span></div>' for k, v in rows)
+        pick = " · ".join(f'<a href="/admin/insights?days={d}"{" class=here" if d == days else ""}>{d} days</a>' for d in (7, 30, 90))
+        body = f"""<section class="admin"><span class="eyebrow"><a href="/admin">Admin</a> · Insights</span><h1>Where people drop off.</h1>
+<p class="muted">Last {days} days: {pick}. Page views and clicks are recorded by RefSort itself, with no cookies and an anonymous ID that
+changes every day; admins and bots aren't counted. Times are UTC.</p>
+<div class="stat-grid">{kv([("Visits", f"{len(sessions):,}"), ("Visitors (daily unique)", f"{len(by_visitor):,}"),
+                           ("Left after one page", pct(bounce, len(sessions))),
+                           ("Visits on phones", f"{phone_visits:,} · {pct(phone_visits, len(sessions))}"),
+                           ("Visits on desktop", f"{desk_visits:,} · {pct(desk_visits, len(sessions))}"),
+                           ("New accounts", f"{signups:,}")])}</div>
+<div class="admin-tables">{ref_funnel}{cand_funnel}</div>
+<div class="admin-tables">{visit_ref}{visit_ask}</div>
+<section class="admin-group"><h2>Are referrers answering?</h2><p class="muted small">Asks sent on RefSort in this period.</p>
+<div class="stat-grid">{kv(resp)}</div></section>
+<section class="admin-group"><h2>Do people come back?</h2><div class="stat-grid">{kv(repeat)}</div></section>
+<section class="admin-group"><h2>How people feel</h2><p class="muted small">One-tap ratings, 1 (very hard) to 5 (very easy), asked once per person at each moment.</p>
+<table class="admin-table wide"><thead><tr><th>Moment</th><th>Ratings</th><th>Average</th><th>Spread</th></tr></thead><tbody>{senti}</tbody></table>
+<h2 style="margin-top:24px">Comments</h2><ul class="comments">{comments or '<li class="muted">None yet</li>'}</ul></section>
+<section class="admin-group"><h2>Screens</h2><p class="muted small">Exit rate: of the visits that reached a screen, how many ended there.
+Open a screen for its click heatmap.</p><table class="admin-table wide"><thead><tr><th>Screen</th><th>Views</th><th>Visitors</th>
+<th>On phones</th><th>Landed here</th><th>Left from here</th><th>Exit rate</th></tr></thead><tbody>{screen_rows or '<tr><td colspan=7 class="muted">No visits yet</td></tr>'}</tbody></table></section>
+<section class="admin-group"><h2>Where visits come from</h2><table class="admin-table"><thead><tr><th>Site</th><th>Visits</th><th>Share</th></tr></thead>
+<tbody>{source_rows or '<tr><td colspan=3 class="muted">No visits yet</td></tr>'}</tbody></table></section></section>"""
+        self.send(page("Insights", body, u, here="/admin"))
+
+    def heatmap_page(self):
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        if not is_admin(u):
+            return self.not_found()
+        qs = self.query()
+        screen, device = qs.get("screen", "/"), ("mobile" if qs.get("device") == "mobile" else "desktop")
+        try:
+            days = max(1, min(90, int(qs.get("days", "30"))))
+        except ValueError:
+            days = 30
+        clicks = store.q("SELECT x, y, obj FROM events WHERE kind = 'click' AND screen = ? AND device = ? AND t > ?",
+                         (screen, device, time.time() - days * 86400))
+        pts = [[int(c["x"]), int(c["y"])] for c in clicks][:5000]
+        top = defaultdict(int)
+        for c in clicks:
+            top[c["obj"] or "(no label: blank space or text)"] += 1
+        top_rows = "".join(f"<tr><td>{e(k)}</td><td>{n:,}</td><td>{100 * n / len(clicks):.0f}%</td></tr>"
+                           for k, n in sorted(top.items(), key=lambda kv: -kv[1])[:25])
+        # A real page to draw on: pages with a handle use the most-visited referrer page.
+        src = screen
+        if ":handle" in screen:
+            h = store.q("SELECT obj, COUNT(*) c FROM events WHERE kind = 'view' AND screen = ? GROUP BY obj ORDER BY c DESC LIMIT 1",
+                        (screen,), one=True)
+            src = screen.replace(":handle", h["obj"]) if h else None
+        if ":id" in screen:
+            src = None
+        width = 390 if device == "mobile" else 1280
+        height = max(1400, max([p[1] for p in pts] or [0]) + 500)
+        frame = (f'<div class="heat-wrap" style="width:{width}px;height:{height}px"><iframe id="heat-frame" src="{e(src)}?heatmap_frame=1" '
+                 f'style="width:{width}px;height:{height}px" scrolling="no" title="Page preview"></iframe>'
+                 f'<canvas id="heat-canvas" data-points="{e(json.dumps(pts))}"></canvas></div>'
+                 if src else '<p class="muted">This screen differs for every person, so there\'s no page to draw on. The table shows what was clicked.</p>')
+        opts = "".join(f'<option value="{e(k)}"{" selected" if k == screen else ""}>{e(k)}</option>'
+                       for k in sorted(SCREENS | {"/dashboard/r/:id", "/@:handle", "/@:handle/ask", "/@:handle/thanks"}))
+        body = f"""<section class="admin"><span class="eyebrow"><a href="/admin">Admin</a> · <a href="/admin/insights?days={days}">Insights</a> · Heatmap</span>
+<h1>Clicks on {e(screen)}</h1>
+<form method="get" class="search heat-pick"><select name="screen">{opts}</select>
+<select name="device"><option value="desktop"{" selected" if device == "desktop" else ""}>Desktop</option>
+<option value="mobile"{" selected" if device == "mobile" else ""}>Phone</option></select>
+<select name="days">{"".join(f'<option value="{d}"{" selected" if d == days else ""}>{d} days</option>' for d in (7, 30, 90))}</select>
+<button class="btn dark small">Show</button></form>
+<p class="muted">{len(clicks):,} clicks on {device} in the last {days} days. The page below is how it looks to you now, so a click may sit
+slightly off if the page has changed or the visitor's screen was a different size.</p>
+<section class="admin-group"><h2>Most clicked</h2><table class="admin-table"><thead><tr><th>Link or button</th><th>Clicks</th><th>Share</th></tr></thead>
+<tbody>{top_rows or '<tr><td colspan=3 class="muted">No clicks yet</td></tr>'}</tbody></table></section>
+<section class="admin-group"><h2>Heatmap</h2><div class="heat-scroll">{frame}</div></section></section>
+<script src="/assets/heat.js" defer></script>"""
+        self.send(page("Heatmap", body, u, here="/admin"))
+
+    # ---------- admin: platform stats (only for ADMIN_EMAILS) ----------
+    def company_queue(self, u):
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+
+        def people(d, key):
+            return [x for x in store.q("SELECT name, handle, work_email, company FROM users WHERE gives_referrals = 1 AND work_email != ''")
+                    if store.base_domain(store.email_domain(x["work_email"])) == d and store.company_key(x["company"]) == key]
+
+        def row(x, buttons):
+            who = people(x["domain"], x["company_key"])
+            names = ", ".join(f'<a href="/@{e(p["handle"])}">{e(p["name"])}</a>' for p in who[:4]) or '<span class="muted">nobody now</span>'
+            forms = "".join(
+                f'<form method="post" action="/admin/company" class="inline">{csrf}<input type="hidden" name="domain" value="{e(x["domain"])}">'
+                f'<input type="hidden" name="key" value="{e(x["company_key"])}"><button class="{cls}" name="do" value="{v}">{label}</button></form> '
+                for v, label, cls in buttons)
+            return f'<tr><td>{e(x["company"])}</td><td>@{e(x["domain"])}</td><td>{names}</td><td>{forms}</td></tr>'
+        pending = store.q("SELECT * FROM domains WHERE status = 'pending' ORDER BY created_at")
+        recent = store.q("SELECT * FROM domains WHERE status = 'approved' ORDER BY decided_at DESC LIMIT 15")
+        head = '<thead><tr><th>Company</th><th>Domain</th><th>Referrers</th><th></th></tr></thead>'
+        p_rows = "".join(row(x, [("approve", "Approve", "btn small"), ("reject", "Reject", "link")]) for x in pending)
+        r_rows = "".join(row(x, [("reject", "Reject", "link")]) for x in recent)
+        return (f'<section class="admin-group" id="companies"><h2>Companies to check ({len(pending)})</h2>'
+                '<p class="muted small">Pages are never held back. Approving a pair adds "Works at company" to the badge of everyone '
+                'at that domain who names that company; rejecting emails them to check it.</p>'
+                f'<table class="admin-table wide">{head}<tbody>{p_rows or "<tr><td colspan=4 class=muted>Nothing to check</td></tr>"}</tbody></table>'
+                f'<h2 style="margin-top:24px">Recently approved</h2><p class="muted small">Plain name matches are approved on their own; '
+                f'reject any that look wrong.</p><table class="admin-table wide">{head}<tbody>'
+                f'{r_rows or "<tr><td colspan=4 class=muted>None yet</td></tr>"}</tbody></table></section>')
+
+    def admin_company(self, f):
+        u = self.need_user(f, profile=False)
+        if not u:
+            return
+        if not is_admin(u):
+            return self.not_found()
+        d, key, approve = f.get("domain", ""), f.get("key", ""), f.get("do") == "approve"
+        row = store.q("SELECT company FROM domains WHERE domain = ? AND company_key = ?", (d, key), one=True)
+        if row:
+            for uid in store.decide_company(d, key, approve):
+                p = store.q("SELECT * FROM users WHERE id = ?", (uid,), one=True)
+                if approve and p["work_verified"]:
+                    mailer.send(p["email"], f'Your RefSort page now shows you work at {row["company"]}',
+                                f'Hi {first_name(p["name"])},\n\nWe checked that {row["company"]} uses @{d}, so your page now shows '
+                                f'"Works at {row["company"]}" with your verified email:\n{self.base_url()}/@{p["handle"]}\n')
+                elif not approve:
+                    mailer.send(p["email"], "Check the company on your RefSort page",
+                                f'Hi {first_name(p["name"])},\n\nWe couldn\'t match {row["company"]} to your work email at @{d}. Your page '
+                                f'stays live, but its badge shows only the email domain. Check the company name, or use the work email '
+                                f'you have at that company:\n'
+                                f'{self.base_url()}/profile#company\n\nIf it is right, write to ' + (CONTACT or 'us through the Contact link on RefSort') + ' and we\'ll fix it.\n')
+        self.redirect("/admin#companies")
+
+    def admin_page(self):
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        if not is_admin(u):
+            return self.not_found()
+        now = time.time()
+        day = 86400
+
+        def n(sql, args=()):
+            return store.q(sql, args, one=True)[0] or 0
+
+        def since(days):
+            return now - days * day
+
+        site = "source = 'page'"
+        admins = tuple(sorted(ADMIN_EMAILS))
+        admin_sql = "(" + (" OR ".join(["LOWER(email) = ?"] * len(admins)) or "0") + ")"
+        stats = [
+            ("Accounts", [
+                ("Sign-ups", n("SELECT COUNT(*) FROM users")),
+                ("Email confirmed", n("SELECT COUNT(*) FROM users WHERE email_verified = 1")),
+                ("Profile finished", n("SELECT COUNT(*) FROM users WHERE profile_done = 1")),
+                ("New in 7 days", n("SELECT COUNT(*) FROM users WHERE created_at > ?", (since(7),))),
+                ("New in 30 days", n("SELECT COUNT(*) FROM users WHERE created_at > ?", (since(30),))),
+            ]),
+            ("Referrers", [
+                ("Referrer pages", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1")),
+                ("Taking requests now", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 AND accepting = 1 "
+                                          "AND email_verified = 1")),
+                ("Work email confirmed", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND work_verified = 1")),
+                ("Company matches domain", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND work_verified = 1 AND company_ok = 1")),
+                ("No work email confirmed", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 "
+                                              f"AND work_verified = 0 AND NOT {admin_sql}", admins)),
+                ("With open roles loaded", n("SELECT COUNT(DISTINCT referrer_id) FROM roles")),
+                ("Got at least one ask", n(f"SELECT COUNT(DISTINCT referrer_id) FROM requests WHERE {site}")),
+                ("Referred someone", n("SELECT COUNT(DISTINCT referrer_id) FROM requests WHERE status = 'referred'")),
+                ("Companies", n("SELECT COUNT(DISTINCT LOWER(TRIM(company))) FROM users WHERE gives_referrals = 1 AND company != ''")),
+            ]),
+            ("Referral asks", [
+                ("Asked on RefSort", n(f"SELECT COUNT(*) FROM requests WHERE {site}")),
+                ("In 7 days", n(f"SELECT COUNT(*) FROM requests WHERE {site} AND created_at > ?", (since(7),))),
+                ("In 30 days", n(f"SELECT COUNT(*) FROM requests WHERE {site} AND created_at > ?", (since(30),))),
+                ("People who asked", n(f"SELECT COUNT(DISTINCT candidate_id) FROM requests WHERE {site}")),
+                ("Brought in from LinkedIn", n("SELECT COUNT(*) FROM requests WHERE source = 'linkedin'")),
+                ("Brought in from Gmail", n("SELECT COUNT(*) FROM requests WHERE source = 'gmail'")),
+            ]),
+            ("Outcomes", [
+                ("Referred", n("SELECT COUNT(*) FROM requests WHERE status = 'referred'")),
+                ("Referred in 30 days", n("SELECT COUNT(*) FROM requests WHERE status = 'referred' AND referred_at > ?", (since(30),))),
+                ("Declined", n("SELECT COUNT(*) FROM requests WHERE status = 'declined'")),
+                ("Waiting on candidate", n("SELECT COUNT(*) FROM requests WHERE status = 'waiting'")),
+                ("Not opened yet (new)", n("SELECT COUNT(*) FROM requests WHERE status = 'new'")),
+                ("Candidates emailed", n("SELECT COUNT(*) FROM requests WHERE told_at IS NOT NULL")),
+            ]),
+        ]
+        asked = n(f"SELECT COUNT(*) FROM requests WHERE {site}")
+        referred_site = n(f"SELECT COUNT(*) FROM requests WHERE {site} AND status = 'referred'")
+        rate = f"{100 * referred_site / asked:.0f}% of asks made on RefSort were referred." if asked else ""
+        blocks = "".join(
+            f'<section class="admin-group"><h2>{e(title)}</h2><div class="stat-grid">'
+            + "".join(f'<div class="stat"><b>{v:,}</b><span>{e(k)}</span></div>' for k, v in rows) + "</div></section>"
+            for title, rows in stats)
+        fits = store.q("SELECT verdict, fit_engine, COUNT(*) c FROM requests WHERE fit_state = 'done' GROUP BY verdict, fit_engine")
+        fit_by = defaultdict(int)
+        eng = defaultdict(int)
+        for x in fits:
+            fit_by[x["verdict"] or "needs_info"] += x["c"]
+            eng[x["fit_engine"] or "basic"] += x["c"]
+        fit_line = " · ".join(f"{VERDICTS.get(k, k)} {fit_by[k]}" for k in VERDICTS if fit_by[k]) or "None yet"
+        eng_line = " · ".join(f'{"Claude" if k == "claude" else "Basic match"} {v}' for k, v in eng.items()) or "None yet"
+        # last 14 days, newest first
+        start = now - 14 * day
+        per = defaultdict(lambda: [0, 0, 0])
+        for col, sql in ((0, "SELECT created_at t FROM users WHERE created_at > ?"),
+                         (1, f"SELECT created_at t FROM requests WHERE {site} AND created_at > ?"),
+                         (2, "SELECT referred_at t FROM requests WHERE referred_at > ?")):
+            for x in store.q(sql, (start,)):
+                per[time.strftime("%Y-%m-%d", time.gmtime(x["t"]))][col] += 1
+        days = [time.strftime("%Y-%m-%d", time.gmtime(now - i * day)) for i in range(14)]
+        daily = "".join(f'<tr><td>{d}</td><td>{per[d][0]}</td><td>{per[d][1]}</td><td>{per[d][2]}</td></tr>' for d in days)
+        top = store.q("SELECT u.name, u.handle, u.company, u.accepting, COUNT(q.id) asks, "
+                      "SUM(q.status = 'referred') referred, SUM(q.status = 'new') unopened "
+                      f"FROM users u JOIN requests q ON q.referrer_id = u.id AND q.{site} "
+                      "GROUP BY u.id ORDER BY asks DESC LIMIT 15")
+        top_rows = "".join(
+            f'<tr><td><a href="/@{e(t["handle"])}">{e(t["name"])}</a></td><td>{e(t["company"])}</td><td>{t["asks"]}</td>'
+            f'<td>{t["referred"] or 0}</td><td>{t["unopened"] or 0}</td><td>{"On" if t["accepting"] else "Off"}</td></tr>' for t in top)
+        cos = store.q("SELECT company, COUNT(*) c FROM users WHERE gives_referrals = 1 AND profile_done = 1 AND company != '' "
+                      "GROUP BY LOWER(TRIM(company)) ORDER BY c DESC LIMIT 15")
+        co_rows = "".join(f'<tr><td>{e(c["company"])}</td><td>{c["c"]}</td></tr>' for c in cos)
+        body = f"""<section class="admin"><span class="eyebrow">Admin</span><h1>RefSort in numbers.</h1>
+<p class="muted">Live counts from the database. {e(rate)} Times are UTC.</p>
+<p><a class="btn dark small" href="/admin/insights">Funnels, drop-off, heatmaps and feedback →</a></p>{blocks}
+<section class="admin-group"><h2>Fit checks</h2><p>{e(fit_line)}</p><p class="muted small">{e(eng_line)}</p></section>
+<div class="admin-tables"><section class="admin-group"><h2>Last 14 days</h2><table class="admin-table"><thead><tr><th>Day</th>
+<th>Sign-ups</th><th>Asks</th><th>Referred</th></tr></thead><tbody>{daily}</tbody></table></section>
+<section class="admin-group"><h2>Companies with referrers</h2><table class="admin-table"><thead><tr><th>Company</th><th>Referrers</th></tr>
+</thead><tbody>{co_rows or '<tr><td colspan=2 class="muted">None yet</td></tr>'}</tbody></table></section></div>
+{self.company_queue(u)}
+<section class="admin-group"><h2>Busiest referrers</h2><table class="admin-table wide"><thead><tr><th>Referrer</th><th>Company</th>
+<th>Asks</th><th>Referred</th><th>Unopened</th><th>Taking asks</th></tr></thead><tbody>
+{top_rows or '<tr><td colspan=6 class="muted">No asks yet</td></tr>'}</tbody></table></section></section>"""
+        self.send(page("Admin", body, u, here="/admin"))
+
 
 def main():
-    ap = argparse.ArgumentParser(description="Referral platform (local prototype)")
-    ap.add_argument("--port", type=int, default=8787)
-    ap.add_argument("--host", default="127.0.0.1")
+    ap = argparse.ArgumentParser(description="RefSort referral platform")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8787)))
+    ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
     a = ap.parse_args()
     store.db()
-    print(f"RefSort running at http://{a.host}:{a.port}  (data: {store.data_dir()})")
+    secretbox.check()
+    store.reseal_secrets()
+    store.confirm_work_emails()
+    store.check_companies()
+    store.prune_events()
+    print(f"RefSort running at http://{a.host}:{a.port}  (data: {store.data_dir()})", flush=True)
+    if PUBLIC_URL and os.environ.get("GMAIL_IMPORT") == "1" and imports.gmail_keys_set() and not secretbox.enabled():
+        print("Gmail sync is OFF: set TOKEN_KEY so Gmail access is stored encrypted (see README).", flush=True)
+    if PUBLIC_URL:
+        print(f"Public address: {PUBLIC_URL}" + ("" if mailer.configured() else
+              "  WARNING: SMTP_HOST is not set, so confirmation and reset emails only go to this log."), flush=True)
     print("Fit checks use Claude" if fitcheck._claude_available() else
           "Fit checks use the basic keyword match. For Claude: pip install anthropic, then `ant auth login` or set ANTHROPIC_API_KEY.")
     ThreadingHTTPServer((a.host, a.port), App).serve_forever()

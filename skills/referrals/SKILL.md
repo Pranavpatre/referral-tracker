@@ -32,7 +32,7 @@ Pick the flow from the user's words (or the command argument, in agents that pas
    - optionally, their own team or function (it helps judge who they can vouch for)
 2. Run `python3 $S/tracker.py init --company "<name>" --careers-url "<url>" [--my-team "<team>"]`.
 3. Run `python3 $S/fetch_jobs.py`. It understands Greenhouse, Lever, Ashby, SmartRecruiters and Workable boards.
-   - **Exit 2 (unsupported board):** many company sites embed one of those boards. Fetch the careers page and look for a `boards.greenhouse.io`, `jobs.lever.co`, `jobs.ashbyhq.com`, `smartrecruiters.com` or `apply.workable.com` link, then rerun with that URL.
+   - **Exit 2 (unsupported board):** many company sites embed one of those boards. Fetch the careers page and look for a `boards.greenhouse.io`, `jobs.lever.co`, `jobs.ashbyhq.com`, `smartrecruiters.com` or `apply.workable.com` link, then rerun with that URL. Pages that load their roles with JavaScript often show no such link: then try the company's name as the board, e.g. `fetch_jobs.py https://boards.greenhouse.io/<company>` (also `jobs.lever.co/<company>`, `jobs.ashbyhq.com/<company>`), with and without spaces, dashes or an "ai"/"hq" suffix.
    - **No board found at all:** read the open roles from the page yourself and save them as a JSON list of `{title, team, location, url, description}` with `python3 $S/tracker.py save-jobs <file>`.
    - **The user pastes or attaches an internal job list:** save it the same way.
 4. Tell the user how many roles were found and the main teams.
@@ -95,16 +95,22 @@ Do not invent facts that are not in the messages. Leave unknown fields empty. Do
 Don't read `jobs.json` whole; large companies have hundreds of roles.
 - Use `python3 $S/tracker.py roles` for the compact list (id, title, team, location). For a long list, narrow it first with `roles --search <keywords>`, such as `backend platform infra`.
 - Read full descriptions only for your shortlist with `roles --id <id> <id>`.
-- Pick up to 3 roles they plausibly fit. Write each as `{job_id, title, url, fit (0-100), reason}`, where `reason` is one sentence tying their stated experience to that role.
-- When they named a role or sent a job link, check that role first and say plainly if it isn't open.
-- Set `verdict`:
-  - `strong`: clear fit for a specific open role (fit ≥ 75)
-  - `possible`: plausible fit (fit 50–74)
-  - `needs_info`: too little to judge. Put what's missing in `missing_info`, such as "resume", "years of experience" or "which role".
-  - `no_match`: no open role fits
+- **Read `references/fit-rubric.md` (next to this file) before you score anyone.** It defines the five scored dimensions, what 0 to 3 means, knockouts, and the fairness rules.
+- Pick up to 3 roles they plausibly fit, best first, as a list in the field `matched_jobs`. When they named a role or sent a job link, check that role first and say plainly if it isn't open.
+- Write each match as:
+  ```json
+  {"job_id": "…", "title": "…", "url": "…",
+   "scores": {"function": {"score": 3, "evidence": "…"},
+              "must_haves": [{"req": "5+ yrs backend", "score": 2, "evidence": "…"}],
+              "level": {"score": 2, "evidence": "…"},
+              "domain": {"score": null, "evidence": ""},
+              "location": {"score": 3, "evidence": "…"}},
+   "knockout": "", "strengths": ["…"], "gaps": ["…"], "flags": [], "reason": "one sentence"}
+  ```
+  Leave out `fit`: `tracker.py upsert` computes it from the scores and sets `verdict` from the best match.
+- If no role fits, or you can't tell what they do, leave `matched_jobs` empty and set `verdict` yourself: `no_match` or `needs_info`.
+- Put what you'd need to judge them in `missing_info`, such as "resume", "years of experience" or "which role".
 - Write `summary`: one line on who they are and what they want.
-
-Seniority, location and work-authorization constraints stated in a job description count. Mention them in `reason` when they decide the fit.
 
 ### 5. Save
 1. Write all records as one JSON list to a temporary file. Use your scratch or temp folder; never write candidate data into a project repo.

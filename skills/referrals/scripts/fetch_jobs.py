@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tracker import data_dir, load_json, save_json  # noqa: E402
 
 UA = "referral-tracker/0.1 (Claude Code plugin)"
-DESC_LIMIT = 1500
+DESC_LIMIT = 12000  # full postings: requirements usually come last
 
 
 def get_json(url):
@@ -176,6 +176,11 @@ def main():
         return 1
 
     ats, token = detect(url)
+    if not ats and not args.url:
+        # The saved careers page isn't a board, but an earlier run may have found the board behind it.
+        prev = load_json(os.path.join(data_dir(), "jobs.json"), {}).get("source") or {}
+        if prev.get("ats") in FETCHERS and prev.get("board"):
+            ats, token, url = prev["ats"], prev["board"], prev.get("url") or url
     if not ats:
         print(f"UNSUPPORTED: {url} is not a recognized Greenhouse/Lever/Ashby/SmartRecruiters/Workable board. "
               "Read the page another way and save roles with `tracker.py save-jobs`.", file=sys.stderr)

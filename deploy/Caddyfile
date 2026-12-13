@@ -1,0 +1,9 @@
+# For a plain Linux server (Hetzner, DigitalOcean, ...). Caddy gets the HTTPS certificate itself.
+# Replace refsort.example.com with your domain, point the domain's A record at the server, then: sudo systemctl reload caddy
+refsort.example.com {
+	encode gzip
+	request_body {
+		max_size 210MB   # LinkedIn export zips can be large
+	}
+	reverse_proxy 127.0.0.1:8787
+}

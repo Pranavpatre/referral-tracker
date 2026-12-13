@@ -138,17 +138,27 @@ GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 GMAIL_QUERY = "(refer OR referral OR referred) -from:me -category:promotions -category:social newer_than:180d"
 
 
-def gmail_configured():
+def gmail_keys_set():
     return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
 
 
-def gmail_redirect_uri(host):
-    return os.environ.get("GOOGLE_REDIRECT_URI") or f"http://{host}/gmail/callback"
+def gmail_configured():
+    """Gmail import is on when GMAIL_IMPORT=1 and Google's keys are set, and, on a public site, Gmail access can be stored
+    encrypted. The same keys also run Sign in with Google, which never touches Gmail, so the import needs its own switch."""
+    if os.environ.get("GMAIL_IMPORT") != "1":
+        return False
+    if os.environ.get("PUBLIC_URL") and not os.environ.get("TOKEN_KEY"):
+        return False
+    return gmail_keys_set()
 
 
-def gmail_auth_url(host, state):
+def gmail_redirect_uri(base_url):
+    return os.environ.get("GOOGLE_REDIRECT_URI") or f"{base_url}/gmail/callback"
+
+
+def gmail_auth_url(base_url, state):
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
-        "client_id": os.environ["GOOGLE_CLIENT_ID"], "redirect_uri": gmail_redirect_uri(host),
+        "client_id": os.environ["GOOGLE_CLIENT_ID"], "redirect_uri": gmail_redirect_uri(base_url),
         "response_type": "code", "scope": GMAIL_SCOPE + " email", "access_type": "offline",
         "prompt": "consent", "state": state})
 
@@ -165,11 +175,11 @@ def _get(url, token):
         return json.load(r)
 
 
-def gmail_exchange(host, code):
+def gmail_exchange(base_url, code):
     """Code from the callback -> (refresh_token, email)."""
     t = _post("https://oauth2.googleapis.com/token", {
         "code": code, "client_id": os.environ["GOOGLE_CLIENT_ID"], "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
-        "redirect_uri": gmail_redirect_uri(host), "grant_type": "authorization_code"})
+        "redirect_uri": gmail_redirect_uri(base_url), "grant_type": "authorization_code"})
     prof = _get("https://gmail.googleapis.com/gmail/v1/users/me/profile", t["access_token"])
     return t.get("refresh_token", ""), prof.get("emailAddress", "")
 

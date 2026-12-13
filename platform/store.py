@@ -71,6 +71,52 @@ CREATE TABLE IF NOT EXISTS requests (
   fit_json TEXT DEFAULT '',
   fit_engine TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,          -- 'verify' (confirm email) or 'reset' (new password)
+  expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blocks (
+  referrer_id INTEGER NOT NULL,
+  candidate_id INTEGER NOT NULL,
+  created_at REAL NOT NULL,
+  PRIMARY KEY (referrer_id, candidate_id)
+);
+CREATE TABLE IF NOT EXISTS domains (
+  domain TEXT NOT NULL,        -- base email domain, e.g. acme.com
+  company_key TEXT NOT NULL,   -- normalised company name
+  company TEXT NOT NULL,       -- as first written
+  status TEXT NOT NULL,        -- 'approved', 'pending' (an admin checks it) or 'rejected'
+  created_at REAL NOT NULL,
+  decided_at REAL,
+  PRIMARY KEY (domain, company_key)
+);
+CREATE TABLE IF NOT EXISTS events (   -- page views and clicks, recorded by RefSort itself; kept 90 days
+  id INTEGER PRIMARY KEY,
+  t REAL NOT NULL,
+  visitor TEXT NOT NULL,       -- anonymous, changes every day (hash of a daily secret, IP and browser); no cookie
+  user_id INTEGER,             -- set when signed in, to see who comes back
+  kind TEXT NOT NULL,          -- 'view' or 'click'
+  screen TEXT NOT NULL,        -- e.g. /@:handle/ask
+  obj TEXT DEFAULT '',         -- the handle on referrer pages; the clicked label for clicks
+  x REAL, y REAL,              -- clicks: x as a share of page width, y in pixels from the top
+  device TEXT DEFAULT '',      -- 'mobile' or 'desktop'
+  source TEXT DEFAULT ''       -- views: the other site that sent the visitor, e.g. linkedin.com
+);
+CREATE INDEX IF NOT EXISTS events_t ON events (t);
+CREATE INDEX IF NOT EXISTS events_screen ON events (screen, kind);
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY,
+  t REAL NOT NULL,
+  user_id INTEGER NOT NULL,
+  side TEXT NOT NULL,          -- 'candidate' or 'referrer'
+  moment TEXT NOT NULL,        -- 'ask_sent', 'referred', 'queue'
+  score INTEGER NOT NULL,      -- 1 to 5
+  comment TEXT DEFAULT '',
+  UNIQUE (user_id, moment)
+);
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   referrer_id INTEGER NOT NULL,
@@ -88,11 +134,27 @@ def db():
     if _conn is None:
         _conn = sqlite3.connect(data_dir() / "referly.db", check_same_thread=False)
         _conn.row_factory = sqlite3.Row
+        _conn.execute("PRAGMA journal_mode=WAL")  # safer with concurrent readers, and what Litestream backs up
+        _conn.execute("PRAGMA foreign_keys=ON")
+        _conn.execute("PRAGMA secure_delete=ON")  # overwrite deleted data (old tokens, deleted accounts) instead of leaving it in the file
         _conn.executescript(SCHEMA)
         # Columns added after the first release: asks brought in from LinkedIn or Gmail, and the Gmail link.
         for table, col, decl in (("requests", "source", "TEXT DEFAULT 'page'"), ("requests", "external_id", "TEXT DEFAULT ''"),
                                  ("users", "gmail_token", "TEXT DEFAULT ''"), ("users", "gmail_email", "TEXT DEFAULT ''"),
-                                 ("users", "synced_at", "REAL")):
+                                 ("users", "synced_at", "REAL"),
+                                 # Accounts made before email confirmation existed count as confirmed; new sign-ups set 0.
+                                 ("users", "email_verified", "INTEGER DEFAULT 1"),
+                                 # Emails: referrers can turn off new-ask emails; candidates hear once when they're referred.
+                                 ("users", "notify_asks", "INTEGER DEFAULT 1"),
+                                 ("requests", "referred_at", "REAL"), ("requests", "told_at", "REAL"),
+                                 # Referrers confirm a work email (not Gmail and the like) before their page goes live.
+                                 ("users", "work_email", "TEXT DEFAULT ''"), ("users", "work_verified", "INTEGER DEFAULT 0"),
+                                 # The company a referrer names must belong to their work email's domain.
+                                 ("users", "company_ok", "INTEGER DEFAULT 0"),
+                                 # Sign in with Google; accounts made through it have no password of their own.
+                                 ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1"),
+                                 # When the referrer first opened an ask, for response times.
+                                 ("requests", "opened_at", "REAL")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
@@ -142,6 +204,218 @@ def session(token):
 
 def end_session(token):
     run("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+def end_all_sessions(user_id, keep=None):
+    run("DELETE FROM sessions WHERE referrer_id = ? AND token != ?", (user_id, keep or ""))
+
+
+# --- one-time links (email confirmation, password reset); only a hash is stored ---
+
+def _h(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+# Personal email providers: a referrer must confirm an address at their employer, not one of these.
+PERSONAL_DOMAINS = set("""gmail.com googlemail.com yahoo.com ymail.com rocketmail.com outlook.com hotmail.com live.com msn.com
+icloud.com me.com mac.com aol.com proton.me protonmail.com pm.me zoho.com zohomail.com zohomail.in yandex.com yandex.ru
+mail.com gmx.com gmx.net gmx.de web.de rediffmail.com rediff.com qq.com 163.com 126.com tutanota.com tuta.io tutamail.com
+fastmail.com hey.com duck.com mail.ru inbox.com hushmail.com email.com usa.com""".split())
+PERSONAL_PREFIXES = ("gmail.", "yahoo.", "hotmail.", "outlook.", "live.", "aol.", "icloud.", "yandex.", "gmx.", "zoho")
+
+
+def email_domain(email):
+    return (email or "").rsplit("@", 1)[-1].strip().lower() if "@" in (email or "") else ""
+
+
+def personal_email(email):
+    d = email_domain(email)
+    return not d or d in PERSONAL_DOMAINS or d.startswith(PERSONAL_PREFIXES)
+
+
+def confirm_work_emails():
+    """Referrers whose confirmed sign-in email is already at a company domain need no second confirmation."""
+    for r in q("SELECT id, email FROM users WHERE email_verified = 1 AND work_verified = 0 AND work_email = ''"):
+        if not personal_email(r["email"]):
+            run("UPDATE users SET work_email = ?, work_verified = 1 WHERE id = ?", (r["email"].lower(), r["id"]))
+
+
+# --- does the company a referrer names belong to their work email's domain? ---
+
+_SUFFIX = set("com co org net gov edu ac in io ai app dev tech uk us de fr jp au ca sg nl se ch es it br cn kr ie il nz".split())
+_STOP = set("""inc inc. llc ltd ltd. limited corp corporation co company plc pvt private pte gmbh ag sa bv the
+group holdings technologies technology tech labs lab software solutions systems services global india""".split())
+
+
+def base_domain(domain):
+    """eng.acme.co.uk -> acme.co.uk; mail.acme.com -> acme.com."""
+    parts = [p for p in (domain or "").lower().strip(".").split(".") if p]
+    if len(parts) >= 3 and parts[-2] in _SUFFIX and len(parts[-1]) == 2:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def _label(domain):
+    parts = base_domain(domain).split(".")
+    while len(parts) > 1 and parts[-1] in _SUFFIX:
+        parts.pop()
+    return parts[-1] if parts else ""
+
+
+def _words(company):
+    import re
+    return [w for w in re.sub(r"[^a-z0-9& ]+", " ", (company or "").lower().replace("&", " and ")).split() if w]
+
+
+def company_key(company):
+    words = _words(company)
+    core = [w for w in words if w not in _STOP]
+    return " ".join(core or words)
+
+
+def name_matches(domain, company):
+    """True when the name plainly fits the domain: Acme Corp / acme.com, Scale AI / scale.com,
+    International Business Machines / ibm.com. Anything else waits for an admin."""
+    label = _label(domain).replace("-", "")
+    words = [w for w in _words(company) if w not in _STOP] or _words(company)
+    if len(label) < 2 or not words:
+        return False
+    squashed = "".join(words)
+    initials = "".join(w[0] for w in words if w != "and")
+    # Exact on purpose: a look-alike such as micro.com for Microsoft or googlecareers.com for Google waits for an admin.
+    return label == squashed or (len(label) >= 3 and (label == words[0] or label == initials))
+
+
+def company_status(email, company):
+    """'approved', 'pending' or 'rejected' for this company at this work email's domain. A new pair that plainly
+    matches is approved on the spot; any other new pair is saved as pending. Returns (status, is_new)."""
+    domain, key = base_domain(email_domain(email)), company_key(company)
+    if not domain or not key:
+        return "pending", False
+    row = q("SELECT status FROM domains WHERE domain = ? AND company_key = ?", (domain, key), one=True)
+    if row:
+        return row["status"], False
+    status = "approved" if name_matches(domain, company) else "pending"
+    run("INSERT OR IGNORE INTO domains VALUES (?,?,?,?,?,?)",
+        (domain, key, company.strip()[:200], status, time.time(), time.time() if status == "approved" else None))
+    return status, True
+
+
+def domain_companies(email):
+    """Companies already approved for this work email's domain, to offer the person as a choice."""
+    return [r["company"] for r in q("SELECT company FROM domains WHERE domain = ? AND status = 'approved' ORDER BY created_at",
+                                     (base_domain(email_domain(email)),))]
+
+
+def refresh_company_ok(user_id):
+    """Set users.company_ok from their work email and company. Returns (status, is_new)."""
+    u = q("SELECT work_email, company FROM users WHERE id = ?", (user_id,), one=True)
+    if not u or not u["work_email"] or not u["company"]:
+        run("UPDATE users SET company_ok = 0 WHERE id = ?", (user_id,))
+        return "pending", False
+    status, new = company_status(u["work_email"], u["company"])
+    run("UPDATE users SET company_ok = ? WHERE id = ?", (1 if status == "approved" else 0, user_id))
+    return status, new
+
+
+def decide_company(domain, key, approve):
+    """An admin approves or rejects a pending pair; returns the ids of the referrers it affects."""
+    run("UPDATE domains SET status = ?, decided_at = ? WHERE domain = ? AND company_key = ?",
+        ("approved" if approve else "rejected", time.time(), domain, key))
+    ids = [r["id"] for r in q("SELECT id, work_email, company FROM users WHERE gives_referrals = 1 AND work_email != ''")
+           if base_domain(email_domain(r["work_email"])) == domain and company_key(r["company"]) == key]
+    for i in ids:
+        run("UPDATE users SET company_ok = ? WHERE id = ?", (1 if approve else 0, i))
+    return ids
+
+
+def check_companies():
+    """At start-up: work out company_ok for referrers who have a work email (new rule, existing accounts)."""
+    for r in q("SELECT id FROM users WHERE gives_referrals = 1 AND work_email != ''"):
+        refresh_company_ok(r["id"])
+
+
+# --- usage: anonymous page views and clicks ---
+
+def visitor_id(ip, agent):
+    """Same visitor all day, unlinkable across days: the daily secret is replaced each day and never kept."""
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    row = q("SELECT v FROM meta WHERE k = 'visitor_salt'", one=True)
+    salt_day, _, salt = (row["v"] if row else "").partition(" ")
+    if salt_day != day:
+        salt = secrets.token_hex(16)
+        run("INSERT OR REPLACE INTO meta VALUES ('visitor_salt', ?)", (f"{day} {salt}",))
+    return hashlib.sha256(f"{salt}|{ip}|{agent}".encode()).hexdigest()[:16]
+
+
+def log_event(visitor, user_id, kind, screen, obj="", x=None, y=None, device="", source=""):
+    run("INSERT INTO events (t, visitor, user_id, kind, screen, obj, x, y, device, source) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (time.time(), visitor, user_id, kind, screen[:80], (obj or "")[:80], x, y, device, (source or "")[:80]))
+
+
+def prune_events(days=90):
+    run("DELETE FROM events WHERE t < ?", (time.time() - days * 86400,))
+
+
+def new_token(user_id, kind, hours):
+    token = secrets.token_urlsafe(32)
+    run("DELETE FROM tokens WHERE user_id = ? AND kind = ?", (user_id, kind))
+    run("INSERT INTO tokens VALUES (?,?,?,?)", (_h(token), user_id, kind, time.time() + hours * 3600))
+    return token
+
+
+def use_token(token, kind):
+    """Return the user id for a valid token and spend it, or None."""
+    if not token:
+        return None
+    row = q("SELECT user_id FROM tokens WHERE token_hash = ? AND kind = ? AND expires > ?",
+            (_h(token), kind, time.time()), one=True)
+    if row:
+        run("DELETE FROM tokens WHERE token_hash = ?", (_h(token),))
+        return row["user_id"]
+    return None
+
+
+# --- encrypted secrets ---
+
+def reseal_secrets():
+    """Encrypt Gmail tokens stored before TOKEN_KEY was set, or re-encrypt them after a key rotation."""
+    import secretbox
+    n = 0
+    for r in q("SELECT id, gmail_token FROM users WHERE gmail_token != ''"):
+        if secretbox.needs_resealing(r["gmail_token"]):
+            try:
+                run("UPDATE users SET gmail_token = ? WHERE id = ?", (secretbox.reseal(r["gmail_token"]), r["id"]))
+                n += 1
+            except ValueError:  # can't open it with these keys: leave it; that person reconnects Gmail
+                pass
+    if n:  # rewrite the file so no old copy survives in the write-ahead log or free pages
+        with _lock:
+            db().execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            db().execute("VACUUM")
+    return n
+
+
+# --- deleting an account and everything tied to it ---
+
+def delete_user(user_id):
+    """Remove the account, its sessions and links, its page's roles, every ask sent to or by it, and their resumes."""
+    files = [r["resume_file"] for r in q("SELECT resume_file FROM requests WHERE (referrer_id = ? OR candidate_id = ?) "
+                                          "AND resume_file != ''", (user_id, user_id))]
+    with _lock:
+        c = db()
+        for sql in ("DELETE FROM requests WHERE referrer_id = ? OR candidate_id = ?",
+                    "DELETE FROM blocks WHERE referrer_id = ? OR candidate_id = ?"):
+            c.execute(sql, (user_id, user_id))
+        for sql in ("DELETE FROM roles WHERE referrer_id = ?", "DELETE FROM sessions WHERE referrer_id = ?",
+                    "DELETE FROM events WHERE user_id = ?", "DELETE FROM feedback WHERE user_id = ?",
+                    "DELETE FROM tokens WHERE user_id = ?", "DELETE FROM users WHERE id = ?"):
+            c.execute(sql, (user_id,))
+        c.commit()
+    for f in files:
+        p = data_dir() / "resumes" / f
+        if p.parent == data_dir() / "resumes" and p.exists():
+            p.unlink()
 
 
 # --- roles ---

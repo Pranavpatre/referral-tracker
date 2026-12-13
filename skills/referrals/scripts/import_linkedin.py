@@ -144,14 +144,20 @@ def main():
             "title": col(r, "conversation title"),
         })
 
-    # Who am I? Remembered in config, given with --me, or the sender found in most conversations.
+    # Who am I? Remembered in config, given with --me, or the person found in most conversations.
+    # Count senders and recipients: you take part in every conversation even if you never replied,
+    # which is common for exactly the people this is for.
     cfg_path = os.path.join(data_dir(), "config.json")
     cfg = load_json(cfg_path, {})
     me = norm_linkedin(args.me) if args.me else cfg.get("my_linkedin_url", "")
     if not me:
         per_conv = Counter()
         for msgs in convs.values():
-            for u in {m["from_url"] for m in msgs if m["from_url"]}:
+            people = set()
+            for m in msgs:
+                people.add(norm_linkedin(m["from_url"]))
+                people.update(norm_linkedin(u) for u in re.split(r"[,;\s]+", m.get("to_urls") or ""))
+            for u in people - {""}:
                 per_conv[u] += 1
         if per_conv:
             me = per_conv.most_common(1)[0][0]

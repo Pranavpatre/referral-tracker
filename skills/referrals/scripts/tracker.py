@@ -34,6 +34,9 @@ VERDICTS = ["strong", "possible", "needs_info", "no_match", "not_a_request"]
 LIST_FIELDS = ["skills", "requested_roles", "job_links", "missing_info"]
 SCALAR_FIELDS = ["name", "linkedin_url", "email", "headline", "current_company",
                  "location", "years_experience", "verdict", "summary"]
+# Fit rubric weights (references/fit-rubric.md). Each dimension is scored 0-3; fit is out of 100.
+WEIGHTS = {"function": 35, "must_haves": 30, "level": 20, "domain": 10, "location": 5}
+KNOCKOUT_CAP = 40
 
 
 # ---------- storage helpers ----------
@@ -147,11 +150,89 @@ def merge(e, c):
     return e
 
 
+def as_list(v):
+    """Free text ("Senior Backend Engineer, Payments") becomes a one-item list; lists stay lists."""
+    if v is None or v == "":
+        return []
+    if isinstance(v, (list, tuple)):
+        return [x for x in v if x not in (None, "")]
+    return [v]
+
+
+def _score(v):
+    """A 0-3 score, or None when they didn't say."""
+    if isinstance(v, dict):
+        v = v.get("score")
+    if v is None or v == "":
+        return None
+    try:
+        return max(0.0, min(3.0, float(v)))
+    except (TypeError, ValueError):
+        return None
+
+
+def score_match(m):
+    """Fit from the rubric scores (see references/fit-rubric.md). Returns (fit, coverage) or None."""
+    s = m.get("scores")
+    if not isinstance(s, dict):
+        return None
+    got, known = 0.0, 0
+    for dim, w in WEIGHTS.items():
+        v = s.get(dim)
+        if dim == "must_haves" and isinstance(v, list):
+            vals = [x for x in (_score(r) for r in v) if x is not None]
+            v = sum(vals) / len(vals) if vals else None
+        else:
+            v = _score(v)
+        if v is not None:
+            got += w * v / 3
+            known += w
+    fit = round(got)
+    if m.get("knockout"):
+        fit = min(fit, KNOCKOUT_CAP)
+    return fit, known
+
+
+def apply_rubric(c):
+    """Compute fit for scored matches, sort best first, and set the verdict from the best one."""
+    ms = c.get("matched_jobs") or []
+    scored = []
+    for m in ms:
+        r = score_match(m)
+        if r:
+            m["fit"], m["evidence_coverage"] = r
+            for f in ("strengths", "gaps", "flags"):
+                m[f] = as_list(m.get(f))
+            scored.append(m)
+    if not scored:
+        return c
+    ms.sort(key=lambda m: -(m.get("fit") or 0))
+    best = ms[0]
+    if best.get("knockout"):
+        c["verdict"] = "no_match"
+    elif best.get("evidence_coverage", 100) < 50:
+        c["verdict"] = "needs_info"
+    elif best["fit"] >= 75:
+        c["verdict"] = "strong"
+    elif best["fit"] >= 50:
+        c["verdict"] = "possible"
+    else:
+        c["verdict"] = "no_match"
+    return c
+
+
 def normalize(c):
     c = dict(c)
     c["linkedin_url"] = norm_linkedin(c.get("linkedin_url"))
+    for f in LIST_FIELDS:
+        if f in c:
+            c[f] = as_list(c[f])
+    if c.get("matched_jobs") is not None and not isinstance(c["matched_jobs"], list):
+        c["matched_jobs"] = as_list(c["matched_jobs"])
     if c.get("verdict") and c["verdict"] not in VERDICTS:
         c["verdict"] = "needs_info"
+    if c.get("verdict") != "not_a_request":
+        apply_rubric(c)
     return c
 
 
@@ -312,6 +393,9 @@ def cmd_dashboard(a):
     cfg = load_json(p("config.json"), {})
     jobs = load_json(p("jobs.json"), {"jobs": []})
     cands = load_json(p("candidates.json"), [])
+    for c in cands:  # repair records saved before list fields were normalized
+        for f in LIST_FIELDS:
+            c[f] = as_list(c.get(f))
     data = {"company": cfg.get("company", ""), "generated_at": now(),
             "roles": len(jobs.get("jobs", [])), "roles_fetched_at": jobs.get("fetched_at"),
             "candidates": cands}
