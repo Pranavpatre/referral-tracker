@@ -1896,12 +1896,13 @@ RefSort emails them only when you mark them referred. Submit the referral in you
                     cur = []
                 cur.append(b)
             sessions.append(cur)
-        stat = defaultdict(lambda: {"views": 0, "visitors": set(), "sessions": 0, "exits": 0, "landings": 0})
+        stat = defaultdict(lambda: {"views": 0, "visitors": set(), "sessions": 0, "exits": 0, "landings": 0, "phone": 0})
         for sess in sessions:
             seen = set()
             for v in sess:
                 st = stat[v["screen"]]
                 st["views"] += 1
+                st["phone"] += v["device"] == "mobile"
                 st["visitors"].add(v["visitor"])
                 if v["screen"] not in seen:
                     st["sessions"] += 1
@@ -1910,10 +1911,12 @@ RefSort emails them only when you mark them referred. Submit the referral in you
             stat[sess[-1]["screen"]]["exits"] += 1
         screen_rows = "".join(
             f'<tr><td><a href="/admin/heatmap?screen={urllib.parse.quote(k)}&days={days}">{e(k)}</a></td><td>{v["views"]:,}</td>'
-            f'<td>{len(v["visitors"]):,}</td><td>{v["landings"]:,}</td><td>{v["exits"]:,}</td><td>{pct(v["exits"], v["sessions"])}</td></tr>'
+            f'<td>{len(v["visitors"]):,}</td><td>{pct(v["phone"], v["views"])}</td><td>{v["landings"]:,}</td><td>{v["exits"]:,}</td>'
+            f'<td>{pct(v["exits"], v["sessions"])}</td></tr>'
             for k, v in sorted(stat.items(), key=lambda kv: -kv[1]["views"]))
         bounce = sum(1 for sess in sessions if len(sess) == 1)
-        mobile = sum(1 for v in views if v["device"] == "mobile")
+        phone_visits = sum(1 for sess in sessions if sess[0]["device"] == "mobile")  # a visit counts by the device it started on
+        desk_visits = len(sessions) - phone_visits
         sources = defaultdict(int)
         for sess in sessions:
             sources[sess[0]["source"] or "Direct or unknown"] += 1
@@ -2020,7 +2023,9 @@ RefSort emails them only when you mark them referred. Submit the referral in you
 <p class="muted">Last {days} days: {pick}. Page views and clicks are recorded by RefSort itself, with no cookies and an anonymous ID that
 changes every day; admins and bots aren't counted. Times are UTC.</p>
 <div class="stat-grid">{kv([("Visits", f"{len(sessions):,}"), ("Visitors (daily unique)", f"{len(by_visitor):,}"),
-                           ("Left after one page", pct(bounce, len(sessions))), ("On phones", pct(mobile, len(views))),
+                           ("Left after one page", pct(bounce, len(sessions))),
+                           ("Visits on phones", f"{phone_visits:,} · {pct(phone_visits, len(sessions))}"),
+                           ("Visits on desktop", f"{desk_visits:,} · {pct(desk_visits, len(sessions))}"),
                            ("New accounts", f"{signups:,}")])}</div>
 <div class="admin-tables">{ref_funnel}{cand_funnel}</div>
 <div class="admin-tables">{visit_ref}{visit_ask}</div>
@@ -2032,7 +2037,7 @@ changes every day; admins and bots aren't counted. Times are UTC.</p>
 <h2 style="margin-top:24px">Comments</h2><ul class="comments">{comments or '<li class="muted">None yet</li>'}</ul></section>
 <section class="admin-group"><h2>Screens</h2><p class="muted small">Exit rate: of the visits that reached a screen, how many ended there.
 Open a screen for its click heatmap.</p><table class="admin-table wide"><thead><tr><th>Screen</th><th>Views</th><th>Visitors</th>
-<th>Landed here</th><th>Left from here</th><th>Exit rate</th></tr></thead><tbody>{screen_rows or '<tr><td colspan=6 class="muted">No visits yet</td></tr>'}</tbody></table></section>
+<th>On phones</th><th>Landed here</th><th>Left from here</th><th>Exit rate</th></tr></thead><tbody>{screen_rows or '<tr><td colspan=7 class="muted">No visits yet</td></tr>'}</tbody></table></section>
 <section class="admin-group"><h2>Where visits come from</h2><table class="admin-table"><thead><tr><th>Site</th><th>Visits</th><th>Share</th></tr></thead>
 <tbody>{source_rows or '<tr><td colspan=3 class="muted">No visits yet</td></tr>'}</tbody></table></section></section>"""
         self.send(page("Insights", body, u, here="/admin"))
