@@ -288,7 +288,7 @@ class App(BaseHTTPRequestHandler):
         return body.replace("<body>", f'<body data-screen="{e(screen)}">', 1)
 
     def send(self, body, status=200, ctype="text/html; charset=utf-8", headers=None):
-        if status == 200 and ctype.startswith("text/html"):
+        if status == 200 and ctype.startswith("text/html") and self.command != "HEAD":
             body = self.count_view(body)
         data = body.encode() if isinstance(body, str) else body
         self.send_response(status)
@@ -307,7 +307,8 @@ class App(BaseHTTPRequestHandler):
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":  # HEAD gets the same headers, no body (uptime monitors use it)
+            self.wfile.write(data)
 
     def redirect(self, to, cookie=None):
         self.send_response(303)
@@ -445,6 +446,9 @@ class App(BaseHTTPRequestHandler):
             return self.not_found()
         except BrokenPipeError:
             pass
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
