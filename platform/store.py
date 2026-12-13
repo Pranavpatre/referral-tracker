@@ -92,6 +92,31 @@ CREATE TABLE IF NOT EXISTS domains (
   decided_at REAL,
   PRIMARY KEY (domain, company_key)
 );
+CREATE TABLE IF NOT EXISTS events (   -- page views and clicks, recorded by RefSort itself; kept 90 days
+  id INTEGER PRIMARY KEY,
+  t REAL NOT NULL,
+  visitor TEXT NOT NULL,       -- anonymous, changes every day (hash of a daily secret, IP and browser); no cookie
+  user_id INTEGER,             -- set when signed in, to see who comes back
+  kind TEXT NOT NULL,          -- 'view' or 'click'
+  screen TEXT NOT NULL,        -- e.g. /@:handle/ask
+  obj TEXT DEFAULT '',         -- the handle on referrer pages; the clicked label for clicks
+  x REAL, y REAL,              -- clicks: x as a share of page width, y in pixels from the top
+  device TEXT DEFAULT '',      -- 'mobile' or 'desktop'
+  source TEXT DEFAULT ''       -- views: the other site that sent the visitor, e.g. linkedin.com
+);
+CREATE INDEX IF NOT EXISTS events_t ON events (t);
+CREATE INDEX IF NOT EXISTS events_screen ON events (screen, kind);
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY,
+  t REAL NOT NULL,
+  user_id INTEGER NOT NULL,
+  side TEXT NOT NULL,          -- 'candidate' or 'referrer'
+  moment TEXT NOT NULL,        -- 'ask_sent', 'referred', 'queue'
+  score INTEGER NOT NULL,      -- 1 to 5
+  comment TEXT DEFAULT '',
+  UNIQUE (user_id, moment)
+);
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   referrer_id INTEGER NOT NULL,
@@ -127,7 +152,9 @@ def db():
                                  # The company a referrer names must belong to their work email's domain.
                                  ("users", "company_ok", "INTEGER DEFAULT 0"),
                                  # Sign in with Google; accounts made through it have no password of their own.
-                                 ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1")):
+                                 ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1"),
+                                 # When the referrer first opened an ask, for response times.
+                                 ("requests", "opened_at", "REAL")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
@@ -308,6 +335,28 @@ def check_companies():
         refresh_company_ok(r["id"])
 
 
+# --- usage: anonymous page views and clicks ---
+
+def visitor_id(ip, agent):
+    """Same visitor all day, unlinkable across days: the daily secret is replaced each day and never kept."""
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    row = q("SELECT v FROM meta WHERE k = 'visitor_salt'", one=True)
+    salt_day, _, salt = (row["v"] if row else "").partition(" ")
+    if salt_day != day:
+        salt = secrets.token_hex(16)
+        run("INSERT OR REPLACE INTO meta VALUES ('visitor_salt', ?)", (f"{day} {salt}",))
+    return hashlib.sha256(f"{salt}|{ip}|{agent}".encode()).hexdigest()[:16]
+
+
+def log_event(visitor, user_id, kind, screen, obj="", x=None, y=None, device="", source=""):
+    run("INSERT INTO events (t, visitor, user_id, kind, screen, obj, x, y, device, source) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (time.time(), visitor, user_id, kind, screen[:80], (obj or "")[:80], x, y, device, (source or "")[:80]))
+
+
+def prune_events(days=90):
+    run("DELETE FROM events WHERE t < ?", (time.time() - days * 86400,))
+
+
 def new_token(user_id, kind, hours):
     token = secrets.token_urlsafe(32)
     run("DELETE FROM tokens WHERE user_id = ? AND kind = ?", (user_id, kind))
@@ -359,6 +408,7 @@ def delete_user(user_id):
                     "DELETE FROM blocks WHERE referrer_id = ? OR candidate_id = ?"):
             c.execute(sql, (user_id, user_id))
         for sql in ("DELETE FROM roles WHERE referrer_id = ?", "DELETE FROM sessions WHERE referrer_id = ?",
+                    "DELETE FROM events WHERE user_id = ?", "DELETE FROM feedback WHERE user_id = ?",
                     "DELETE FROM tokens WHERE user_id = ?", "DELETE FROM users WHERE id = ?"):
             c.execute(sql, (user_id,))
         c.commit()

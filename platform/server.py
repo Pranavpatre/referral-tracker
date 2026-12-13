@@ -110,7 +110,8 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
     for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
                         ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
-                        ("kit.js", "text/javascript; charset=utf-8")]
+                        ("kit.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
+                        ("heat.js", "text/javascript; charset=utf-8")]
 }
 
 
@@ -150,7 +151,26 @@ def page(title, body, user=None, refresh=None, here="", bar=True):
 <title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body>
 <header class="top"><a class="logo" href="/"><img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
 <main>{body}</main>
-<footer><div class="in"><img src="/assets/reversed.svg" alt="RefSort"><span>{FOOTER}</span></div></footer></body></html>"""
+<footer><div class="in"><img src="/assets/reversed.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>
+<script src="/assets/track.js" defer></script></body></html>"""
+
+
+# Screens for usage counts: one name per kind of page, so /@ann and /@bob both count as /@:handle.
+SCREENS = {"/", "/refer", "/get-referred", "/signup", "/login", "/check-email", "/verify", "/verify-work", "/forgot", "/reset",
+           "/profile", "/me/requests", "/dashboard", "/dashboard/reply-kit", "/privacy", "/terms"}
+BOT_RE = re.compile(r"bot|crawl|spider|slurp|preview|curl|wget|python|headless|facebookexternalhit|monitor|fly-", re.I)
+
+
+def screen_of(path):
+    """(screen, handle) for a page path, or (None, "") for anything not counted."""
+    if path in SCREENS:
+        return path, ""
+    if re.match(r"^/dashboard/r/\d+$", path):
+        return "/dashboard/r/:id", ""
+    m = re.match(r"^/@([a-z0-9-]+)(/ask|/thanks)?$", path)
+    if m:
+        return "/@:handle" + (m.group(2) or ""), m.group(1)
+    return None, ""
 
 
 def is_admin(u):
@@ -244,16 +264,43 @@ class App(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
 
+    def framed(self):
+        """An admin's heatmap preview: this page may sit in a frame on /admin/heatmap and isn't counted."""
+        return "heatmap_frame=1" in (urllib.parse.urlsplit(self.path).query or "") and is_admin(self.user())
+
+    def count_view(self, body):
+        """Count a page view and tag the page with its screen name, for the click recorder. Admins and bots aren't counted."""
+        if self.command != "GET" or not isinstance(body, str) or self.framed():
+            return body
+        screen, handle = screen_of(urllib.parse.urlsplit(self.path).path)
+        agent = self.headers.get("User-Agent", "")
+        u = self.user()
+        if not screen or not agent or BOT_RE.search(agent) or is_admin(u):
+            return body
+        ref = urllib.parse.urlsplit(self.headers.get("Referer", "")).hostname or ""
+        own = urllib.parse.urlsplit(self.base_url()).hostname or ""
+        source = "" if not ref or ref == own or ref.endswith("." + own) or ref in ("127.0.0.1", "localhost") else ref.removeprefix("www.")
+        try:
+            store.log_event(store.visitor_id(self.client_ip(), agent), u["id"] if u else None, "view", screen, handle,
+                            device="mobile" if re.search(r"Mobi|Android|iPhone", agent) else "desktop", source=source)
+        except Exception:
+            pass  # counting must never break a page
+        return body.replace("<body>", f'<body data-screen="{e(screen)}">', 1)
+
     def send(self, body, status=200, ctype="text/html; charset=utf-8", headers=None):
+        if status == 200 and ctype.startswith("text/html"):
+            body = self.count_view(body)
         data = body.encode() if isinstance(body, str) else body
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        frame = ctype.startswith("text/html") and self.framed()
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if frame else "DENY")
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
-                                                    "form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'")
+                                                    "form-action 'self' https://accounts.google.com; frame-ancestors "
+                                                    + ("'self'" if frame else "'none'") + "; base-uri 'none'")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if SECURE:
             self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -365,6 +412,10 @@ class App(BaseHTTPRequestHandler):
                 return self.admin_page()
             if path in ("/privacy", "/terms"):
                 return self.legal(path[1:])
+            if path == "/admin/insights":
+                return self.insights_page()
+            if path == "/admin/heatmap":
+                return self.heatmap_page()
             if path == "/auth/google":
                 return self.google_start()
             if path == "/auth/google/callback":
@@ -399,6 +450,8 @@ class App(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/import/linkedin" and not self.user():
             return self.send("Log in first.", 401, "text/plain", headers={"Connection": "close"})
+        if path == "/t":
+            return self.click()
         try:
             f, files = self.form(MAX_EXPORT if path == "/import/linkedin" else MAX_UPLOAD)
         except ValueError as ex:
@@ -439,6 +492,8 @@ class App(BaseHTTPRequestHandler):
             return self.company_choose(f)
         if path == "/admin/company":
             return self.admin_company(f)
+        if path == "/feedback":
+            return self.feedback_submit(f)
         if path == "/profile/notify":
             u = self.need_user(f, referrer=True)
             if u:
@@ -767,7 +822,9 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         self.send(page("Sent", f'<section class="card narrow"><span class="eyebrow">Done</span><h1>Request sent.</h1><p>{e(r["name"])} will review it. '
                        'You can follow its status under <a href="/me/requests">My requests</a>. '
                        'If they refer you, the company\'s recruiting team usually reaches out by email.</p>'
-                       f'<p><a href="/@{e(handle)}">Back to {e(r["name"])}\'s page</a></p></section>', self.user()))
+                       f'<p><a href="/@{e(handle)}">Back to {e(r["name"])}\'s page</a></p></section>'
+                       + self.feedback_box(self.user(), "ask_sent", "How easy was it to ask for a referral here?", f"/@{handle}/thanks"),
+                       self.user()))
 
     def my_requests(self):
         u = self.need_user()
@@ -788,6 +845,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         body = (f'<section><span class="eyebrow">Asks you have sent</span><h1 class="tally">{len(items)} ask{"s" if len(items) != 1 else ""}.</h1><div class="bars">'
                 f'{"".join(items) or "<div class=empty>You haven&#x27;t asked anyone yet. <a href=/get-referred>See how to get referred</a>.</div>"}'
                 f'</div></section>')
+        if any(q["status"] == "referred" for q in rows):
+            body += self.feedback_box(u, "referred", "You were referred. How did RefSort help?", "/me/requests")
         self.send(page("My asks", body, u, here="/me/requests"))
 
     # ---------- accounts ----------
@@ -932,7 +991,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             body = f"""<p class="muted">Last updated 13 December 2026.</p>
 <p>RefSort lets employees take referral requests on a page of their own, and lets candidates ask them there. This page says what
 we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
-show ads or use tracking cookies.</p>
+show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
 <h2>What we keep</h2>
 <ul><li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
 your name, email and Google account ID, and nothing from your Gmail, Drive or contacts.</li>
@@ -942,7 +1001,12 @@ to confirm where they work.</li>
 details, plus the fit check RefSort writes about it and the referrer's status and notes.</li>
 <li><b>Imported asks:</b> if a referrer uploads their LinkedIn data export, we keep only the conversations that mention a referral.
 The rest of the file is read and discarded, never stored.</li>
-<li><b>Server logs:</b> the page address of each request, kept briefly to keep the site running. No analytics.</li></ul>
+<li><b>Usage counts:</b> which pages are opened, where on a page people click (the position and the link or button
+label, never anything typed), the kind of device, and the site that sent the visitor. RefSort records this itself, without cookies,
+under an anonymous ID that changes every day. When you're signed in, it's linked to your account so we can see whether people come
+back. It's kept for 90 days and never shared.</li>
+<li><b>Ratings:</b> if you answer a one-tap "how was it?" question, your rating and comment.</li>
+<li><b>Server logs:</b> the page address of each request, kept briefly to keep the site running.</li></ul>
 <h2>Who sees it</h2>
 <ul><li><b>A referrer's page is public:</b> name, title, company, team, the text they write and their company's open roles. The
 work email itself is never shown, only its domain, like @acme.com.</li>
@@ -1412,6 +1476,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 {self.work_note(u)}<div class="share">Your page <a href="/@{e(u["handle"])}">{share}</a><a class="kit-link" href="/dashboard/reply-kit">Reply kit: answer every referral DM with this link →</a></div>{flash(msg, err)}{load}
 <nav class="tabs">{tabs}</nav><div class="pills">{pills}</div>
 <div class="bars">{"".join(items) or empty}</div></section>"""
+        if store.q("SELECT COUNT(*) FROM requests WHERE referrer_id = ? AND opened_at IS NOT NULL", (u["id"],), one=True)[0] >= 3:
+            body += self.feedback_box(u, "queue", "Is this list saving you time compared with your LinkedIn inbox?", "/dashboard")
         self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err) else None, here="/dashboard"))
 
     # ---------- reply kit: send people to the page instead of answering in DMs ----------
@@ -1610,6 +1676,8 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
             safe = re.sub(r"[^\w.-]", "_", r["resume_name"] or "resume.pdf")
             return self.send(p.read_bytes(), ctype="application/pdf",
                              headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+        if not r["opened_at"]:
+            store.run("UPDATE requests SET opened_at = ? WHERE id = ?", (time.time(), rid))
         fit = json.loads(r["fit_json"]) if r["fit_json"] else {}
         role = fit.get("role")
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
@@ -1682,6 +1750,8 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
 <form method="post" action="/dashboard/r/{rid}/recheck" style="margin-top:16px">{csrf}<button class="link">Run the fit check again</button></form>
 {block_form}<p class="muted small" style="margin-top:16px">The candidate sees only the status, never the fit check or your note.
 RefSort emails them only when you mark them referred. Submit the referral in your company's own system.</p></section></div>"""
+        if r["status"] == "referred":
+            body += self.feedback_box(u, "referred_someone", "How easy was it to decide and refer with RefSort?", f"/dashboard/r/{rid}")
         self.send(page(r["name"], body, u, refresh=4 if pend else None, here="/dashboard"))
 
     def request_action(self, rid, action, f):
@@ -1722,6 +1792,301 @@ RefSort emails them only when you mark them referred. Submit the referral in you
                     "move forward. A referral doesn't guarantee an interview.\n\n"
                     f"See all your asks: {self.base_url()}/me/requests\n\nGood luck!\nRefSort\n")
         store.run("UPDATE requests SET told_at = ? WHERE id = ?", (time.time(), r["id"]))
+
+    # ---------- usage: clicks, feedback ----------
+    def click(self):
+        """Click beacon from track.js: screen, position, link label. Anonymous; no form token, so it's tightly checked."""
+        if limited("click", self.client_ip(), 300, 3600):
+            return self.send("", 204, "text/plain")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            d = json.loads(self.rfile.read(min(n, 2000)) or b"{}")
+            screen, x, y = str(d.get("s", "")), int(d.get("x", 0)), int(d.get("y", 0))
+        except (ValueError, TypeError):
+            return self.send("", 204, "text/plain")
+        agent = self.headers.get("User-Agent", "")
+        u = self.user()
+        known = screen in SCREENS or screen in ("/dashboard/r/:id", "/@:handle", "/@:handle/ask", "/@:handle/thanks")
+        if known and -2000 <= x <= 2000 and 0 <= y <= 30000 and agent and not BOT_RE.search(agent) and not is_admin(u):
+            store.log_event(store.visitor_id(self.client_ip(), agent), u["id"] if u else None, "click", screen,
+                            re.sub(r"\s+", " ", str(d.get("l", "")))[:40], x, y, "mobile" if d.get("m") else "desktop")
+        self.send("", 204, "text/plain")
+
+    MOMENTS = {"ask_sent": "candidate", "referred": "candidate", "queue": "referrer", "referred_someone": "referrer"}
+
+    def feedback_box(self, u, moment, question, back):
+        """One-tap 1 to 5 rating with an optional comment, asked once per person per moment."""
+        if not u or moment not in self.MOMENTS:
+            return ""
+        if store.q("SELECT 1 FROM feedback WHERE user_id = ? AND moment = ?", (u["id"], moment), one=True):
+            return ('<section class="card narrow feedback"><b>Thanks for telling us.</b></section>'
+                    if self.query().get("thanks_feedback") == "1" else "")
+        faces = "".join(f'<button class="face" name="score" value="{i}" title="{t}">{i}</button>'
+                        for i, t in enumerate(["Very hard", "Hard", "Okay", "Easy", "Very easy"], 1))
+        return (f'<section class="card narrow feedback"><form method="post" action="/feedback">'
+                f'<input type="hidden" name="csrf" value="{e(u["csrf"])}"><input type="hidden" name="moment" value="{moment}">'
+                f'<input type="hidden" name="back" value="{e(back)}"><b>{e(question)}</b>'
+                '<span class="muted small">1 is very hard, 5 is very easy. Tap one; a comment is optional.</span>'
+                '<input name="comment" maxlength="500" placeholder="Anything we should fix? (optional)">'
+                f'<div class="faces">{faces}</div></form></section>')
+
+    def feedback_submit(self, f):
+        u = self.need_user(f, profile=False)
+        if not u:
+            return
+        moment = f.get("moment", "")
+        try:
+            score = int(f.get("score", ""))
+        except ValueError:
+            score = 0
+        if moment in self.MOMENTS and 1 <= score <= 5:
+            store.run("INSERT OR IGNORE INTO feedback (t, user_id, side, moment, score, comment) VALUES (?,?,?,?,?,?)",
+                      (time.time(), u["id"], self.MOMENTS[moment], moment, score, f.get("comment", "")[:500]))
+        back = safe_next(f.get("back", "")) or "/"
+        self.redirect(back + ("&" if "?" in back else "?") + "thanks_feedback=1")
+
+    # ---------- admin: insights (funnels, drop-off, repeat, response, sentiment) and heatmaps ----------
+    def insights_page(self):
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        if not is_admin(u):
+            return self.not_found()
+        try:
+            days = max(1, min(90, int(self.query().get("days", "30"))))
+        except ValueError:
+            days = 30
+        now, start = time.time(), time.time() - days * 86400
+        q, one = store.q, (lambda sql, a=(): store.q(sql, a, one=True)[0] or 0)
+        admins = tuple(sorted(ADMIN_EMAILS))
+        not_admin = "NOT (" + (" OR ".join(["LOWER(email) = ?"] * len(admins)) or "0") + ")"
+
+        def pct(a, b):
+            return f"{100 * a / b:.0f}%" if b else "–"
+
+        def median(xs):
+            xs = sorted(xs)
+            return xs[len(xs) // 2] if xs else None
+
+        def hours(h):
+            return "–" if h is None else (f"{h * 60:.0f} min" if h < 1 else f"{h:.1f} h" if h < 48 else f"{h / 24:.1f} days")
+
+        def funnel(title, note, steps):
+            top = steps[0][1] if steps else 0
+            rows, prev = "", None
+            for name, n in steps:
+                drop = "" if prev is None else (f'<span class="drop">−{pct(prev - n, prev)}</span>' if prev else "")
+                width = 100 * n / top if top else 0
+                rows += (f'<div class="fstep"><div class="fname">{e(name)}</div><div class="fbar"><i style="width:{width:.1f}%"></i></div>'
+                         f'<div class="fnum"><b>{n:,}</b> {pct(n, top)} {drop}</div></div>')
+                prev = n
+            return f'<section class="admin-group"><h2>{e(title)}</h2><p class="muted small">{e(note)}</p><div class="funnel">{rows}</div></section>'
+
+        # --- screen views, sessions and exits (a session ends after 30 minutes without a page view) ---
+        views = q("SELECT visitor, user_id, screen, obj, t, device, source FROM events WHERE kind = 'view' AND t > ? ORDER BY visitor, t", (start,))
+        by_visitor = defaultdict(list)
+        for v in views:
+            by_visitor[v["visitor"]].append(v)
+        sessions = []
+        for vs in by_visitor.values():
+            cur = [vs[0]]
+            for a, b in zip(vs, vs[1:]):
+                if b["t"] - a["t"] > 1800:
+                    sessions.append(cur)
+                    cur = []
+                cur.append(b)
+            sessions.append(cur)
+        stat = defaultdict(lambda: {"views": 0, "visitors": set(), "sessions": 0, "exits": 0, "landings": 0})
+        for sess in sessions:
+            seen = set()
+            for v in sess:
+                st = stat[v["screen"]]
+                st["views"] += 1
+                st["visitors"].add(v["visitor"])
+                if v["screen"] not in seen:
+                    st["sessions"] += 1
+                    seen.add(v["screen"])
+            stat[sess[0]["screen"]]["landings"] += 1
+            stat[sess[-1]["screen"]]["exits"] += 1
+        screen_rows = "".join(
+            f'<tr><td><a href="/admin/heatmap?screen={urllib.parse.quote(k)}&days={days}">{e(k)}</a></td><td>{v["views"]:,}</td>'
+            f'<td>{len(v["visitors"]):,}</td><td>{v["landings"]:,}</td><td>{v["exits"]:,}</td><td>{pct(v["exits"], v["sessions"])}</td></tr>'
+            for k, v in sorted(stat.items(), key=lambda kv: -kv[1]["views"]))
+        bounce = sum(1 for sess in sessions if len(sess) == 1)
+        mobile = sum(1 for v in views if v["device"] == "mobile")
+        sources = defaultdict(int)
+        for sess in sessions:
+            sources[sess[0]["source"] or "Direct or unknown"] += 1
+        source_rows = "".join(f"<tr><td>{e(k)}</td><td>{n:,}</td><td>{pct(n, len(sessions))}</td></tr>"
+                              for k, n in sorted(sources.items(), key=lambda kv: -kv[1])[:10])
+
+        def path_funnel(steps):
+            """Visitors who saw each screen in order on the same day (the anonymous ID changes daily)."""
+            counts = [0] * len(steps)
+            for vs in by_visitor.values():
+                i, last = 0, 0.0
+                for v in vs:
+                    if i < len(steps) and v["screen"] == steps[i] and v["t"] >= last:
+                        counts[i] += 1
+                        last, i = v["t"], i + 1
+            return list(zip(steps, counts))
+
+        # --- account funnels from the database ---
+        cohort = (start,) + admins
+        refs = q(f"SELECT * FROM users WHERE created_at > ? AND {not_admin} AND gives_referrals = 1", cohort)
+        ref_ids = [r["id"] for r in refs]
+        handles = {r["handle"]: r["id"] for r in refs if r["handle"]}
+        visited = {x["obj"] for x in q("SELECT DISTINCT obj, user_id FROM events WHERE kind = 'view' AND screen = '/@:handle'")
+                   if x["obj"] in handles and x["user_id"] != handles[x["obj"]]}
+        req = q("SELECT * FROM requests WHERE source = 'page'")
+        got = {x["referrer_id"] for x in req}
+        opened = {x["referrer_id"] for x in req if x["opened_at"]}
+        referred_by = {x["referrer_id"] for x in req if x["status"] == "referred"}
+        signups = one(f"SELECT COUNT(*) FROM users WHERE created_at > ? AND {not_admin}", cohort)
+        cands = q(f"SELECT * FROM users WHERE created_at > ? AND {not_admin} AND gives_referrals = 0", cohort)
+        asked_by = defaultdict(list)
+        for x in req:
+            asked_by[x["candidate_id"]].append(x)
+        ref_funnel = funnel("Referrer journey", f"Accounts made in the last {days} days that set up a referral page.", [
+            ("Made a referral page", len(refs)),
+            ("Confirmed their email", sum(1 for r in refs if r["email_verified"])),
+            ("Confirmed a work email", sum(1 for r in refs if r["work_verified"])),
+            ("Loaded open roles", sum(1 for r in refs if r["roles_fetched_at"])),
+            ("Page visited by someone else", sum(1 for r in refs if r["handle"] in visited)),
+            ("Received an ask", sum(1 for i in ref_ids if i in got)),
+            ("Opened an ask", sum(1 for i in ref_ids if i in opened)),
+            ("Referred someone", sum(1 for i in ref_ids if i in referred_by))])
+        cand_funnel = funnel("Candidate journey", f"Accounts made in the last {days} days without a referral page.", [
+            ("Signed up", len(cands)),
+            ("Confirmed their email", sum(1 for c in cands if c["email_verified"])),
+            ("Finished their profile", sum(1 for c in cands if c["profile_done"])),
+            ("Sent an ask", sum(1 for c in cands if asked_by[c["id"]])),
+            ("An ask was opened", sum(1 for c in cands if any(x["opened_at"] for x in asked_by[c["id"]]))),
+            ("Got referred", sum(1 for c in cands if any(x["status"] == "referred" for x in asked_by[c["id"]])))])
+        visit_ref = funnel("Referrer sign-up, screen by screen", "Visitors who saw each screen in this order on the same day.",
+                           path_funnel(["/refer", "/signup", "/check-email", "/profile", "/dashboard"]))
+        visit_ask = funnel("Asking, screen by screen", "Visitors who saw each screen in this order on the same day.",
+                           path_funnel(["/@:handle", "/@:handle/ask", "/@:handle/thanks"]))
+
+        # --- responses: are referrers answering? ---
+        win = [x for x in req if x["created_at"] > start]
+        open_h = [(x["opened_at"] - x["created_at"]) / 3600 for x in win if x["opened_at"]]
+        ref_h = [(x["referred_at"] - x["created_at"]) / 3600 for x in win if x["referred_at"]]
+        old_enough = [x for x in win if now - x["created_at"] > 7 * 86400]
+        resp = [("Asks sent on RefSort", f"{len(win):,}"), ("Opened", pct(len(open_h), len(win))),
+                ("Time to first open (median)", hours(median(open_h))),
+                ("Answered within 7 days", pct(sum(1 for x in old_enough if x["status"] != "new"), len(old_enough))),
+                ("Referred", pct(sum(1 for x in win if x["status"] == "referred"), len(win))),
+                ("Declined", pct(sum(1 for x in win if x["status"] == "declined"), len(win))),
+                ("Time to referral (median)", hours(median(ref_h)))]
+
+        # --- repeat use ---
+        askers = defaultdict(int)
+        for x in req:
+            if x["candidate_id"]:
+                askers[x["candidate_id"]] += 1
+        active = q("SELECT user_id, COUNT(DISTINCT CAST(t / 86400 AS INT)) d, MAX(t) last FROM events "
+                   "WHERE user_id IS NOT NULL AND t > ? GROUP BY user_id", (start,))
+        active_ids = {a["user_id"]: a for a in active}
+        all_refs = {r["id"] for r in q(f"SELECT id FROM users WHERE gives_referrals = 1 AND profile_done = 1 AND {not_admin}", admins)}
+        week = now - 7 * 86400
+        came_back = q(f"SELECT u.id FROM users u WHERE u.created_at < ? AND {not_admin.replace('email', 'u.email')} AND EXISTS "
+                      "(SELECT 1 FROM events v WHERE v.user_id = u.id AND v.t > u.created_at + 86400)", (now - 86400,) + admins)
+        older = one(f"SELECT COUNT(*) FROM users WHERE created_at < ? AND created_at > ? AND {not_admin}", (now - 86400, now - 90 * 86400) + admins)
+        repeat = [("Candidates who asked more than once", pct(sum(1 for n in askers.values() if n > 1), len(askers))),
+                  ("Asks per candidate (average)", f"{sum(askers.values()) / len(askers):.1f}" if askers else "–"),
+                  ("People who came back after their first day", pct(len(came_back), older)),
+                  (f"Referrers active on 2+ days (last {days} days)", pct(sum(1 for i in all_refs if i in active_ids and active_ids[i]["d"] >= 2), len(all_refs))),
+                  ("Signed-in people active in the last 7 days", f'{sum(1 for a in active if a["last"] > week):,}'),
+                  ("Referrers active in the last 7 days", f'{sum(1 for i in all_refs if i in active_ids and active_ids[i]["last"] > week):,}')]
+
+        # --- sentiment ---
+        fb = q("SELECT f.*, u.name FROM feedback f JOIN users u ON u.id = f.user_id WHERE f.t > ? ORDER BY f.t DESC", (start,))
+        labels = {"ask_sent": "Candidate, after sending an ask", "referred": "Candidate, after being referred",
+                  "queue": "Referrer, about their list of asks", "referred_someone": "Referrer, after referring someone"}
+        senti = ""
+        for m, label in labels.items():
+            xs = [x["score"] for x in fb if x["moment"] == m]
+            dist = " ".join(f"{i}: {xs.count(i)}" for i in range(1, 6))
+            senti += (f'<tr><td>{e(label)}</td><td>{len(xs)}</td><td>{(sum(xs) / len(xs)):.1f} / 5</td><td class="muted small">{dist}</td></tr>'
+                      if xs else f'<tr><td>{e(label)}</td><td>0</td><td>–</td><td></td></tr>')
+        comments = "".join(f'<li><b>{x["score"]}/5</b> · {e(labels.get(x["moment"], x["moment"]))} · <span class="muted small">{ago(x["t"])}</span>'
+                           f'<br>{e(x["comment"])}</li>' for x in fb if x["comment"])[:20000]
+
+        def kv(rows):
+            return "".join(f'<div class="stat"><b>{e(v)}</b><span>{e(k)}</span></div>' for k, v in rows)
+        pick = " · ".join(f'<a href="/admin/insights?days={d}"{" class=here" if d == days else ""}>{d} days</a>' for d in (7, 30, 90))
+        body = f"""<section class="admin"><span class="eyebrow"><a href="/admin">Admin</a> · Insights</span><h1>Where people drop off.</h1>
+<p class="muted">Last {days} days: {pick}. Page views and clicks are recorded by RefSort itself, with no cookies and an anonymous ID that
+changes every day; admins and bots aren't counted. Times are UTC.</p>
+<div class="stat-grid">{kv([("Visits", f"{len(sessions):,}"), ("Visitors (daily unique)", f"{len(by_visitor):,}"),
+                           ("Left after one page", pct(bounce, len(sessions))), ("On phones", pct(mobile, len(views))),
+                           ("New accounts", f"{signups:,}")])}</div>
+<div class="admin-tables">{ref_funnel}{cand_funnel}</div>
+<div class="admin-tables">{visit_ref}{visit_ask}</div>
+<section class="admin-group"><h2>Are referrers answering?</h2><p class="muted small">Asks sent on RefSort in this period.</p>
+<div class="stat-grid">{kv(resp)}</div></section>
+<section class="admin-group"><h2>Do people come back?</h2><div class="stat-grid">{kv(repeat)}</div></section>
+<section class="admin-group"><h2>How people feel</h2><p class="muted small">One-tap ratings, 1 (very hard) to 5 (very easy), asked once per person at each moment.</p>
+<table class="admin-table wide"><thead><tr><th>Moment</th><th>Ratings</th><th>Average</th><th>Spread</th></tr></thead><tbody>{senti}</tbody></table>
+<h2 style="margin-top:24px">Comments</h2><ul class="comments">{comments or '<li class="muted">None yet</li>'}</ul></section>
+<section class="admin-group"><h2>Screens</h2><p class="muted small">Exit rate: of the visits that reached a screen, how many ended there.
+Open a screen for its click heatmap.</p><table class="admin-table wide"><thead><tr><th>Screen</th><th>Views</th><th>Visitors</th>
+<th>Landed here</th><th>Left from here</th><th>Exit rate</th></tr></thead><tbody>{screen_rows or '<tr><td colspan=6 class="muted">No visits yet</td></tr>'}</tbody></table></section>
+<section class="admin-group"><h2>Where visits come from</h2><table class="admin-table"><thead><tr><th>Site</th><th>Visits</th><th>Share</th></tr></thead>
+<tbody>{source_rows or '<tr><td colspan=3 class="muted">No visits yet</td></tr>'}</tbody></table></section></section>"""
+        self.send(page("Insights", body, u, here="/admin"))
+
+    def heatmap_page(self):
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        if not is_admin(u):
+            return self.not_found()
+        qs = self.query()
+        screen, device = qs.get("screen", "/"), ("mobile" if qs.get("device") == "mobile" else "desktop")
+        try:
+            days = max(1, min(90, int(qs.get("days", "30"))))
+        except ValueError:
+            days = 30
+        clicks = store.q("SELECT x, y, obj FROM events WHERE kind = 'click' AND screen = ? AND device = ? AND t > ?",
+                         (screen, device, time.time() - days * 86400))
+        pts = [[int(c["x"]), int(c["y"])] for c in clicks][:5000]
+        top = defaultdict(int)
+        for c in clicks:
+            top[c["obj"] or "(no label: blank space or text)"] += 1
+        top_rows = "".join(f"<tr><td>{e(k)}</td><td>{n:,}</td><td>{100 * n / len(clicks):.0f}%</td></tr>"
+                           for k, n in sorted(top.items(), key=lambda kv: -kv[1])[:25])
+        # A real page to draw on: pages with a handle use the most-visited referrer page.
+        src = screen
+        if ":handle" in screen:
+            h = store.q("SELECT obj, COUNT(*) c FROM events WHERE kind = 'view' AND screen = ? GROUP BY obj ORDER BY c DESC LIMIT 1",
+                        (screen,), one=True)
+            src = screen.replace(":handle", h["obj"]) if h else None
+        if ":id" in screen:
+            src = None
+        width = 390 if device == "mobile" else 1280
+        height = max(1400, max([p[1] for p in pts] or [0]) + 500)
+        frame = (f'<div class="heat-wrap" style="width:{width}px;height:{height}px"><iframe id="heat-frame" src="{e(src)}?heatmap_frame=1" '
+                 f'style="width:{width}px;height:{height}px" scrolling="no" title="Page preview"></iframe>'
+                 f'<canvas id="heat-canvas" data-points="{e(json.dumps(pts))}"></canvas></div>'
+                 if src else '<p class="muted">This screen differs for every person, so there\'s no page to draw on. The table shows what was clicked.</p>')
+        opts = "".join(f'<option value="{e(k)}"{" selected" if k == screen else ""}>{e(k)}</option>'
+                       for k in sorted(SCREENS | {"/dashboard/r/:id", "/@:handle", "/@:handle/ask", "/@:handle/thanks"}))
+        body = f"""<section class="admin"><span class="eyebrow"><a href="/admin">Admin</a> · <a href="/admin/insights?days={days}">Insights</a> · Heatmap</span>
+<h1>Clicks on {e(screen)}</h1>
+<form method="get" class="search heat-pick"><select name="screen">{opts}</select>
+<select name="device"><option value="desktop"{" selected" if device == "desktop" else ""}>Desktop</option>
+<option value="mobile"{" selected" if device == "mobile" else ""}>Phone</option></select>
+<select name="days">{"".join(f'<option value="{d}"{" selected" if d == days else ""}>{d} days</option>' for d in (7, 30, 90))}</select>
+<button class="btn dark small">Show</button></form>
+<p class="muted">{len(clicks):,} clicks on {device} in the last {days} days. The page below is how it looks to you now, so a click may sit
+slightly off if the page has changed or the visitor's screen was a different size.</p>
+<section class="admin-group"><h2>Most clicked</h2><table class="admin-table"><thead><tr><th>Link or button</th><th>Clicks</th><th>Share</th></tr></thead>
+<tbody>{top_rows or '<tr><td colspan=3 class="muted">No clicks yet</td></tr>'}</tbody></table></section>
+<section class="admin-group"><h2>Heatmap</h2><div class="heat-scroll">{frame}</div></section></section>
+<script src="/assets/heat.js" defer></script>"""
+        self.send(page("Heatmap", body, u, here="/admin"))
 
     # ---------- admin: platform stats (only for ADMIN_EMAILS) ----------
     def company_queue(self, u):
@@ -1867,7 +2232,8 @@ RefSort emails them only when you mark them referred. Submit the referral in you
                       "GROUP BY LOWER(TRIM(company)) ORDER BY c DESC LIMIT 15")
         co_rows = "".join(f'<tr><td>{e(c["company"])}</td><td>{c["c"]}</td></tr>' for c in cos)
         body = f"""<section class="admin"><span class="eyebrow">Admin</span><h1>RefSort in numbers.</h1>
-<p class="muted">Live counts from the database. {e(rate)} Times are UTC.</p>{blocks}
+<p class="muted">Live counts from the database. {e(rate)} Times are UTC.</p>
+<p><a class="btn dark small" href="/admin/insights">Funnels, drop-off, heatmaps and feedback →</a></p>{blocks}
 <section class="admin-group"><h2>Fit checks</h2><p>{e(fit_line)}</p><p class="muted small">{e(eng_line)}</p></section>
 <div class="admin-tables"><section class="admin-group"><h2>Last 14 days</h2><table class="admin-table"><thead><tr><th>Day</th>
 <th>Sign-ups</th><th>Asks</th><th>Referred</th></tr></thead><tbody>{daily}</tbody></table></section>
@@ -1890,6 +2256,7 @@ def main():
     store.reseal_secrets()
     store.confirm_work_emails()
     store.check_companies()
+    store.prune_events()
     print(f"RefSort running at http://{a.host}:{a.port}  (data: {store.data_dir()})", flush=True)
     if PUBLIC_URL and os.environ.get("GMAIL_IMPORT") == "1" and imports.gmail_keys_set() and not secretbox.enabled():
         print("Gmail sync is OFF: set TOKEN_KEY so Gmail access is stored encrypted (see README).", flush=True)

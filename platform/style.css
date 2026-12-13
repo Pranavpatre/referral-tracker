@@ -258,3 +258,17 @@ dl{display:grid;grid-template-columns:160px 1fr;gap:10px 16px;margin:0}dt{color:
 .legal ul ul{margin-top:6px}
 footer a{color:#D4D5D8}
 .work-note .actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+/* admin insights, heatmap, feedback */
+.funnel{display:grid;gap:8px}.fstep{display:grid;grid-template-columns:200px 1fr 150px;gap:12px;align-items:center;font-size:14px}
+.fbar{background:#16181b0f;border-radius:3px;height:14px;overflow:hidden}.fbar i{display:block;height:100%;background:var(--vermilion)}
+.fnum{white-space:nowrap}.drop{color:var(--err);margin-left:6px;font-size:13px}
+.comments{list-style:none;padding:0;display:grid;gap:12px}.comments li{background:var(--surface);padding:12px 14px;border-radius:4px}
+.heat-scroll{overflow:auto;max-height:1100px;border:1px solid var(--line);border-radius:4px;background:#fff}
+.heat-wrap{position:relative}.heat-wrap iframe{border:0;display:block}
+#heat-canvas{position:absolute;inset:0;pointer-events:none}
+.heat-pick{flex-wrap:wrap}.heat-pick select{padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--surface)}
+.feedback form{display:grid;gap:10px}.feedback input[name=comment]{padding:10px;border:1px solid var(--line);border-radius:4px}
+.faces{display:flex;gap:8px}.face{width:44px;height:44px;border-radius:50%;border:1.5px solid var(--line);background:var(--surface);
+  font-weight:700;cursor:pointer}.face:hover{background:var(--vermilion);border-color:var(--vermilion)}
+@media (max-width:760px){.fstep{grid-template-columns:1fr;gap:4px}}
+.heat-pick{display:flex;gap:8px;align-items:center}.heat-pick select{width:auto;flex:0 0 auto}
