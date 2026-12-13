@@ -153,6 +153,8 @@ def db():
                                  ("users", "company_ok", "INTEGER DEFAULT 0"),
                                  # Sign in with Google; accounts made through it have no password of their own.
                                  ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1"),
+                                 # Sign in with LinkedIn (name and email only).
+                                 ("users", "linkedin_sub", "TEXT"),
                                  # When the referrer first opened an ask, for response times.
                                  ("requests", "opened_at", "REAL")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:

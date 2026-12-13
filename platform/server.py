@@ -187,6 +187,10 @@ def google_signin():
     return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
 
 
+def linkedin_signin():
+    return bool(os.environ.get("LINKEDIN_CLIENT_ID") and os.environ.get("LINKEDIN_CLIENT_SECRET"))
+
+
 def flash(msg="", err=""):
     return (f'<p class="flash ok">{e(msg)}</p>' if msg else "") + (f'<p class="flash error">{e(err)}</p>' if err else "")
 
@@ -421,6 +425,10 @@ class App(BaseHTTPRequestHandler):
                 return self.google_start()
             if path == "/auth/google/callback":
                 return self.google_callback()
+            if path == "/auth/linkedin":
+                return self.linkedin_start()
+            if path == "/auth/linkedin/callback":
+                return self.linkedin_callback()
             if path == "/forgot":
                 return self.forgot_page()
             if path == "/reset":
@@ -873,8 +881,9 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                      f' <span class="muted">·</span> <a href="/forgot">Forgot your password?</a>')
             intro = ""
         side = ("Make your referral page." if kind == "signup" else "Your asks, sorted.")
-        google = (f'<a class="btn google" href="/auth/google{q}">Continue with Google</a><div class="or"><span>or</span></div>'
-                  if google_signin() else "")
+        google = ((f'<a class="btn google" href="/auth/google{q}">Continue with Google</a>' if google_signin() else "")
+                  + (f'<a class="btn google" href="/auth/linkedin{q}">Continue with LinkedIn</a>' if linkedin_signin() else ""))
+        google += '<div class="or"><span>or</span></div>' if google else ""
         if kind == "signup":
             other += ('<p class="muted small">By signing up you agree to the <a href="/terms">Terms</a> and the '
                       '<a href="/privacy">Privacy policy</a>.</p>')
@@ -958,22 +967,27 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         email, sub = (claims.get("email") or "").lower(), str(claims.get("sub", ""))
         if not email or not sub or claims.get("email_verified") not in (True, "true"):
             return self.auth_page("login", "Your Google account has no confirmed email. Sign up with email and a password instead.")
-        r = store.q("SELECT * FROM users WHERE google_sub = ?", (sub,), one=True)
+        self.sign_in_with("google", sub, email, claims.get("name"), nxt)
+
+    def sign_in_with(self, provider, sub, email, name, nxt):
+        """Sign in (or sign up) someone whose email the provider has confirmed. provider is google or linkedin."""
+        col = provider + "_sub"
+        r = store.q(f"SELECT * FROM users WHERE {col} = ?", (sub,), one=True)
         if not r:
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
             if r and not r["email_verified"]:
-                # Someone may have signed up with this address without owning it: Google proves the owner, so their password goes.
+                # Someone may have signed up with this address without owning it: the provider proves the owner, so their password goes.
                 store.run("UPDATE users SET pw_hash = ?, has_password = 0 WHERE id = ?", (store.hash_pw(secrets.token_urlsafe(32)), r["id"]))
                 store.end_all_sessions(r["id"])
             if r:
-                store.run("UPDATE users SET google_sub = ?, email_verified = 1 WHERE id = ?", (sub, r["id"]))
+                store.run(f"UPDATE users SET {col} = ?, email_verified = 1 WHERE id = ?", (sub, r["id"]))
             else:
                 if limited("signup-ip", self.client_ip(), 5, 3600):
                     return self.auth_page("signup", "Too many sign-ups from this network. Try again in an hour.")
-                name = (claims.get("name") or email.split("@")[0])[:200]
-                store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified, google_sub, has_password) "
+                name = (name or email.split("@")[0])[:200]
+                store.run(f"INSERT INTO users (email, pw_hash, name, created_at, email_verified, {col}, has_password) "
                           "VALUES (?,?,?,?,1,?,0)", (email, store.hash_pw(secrets.token_urlsafe(32)), name, time.time(), sub))
-            store.confirm_work_emails()  # a company Google account confirms the work email too
+            store.confirm_work_emails()  # a company account confirms the work email too
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
         token = store.new_session(r["id"])
         to = (("/profile" + ("?next=" + urllib.parse.quote(nxt) if nxt else "")) if not r["profile_done"] else
@@ -981,24 +995,67 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         self.send_response(303)
         self.send_header("Location", to)
         self.send_header("Set-Cookie", session_cookie(token))
-        self.send_header("Set-Cookie", f'gsi=; Path=/auth/google; Max-Age=0; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
+        self.send_header("Set-Cookie", f'{provider[0]}si=; Path=/auth/{provider}; Max-Age=0; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
         if SECURE:
             self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    # ---------- Sign in with LinkedIn (OpenID Connect: name and email only; nothing else from LinkedIn) ----------
+    def linkedin_start(self):
+        if not linkedin_signin():
+            return self.redirect("/login")
+        state = secrets.token_urlsafe(24)
+        nxt = safe_next(self.query().get("next", ""))
+        url = "https://www.linkedin.com/oauth/v2/authorization?" + urllib.parse.urlencode({
+            "response_type": "code", "client_id": os.environ["LINKEDIN_CLIENT_ID"],
+            "redirect_uri": self.base_url() + "/auth/linkedin/callback", "scope": "openid profile email", "state": state})
+        val = state + "." + base64.urlsafe_b64encode(nxt.encode()).decode().rstrip("=")
+        self.redirect(url, f'lsi={val}; Path=/auth/linkedin; Max-Age=600; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
+
+    def linkedin_callback(self):
+        qy = self.query()
+        c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
+        parts = c["lsi"].value.split(".") if "lsi" in c else []
+        if len(parts) != 2 or not secrets.compare_digest(qy.get("state", ""), parts[0]):
+            return self.auth_page("login", "That LinkedIn sign-in expired. Try again.")
+        nxt = safe_next(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)).decode())
+        if "code" not in qy:
+            return self.auth_page("login", "LinkedIn sign-in was cancelled.")
+        try:
+            body = urllib.parse.urlencode({
+                "grant_type": "authorization_code", "code": qy["code"], "client_id": os.environ["LINKEDIN_CLIENT_ID"],
+                "client_secret": os.environ["LINKEDIN_CLIENT_SECRET"],
+                "redirect_uri": self.base_url() + "/auth/linkedin/callback"}).encode()
+            req = urllib.request.Request("https://www.linkedin.com/oauth/v2/accessToken", body, method="POST",
+                                         headers={"Content-Type": "application/x-www-form-urlencoded"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                tok = json.load(r)
+            # Ask LinkedIn itself who this is, with the token it just gave us, instead of reading the ID token.
+            req = urllib.request.Request("https://api.linkedin.com/v2/userinfo",
+                                         headers={"Authorization": "Bearer " + tok["access_token"]})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                info = json.load(r)
+        except Exception:
+            return self.auth_page("login", "Couldn't finish signing in with LinkedIn. Try again.")
+        email, sub = (info.get("email") or "").lower(), str(info.get("sub", ""))
+        if not email or not sub or info.get("email_verified") not in (True, "true"):
+            return self.auth_page("login", "Your LinkedIn account has no confirmed email. Sign up with email and a password instead.")
+        self.sign_in_with("linkedin", sub, email, info.get("name"), nxt)
 
     # ---------- privacy policy and terms ----------
     def legal(self, kind):
         contact = (f'<a href="mailto:{e(CONTACT)}">{e(CONTACT)}</a>' if CONTACT else "the Contact link at the foot of every page")
         if kind == "privacy":
             title = "Privacy policy"
-            body = f"""<p class="muted">Last updated 13 December 2026.</p>
+            body = f"""<p class="muted">Last updated 14 December 2026.</p>
 <p>RefSort lets employees take referral requests on a page of their own, and lets candidates ask them there. This page says what
 we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
 show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
 <h2>What we keep</h2>
 <ul><li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
-your name, email and Google account ID, and nothing from your Gmail, Drive or contacts.</li>
+your name, email and Google account ID, and nothing from your Gmail, Drive or contacts. If you sign in with LinkedIn, we receive
+your name, email and LinkedIn account ID, and nothing else from LinkedIn: not your connections, messages or profile.</li>
 <li><b>Your profile:</b> LinkedIn link, title, company, team and location. Referrers can add a work email, which we use once
 to confirm where they work.</li>
 <li><b>Referral asks:</b> what a candidate sends with an ask: resume, note, expected pay, notice period, job link and contact
@@ -1020,7 +1077,7 @@ records only to fix a problem, stop abuse or answer you.</li>
 <li><b>Services we use to run RefSort,</b> each only for its job:
 <ul><li>Fly.io hosts the site and the database, on encrypted disks.</li>
 <li>Resend sends our emails.</li>
-<li>Google handles "Sign in with Google".</li>
+<li>Google handles "Sign in with Google", and LinkedIn handles "Sign in with LinkedIn".</li>
 <li>Anthropic, when the fit check uses Claude, reads the ask, its resume and the open roles to score the fit. Under Anthropic's API
 terms, that data isn't used to train its models.</li></ul></li></ul>
 <p>We never sell your data or share it for advertising.</p>
@@ -1028,7 +1085,7 @@ terms, that data isn't used to train its models.</li></ul></li></ul>
 <p>We send emails to confirm your address, reset a password, tell a referrer about a new ask (they can turn this off), and tell a
 candidate once when they've been referred.</p>
 <h2>Cookies</h2>
-<p>One cookie keeps you signed in, and a short-lived one protects "Sign in with Google". There are no advertising or tracking cookies.</p>
+<p>One cookie keeps you signed in, and short-lived ones protect "Sign in with Google" and "Sign in with LinkedIn". There are no advertising or tracking cookies.</p>
 <h2>How long we keep it, and deleting it</h2>
 <p>We keep your data while you have an account. "Delete my account" at the bottom of your profile removes your profile, your page,
 every ask you sent or received and their resumes, straight away. Daily backups are kept for 5 days, so deleted data is gone from
