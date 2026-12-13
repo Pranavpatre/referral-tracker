@@ -11,6 +11,8 @@ dashboard, and the candidate can follow the status of what they sent.
 Run:  python3 server.py  [--port 8787]
 """
 import argparse
+import base64
+import hashlib
 import html
 import json
 import os
@@ -21,6 +23,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+import urllib.request
 from collections import defaultdict, deque
 from email.parser import BytesParser
 from email.policy import HTTP
@@ -111,8 +114,9 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
 }
 
 
-FOOTER = ('<a href="mailto:' + e(os.environ["CONTACT_EMAIL"]) + '">Contact</a>' if os.environ.get("CONTACT_EMAIL") else
-          "RefSort" if PUBLIC_URL else "Local prototype · data stays on this machine")
+CONTACT = os.environ.get("CONTACT_EMAIL", "")
+FOOTER = ('<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
+          + (' · <a href="mailto:' + e(CONTACT) + '">Contact</a>' if CONTACT else ""))
 
 
 def page(title, body, user=None, refresh=None, here="", bar=True):
@@ -154,8 +158,13 @@ def is_admin(u):
 
 
 def page_live(u):
-    """A referrer page is public once the email is confirmed and a work email is confirmed (admins are exempt)."""
-    return bool(u["email_verified"] and (u["work_verified"] or is_admin(u)))
+    """A referrer page is public once the email and a work email are confirmed and the company named belongs to that
+    work email's domain (admins are exempt)."""
+    return bool(u["email_verified"] and ((u["work_verified"] and u["company_ok"]) or is_admin(u)))
+
+
+def google_signin():
+    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
 
 
 def flash(msg="", err=""):
@@ -354,6 +363,12 @@ class App(BaseHTTPRequestHandler):
                 return self.verify_work()
             if path == "/admin":
                 return self.admin_page()
+            if path in ("/privacy", "/terms"):
+                return self.legal(path[1:])
+            if path == "/auth/google":
+                return self.google_start()
+            if path == "/auth/google/callback":
+                return self.google_callback()
             if path == "/forgot":
                 return self.forgot_page()
             if path == "/reset":
@@ -409,14 +424,21 @@ class App(BaseHTTPRequestHandler):
             u = self.need_user(f, profile=False, verified=False)
             if not u:
                 return
-            if limited("delete", u["id"], 5, 3600) or not store.check_pw(f.get("password", ""), u["pw_hash"]):
-                return self.profile_page(err="That password isn't right, so nothing was deleted.")
+            ok = (store.check_pw(f.get("password", ""), u["pw_hash"]) if u["has_password"]
+                  else f.get("confirm_email", "").lower() == u["email"].lower())
+            if limited("delete", u["id"], 5, 3600) or not ok:
+                return self.profile_page(err=("That password isn't right" if u["has_password"] else "That email doesn't match your account")
+                                         + ", so nothing was deleted.")
             store.delete_user(u["id"])
             return self.send(page("Account deleted", '<section class="card narrow"><h1>Your account and data are deleted.</h1>'
                                   '<p><a href="/">Back to RefSort</a></p></section>'),
                              headers={"Set-Cookie": session_cookie("", 0)})
         if path == "/profile/roles":
             return self.roles_refresh(f)
+        if path == "/profile/company":
+            return self.company_choose(f)
+        if path == "/admin/company":
+            return self.admin_company(f)
         if path == "/profile/notify":
             u = self.need_user(f, referrer=True)
             if u:
@@ -475,7 +497,7 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
 <ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
 <li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
 <section class="choose"><a class="side refer" href="/refer"><span class="eyebrow">I work at a company</span><h2>Refer</h2>
-<p>Turn the referral asks in your LinkedIn and Gmail into one list sorted by fit. Refer the best and earn the bonus.</p>
+<p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
 <span class="go">Start referring →</span></a>
 <a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
 <p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
@@ -500,7 +522,7 @@ you refer them in minutes and collect your company's referral bonus, and your co
 <div class="ctas">{cta}<a class="btn ghost" href="/get-referred">I want to get referred</a></div></div>
 <figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
 <section class="steps"><div><b>01</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
-Asks already in your LinkedIn and Gmail come in too.</p></div>
+Asks already in your LinkedIn DMs come in too.</p></div>
 <div><b>02</b><h3>Every ask is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
 <div><b>03</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
 and you get the bonus.</p></div></section>"""
@@ -510,7 +532,7 @@ and you get the bonus.</p></div></section>"""
         u = self.user()
         q = (self.query().get("q") or "").strip()[:80]
         sql = ("SELECT handle, name, title, company FROM users WHERE gives_referrals = 1 AND accepting = 1 AND profile_done = 1 "
-               "AND email_verified = 1 AND (work_verified = 1" + " OR LOWER(email) = ?" * len(ADMIN_EMAILS) + ")")
+               "AND email_verified = 1 AND (work_verified = 1 AND company_ok = 1" + " OR LOWER(email) = ?" * len(ADMIN_EMAILS) + ")")
         args = tuple(sorted(ADMIN_EMAILS))
         if q:
             sql += " AND (company LIKE ? OR name LIKE ? OR title LIKE ? OR team LIKE ?)"
@@ -788,8 +810,13 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                      f' <span class="muted">·</span> <a href="/forgot">Forgot your password?</a>')
             intro = ""
         side = ("Make your referral page." if kind == "signup" else "Your asks, sorted.")
+        google = (f'<a class="btn google" href="/auth/google{q}">Continue with Google</a><div class="or"><span>or</span></div>'
+                  if google_signin() else "")
+        if kind == "signup":
+            other += ('<p class="muted small">By signing up you agree to the <a href="/terms">Terms</a> and the '
+                      '<a href="/privacy">Privacy policy</a>.</p>')
         self.send(page(title, f'<section class="auth"><div class="side"><img src="/assets/symbol.svg" alt=""><div class="d">{side}</div></div>'
-                       f'<div class="main"><h1>{title}</h1>{intro}{flash(err=err)}<form method="post" class="grid">'
+                       f'<div class="main"><h1>{title}</h1>{intro}{flash(err=err)}{google}<form method="post" class="grid">'
                        f'{hidden}{fields}<button class="btn">{button}</button></form><p style="margin-top:22px">{other}</p></div></section>'),
                   400 if err else 200)
 
@@ -824,6 +851,161 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         else:
             to = nxt or ("/dashboard" if r["gives_referrals"] else "/")
         self.redirect(to, session_cookie(token))
+
+    # ---------- Sign in with Google (name and email only; nothing from Gmail) ----------
+    def google_start(self):
+        if not google_signin():
+            return self.redirect("/login")
+        state, nonce, verifier = (secrets.token_urlsafe(24) for _ in range(3))
+        nxt = safe_next(self.query().get("next", ""))
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
+            "client_id": os.environ["GOOGLE_CLIENT_ID"], "redirect_uri": self.base_url() + "/auth/google/callback",
+            "response_type": "code", "scope": "openid email profile", "state": state, "nonce": nonce,
+            "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"})
+        val = ".".join([state, nonce, verifier, base64.urlsafe_b64encode(nxt.encode()).decode().rstrip("=")])
+        self.redirect(url, f'gsi={val}; Path=/auth/google; Max-Age=600; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
+
+    def google_callback(self):
+        qy = self.query()
+        c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
+        parts = c["gsi"].value.split(".") if "gsi" in c else []
+        if len(parts) != 4 or not secrets.compare_digest(qy.get("state", ""), parts[0]):
+            return self.auth_page("login", "That Google sign-in expired. Try again.")
+        state, nonce, verifier, nxt = parts[0], parts[1], parts[2], safe_next(base64.urlsafe_b64decode(parts[3] + "=" * (-len(parts[3]) % 4)).decode())
+        if "code" not in qy:
+            return self.auth_page("login", "Google sign-in was cancelled.")
+        try:
+            body = urllib.parse.urlencode({
+                "code": qy["code"], "client_id": os.environ["GOOGLE_CLIENT_ID"], "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+                "redirect_uri": self.base_url() + "/auth/google/callback", "grant_type": "authorization_code",
+                "code_verifier": verifier}).encode()
+            with urllib.request.urlopen(urllib.request.Request("https://oauth2.googleapis.com/token", body, method="POST"), timeout=20) as r:
+                tok = json.load(r)
+            # The ID token came straight from Google's token endpoint over HTTPS, so its claims are checked, not its signature
+            # (OpenID Connect Core 3.1.3.7).
+            seg = tok["id_token"].split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)))
+        except Exception:
+            return self.auth_page("login", "Couldn't finish signing in with Google. Try again.")
+        if (claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com")
+                or claims.get("aud") != os.environ["GOOGLE_CLIENT_ID"] or claims.get("exp", 0) < time.time()
+                or not secrets.compare_digest(str(claims.get("nonce", "")), nonce)):
+            return self.auth_page("login", "Couldn't finish signing in with Google. Try again.")
+        email, sub = (claims.get("email") or "").lower(), str(claims.get("sub", ""))
+        if not email or not sub or claims.get("email_verified") not in (True, "true"):
+            return self.auth_page("login", "Your Google account has no confirmed email. Sign up with email and a password instead.")
+        r = store.q("SELECT * FROM users WHERE google_sub = ?", (sub,), one=True)
+        if not r:
+            r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
+            if r and not r["email_verified"]:
+                # Someone may have signed up with this address without owning it: Google proves the owner, so their password goes.
+                store.run("UPDATE users SET pw_hash = ?, has_password = 0 WHERE id = ?", (store.hash_pw(secrets.token_urlsafe(32)), r["id"]))
+                store.end_all_sessions(r["id"])
+            if r:
+                store.run("UPDATE users SET google_sub = ?, email_verified = 1 WHERE id = ?", (sub, r["id"]))
+            else:
+                if limited("signup-ip", self.client_ip(), 5, 3600):
+                    return self.auth_page("signup", "Too many sign-ups from this network. Try again in an hour.")
+                name = (claims.get("name") or email.split("@")[0])[:200]
+                store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified, google_sub, has_password) "
+                          "VALUES (?,?,?,?,1,?,0)", (email, store.hash_pw(secrets.token_urlsafe(32)), name, time.time(), sub))
+            store.confirm_work_emails()  # a company Google account confirms the work email too
+            r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
+        token = store.new_session(r["id"])
+        to = (("/profile" + ("?next=" + urllib.parse.quote(nxt) if nxt else "")) if not r["profile_done"] else
+              nxt or ("/dashboard" if r["gives_referrals"] else "/"))
+        self.send_response(303)
+        self.send_header("Location", to)
+        self.send_header("Set-Cookie", session_cookie(token))
+        self.send_header("Set-Cookie", f'gsi=; Path=/auth/google; Max-Age=0; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
+        if SECURE:
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ---------- privacy policy and terms ----------
+    def legal(self, kind):
+        contact = (f'<a href="mailto:{e(CONTACT)}">{e(CONTACT)}</a>' if CONTACT else "the Contact link at the foot of every page")
+        if kind == "privacy":
+            title = "Privacy policy"
+            body = f"""<p class="muted">Last updated 13 December 2026.</p>
+<p>RefSort lets employees take referral requests on a page of their own, and lets candidates ask them there. This page says what
+we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
+show ads or use tracking cookies.</p>
+<h2>What we keep</h2>
+<ul><li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
+your name, email and Google account ID, and nothing from your Gmail, Drive or contacts.</li>
+<li><b>Your profile:</b> LinkedIn link, title, company, team and location. Referrers also give a work email, which we use once
+to confirm they work there.</li>
+<li><b>Referral asks:</b> what a candidate sends with an ask: resume, note, expected pay, notice period, job link and contact
+details, plus the fit check RefSort writes about it and the referrer's status and notes.</li>
+<li><b>Imported asks:</b> if a referrer uploads their LinkedIn data export, we keep only the conversations that mention a referral.
+The rest of the file is read and discarded, never stored.</li>
+<li><b>Server logs:</b> the page address of each request, kept briefly to keep the site running. No analytics.</li></ul>
+<h2>Who sees it</h2>
+<ul><li><b>A referrer's page is public:</b> name, title, company, team, the text they write and their company's open roles. The
+work email itself is never shown, only its domain, like @acme.com.</li>
+<li><b>An ask is private:</b> only the referrer you sent it to, and you, can see it and its resume.</li>
+<li><b>RefSort's operator</b> can reach the database to run and fix the service, and sees overall counts. We look at individual
+records only to fix a problem, stop abuse or answer you.</li>
+<li><b>Services we use to run RefSort,</b> each only for its job:
+<ul><li>Fly.io hosts the site and the database, on encrypted disks.</li>
+<li>Resend sends our emails.</li>
+<li>Google handles "Sign in with Google".</li>
+<li>Anthropic, when the fit check uses Claude, reads the ask, its resume and the open roles to score the fit. Under Anthropic's API
+terms, that data isn't used to train its models.</li></ul></li></ul>
+<p>We never sell your data or share it for advertising.</p>
+<h2>Emails</h2>
+<p>We send emails to confirm your address, reset a password, tell a referrer about a new ask (they can turn this off), and tell a
+candidate once when they've been referred.</p>
+<h2>Cookies</h2>
+<p>One cookie keeps you signed in, and a short-lived one protects "Sign in with Google". There are no advertising or tracking cookies.</p>
+<h2>How long we keep it, and deleting it</h2>
+<p>We keep your data while you have an account. "Delete my account" at the bottom of your profile removes your profile, your page,
+every ask you sent or received and their resumes, straight away. Daily backups are kept for 5 days, so deleted data is gone from
+them within 5 days.</p>
+<h2>Your rights</h2>
+<p>You can see and correct your profile at any time, and delete everything yourself. For a copy of your data, or any other
+privacy question, write to {contact}.</p>
+<h2>Security</h2>
+<p>The site is served only over HTTPS. Passwords are hashed, stored Gmail access is encrypted, and the database sits on an
+encrypted disk. No system is perfectly secure; if we learn of a breach that affects you, we'll tell you.</p>
+<h2>Changes</h2>
+<p>If we change this policy in a way that matters, we'll email account holders before it takes effect.</p>"""
+        else:
+            title = "Terms of use"
+            body = f"""<p class="muted">Last updated 13 December 2026.</p>
+<p>These terms apply when you use RefSort. By creating an account, you agree to them.</p>
+<h2>What RefSort is</h2>
+<p>RefSort is a free tool. Employees take referral requests on their own page, and candidates ask them there. RefSort isn't an
+employer, a recruiter or an agent of any company listed on it. It isn't affiliated with them, and it doesn't promise a referral,
+an interview or a job.</p>
+<h2>Your account</h2>
+<ul><li>You must be at least 18, give true information and keep your password to yourself. One account per person.</li>
+<li>If you take referrals, you must work at the company you name and confirm a work email there that is yours.</li>
+<li>Your page may stay hidden until we've checked that your company and your work email's domain match.</li></ul>
+<h2>Using it fairly</h2>
+<p>Don't:</p>
+<ul><li>send spam, mass asks, harassment or anything unlawful</li>
+<li>pretend to be someone else, or misstate where you work</li>
+<li>upload anyone else's details without their permission</li>
+<li>scrape the site, or try to get around its limits or security</li></ul>
+<p>Referrers follow their own employer's referral rules. Whether to refer someone, and any referral bonus, is between the referrer
+and their employer.</p>
+<h2>Your content</h2>
+<p>You own what you upload: your resume, notes and page. You let RefSort store it, show it to the people it's meant for and process
+it, including the automated fit check, only to run the service. Fit checks are automated estimates. They can be wrong, and they
+aren't a hiring decision.</p>
+<h2>Ending things</h2>
+<p>You can delete your account at any time from your profile. We may hide a page or close an account that breaks these terms or
+misstates who someone works for.</p>
+<h2>No guarantees</h2>
+<p>RefSort is provided as it is, without warranties, and we may change or stop it. As far as the law allows, we aren't liable for
+indirect losses, or for decisions referrers, candidates or companies make.</p>
+<h2>Changes and contact</h2>
+<p>If these terms change in a way that matters, we'll email account holders first. Questions: {contact}.</p>"""
+        self.send(page(title, f'<section class="card legal"><span class="eyebrow">RefSort</span><h1>{title}</h1>{body}</section>', self.user()))
 
     # ---------- email confirmation and password reset ----------
     def send_verify(self, u):
@@ -868,10 +1050,13 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             return self.send(page("Link expired", '<section class="card narrow"><h1>That link has expired or was already used.</h1>'
                                   '<p>Open your dashboard and use "Send it again" for a new one.</p></section>', u), 400)
         store.run("UPDATE users SET work_verified = 1 WHERE id = ?", (uid,))
+        self.check_company(uid)
         u = self.reload_user()
+        live = store.q("SELECT company_ok FROM users WHERE id = ?", (uid,), one=True)["company_ok"]
+        msg = ("Your referral page is live, with a verified badge for your company's domain." if live else
+               "Next we check that your company matches this email's domain. Your page goes live once it does; we'll email you.")
         self.send(page("Work email confirmed", '<section class="card narrow"><span class="eyebrow">Done</span><h1>Work email confirmed.</h1>'
-                       '<p>Your referral page is live, with a verified badge for your company\'s domain.</p>'
-                       f'<p><a class="btn" href="{"/dashboard" if u else "/login"}">Continue</a></p></section>', u))
+                       f'<p>{e(msg)}</p><p><a class="btn" href="{"/profile#company" if u and not live else "/dashboard" if u else "/login"}">Continue</a></p></section>', u))
 
     def verify_work_resend(self, f):
         u = self.need_user(f, referrer=True)
@@ -882,11 +1067,58 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             return self.dashboard(msg=f'Sent a new link to {u["work_email"]}.')
         self.dashboard(err="You've asked for 3 emails this hour. Check your spam folder, or try again later.")
 
+    def check_company(self, uid):
+        """Does the company named belong to the work email's domain? A new pair that needs a look goes to the admins."""
+        status, new = store.refresh_company_ok(uid)
+        u = store.q("SELECT name, company, work_email FROM users WHERE id = ?", (uid,), one=True)
+        if status == "pending" and new and u and u["work_email"]:
+            for to in sorted(ADMIN_EMAILS):
+                mailer.send(to, f'Company to check: {u["company"]} · @{store.base_domain(store.email_domain(u["work_email"]))}',
+                            f'{u["name"]} says they work at {u["company"]}, with a work email at '
+                            f'@{store.email_domain(u["work_email"])}.\n\nApprove or reject it here:\n{self.base_url()}/admin#companies\n')
+        return status
+
+    def company_check(self, u):
+        """On the profile: whether the company matches the work email's domain, with a choice when it doesn't."""
+        if not u["gives_referrals"] or not u["work_email"] or not u["company"] or u["company_ok"] or is_admin(u):
+            return ""
+        domain = store.base_domain(store.email_domain(u["work_email"]))
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        row = store.q("SELECT status FROM domains WHERE domain = ? AND company_key = ?",
+                      (domain, store.company_key(u["company"])), one=True)
+        known = [c for c in store.domain_companies(u["work_email"]) if store.company_key(c) != store.company_key(u["company"])]
+        pick = ""
+        if known:
+            buttons = "".join(f'<button class="btn dark small" name="company" value="{e(c)}">Yes, {e(c)}</button>' for c in known[:5])
+            pick = (f'<p>People with an @{e(domain)} email are listed at <b>{e(", ".join(known[:5]))}</b>. Is that your company?</p>'
+                    f'<form method="post" action="/profile/company" class="actions">{csrf}{buttons}</form>'
+                    f'<p class="muted small">If not, keep <b>{e(u["company"])}</b> and we\'ll check it.</p>')
+        if row and row["status"] == "rejected":
+            return (f'<div class="work-note" id="company"><b>We couldn\'t match {e(u["company"])} to @{e(domain)}, so your page is hidden.</b> '
+                    'Check the company name below, or use the work email you have at that company.' + pick + '</div>')
+        return (f'<div class="work-note" id="company"><b>We\'re checking that {e(u["company"])} uses @{e(domain)}.</b> '
+                'Your page goes live once we have, usually within a day. We\'ll email you.' + pick + '</div>')
+
+    def company_choose(self, f):
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        choice = f.get("company", "")
+        if choice not in store.domain_companies(u["work_email"]):
+            return self.profile_page(err="Pick one of the companies shown, or edit the company name.")
+        store.run("UPDATE users SET company = ? WHERE id = ?", (choice, u["id"]))
+        self.check_company(u["id"])
+        self.reload_user()
+        self.profile_page(msg=f"Saved: {choice}.")
+
     def work_note(self, u):
         """Banner for referrers whose page is hidden until they confirm a work email."""
         if not u["gives_referrals"] or page_live(u):
             return ""
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        if u["work_verified"] and not u["company_ok"]:
+            return ('<div class="work-note"><b>Your page is hidden while we check that your company matches your work email.</b> '
+                    '<a href="/profile#company">See the details</a></div>')
         if not u["work_email"]:
             return ('<div class="work-note"><b>Your page is hidden until you confirm a work email.</b> '
                     'Add the email you use at your company, so candidates know you really work there. '
@@ -948,7 +1180,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         if not uid:
             return self.reset_page(f.get("t", ""), 'That link has expired or was already used. Ask for a new one on the "Forgot your password?" page.')
         # Owning the inbox proves the email too. Every old session ends.
-        store.run("UPDATE users SET pw_hash = ?, email_verified = 1 WHERE id = ?", (store.hash_pw(f["password"]), uid))
+        store.run("UPDATE users SET pw_hash = ?, email_verified = 1, has_password = 1 WHERE id = ?", (store.hash_pw(f["password"]), uid))
         store.end_all_sessions(uid)
         self.redirect("/dashboard", session_cookie(store.new_session(uid)))
 
@@ -973,12 +1205,14 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         elif first:
             top = ("<span class=\"eyebrow\">Step 2 of 2</span><h1>Make your referral page</h1><p class=\"muted\">Tell candidates where you work and who you can refer. "
                    "Your page address comes from your LinkedIn link. Next, bring in the referral asks already sitting in your "
-                   "LinkedIn and Gmail, so every one is sorted by fit.</p>")
+                   "LinkedIn messages, so every one is sorted by fit.</p>")
         else:
             share = f'{e(self.base_url())}/@{e(u["handle"])}'
             top = (f'<div class="row"><h1>Your profile</h1>{toggle(u, "/profile") if has_page else ""}</div>'
                    + (f'<p class="muted">Your page: <a href="/@{e(u["handle"])}">{share}</a></p>' if has_page else ""))
         personal = store.personal_email(u["email"])
+        known = store.domain_companies(u["work_email"] or ("" if personal else u["email"]))
+        suggested = known[0] if len(known) == 1 and not asker else ""  # the one company already confirmed for this domain
         work_val = f.get("work_email", u["work_email"] or ("" if personal else u["email"]))
         work_hint = ("We email a link to confirm you work there. Your page shows only the domain, like @acme.com, never the address. "
                      "Personal addresses (Gmail, Outlook, Yahoo and so on) aren't accepted.")
@@ -990,13 +1224,13 @@ with you directly; if someone you know isn't here yet, invite them.</p>
 {field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
 {field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Greenhouse, Lever, Ashby, SmartRecruiters or Workable board, e.g. https://job-boards.greenhouse.io/yourcompany")}
 </fieldset>"""
-        body = f"""<section class="card narrow">{top}{note}{self.work_note(u) if u["profile_done"] else ""}
+        body = f"""<section class="card narrow">{top}{note}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
 <form method="post" action="/profile" class="grid">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
 <fieldset><legend>About you</legend>
 {field("Name", "name", v("name"), req=True)}
 {field("LinkedIn profile URL", "linkedin_url", v("linkedin_url"), "url", req=True, hint="e.g. https://www.linkedin.com/in/your-name")}
 {field("Title", "title", v("title"), hint="e.g. Senior Software Engineer")}
-{field("Company", "company", v("company"), req=not asker)}
+{field("Company", "company", v("company") or suggested, req=not asker)}
 {work_field}
 {field("Team", "team", v("team"))}
 {field("Location", "location", v("location"))}
@@ -1014,8 +1248,9 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                  '<p class="muted">Removes your profile, your page and its roles, every ask you sent or received with their resumes, '
                  'and your Gmail link. This can\'t be undone.</p>'
                  f'<form method="post" action="/account/delete" class="grid">{csrf}'
-                 f'{field("Type your password to confirm", "password", "", "password", req=True)}'
-                 '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
+                 + (field("Type your password to confirm", "password", "", "password", req=True) if u["has_password"] else
+                    field("Type your email to confirm", "confirm_email", "", "email", req=True, hint=u["email"]))
+                 + '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
         self.send(page("Profile", body, u, here="/profile"), 400 if err else 200)
 
     def profile_submit(self, f):
@@ -1055,6 +1290,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             store.run("UPDATE users SET work_email = ?, work_verified = ? WHERE id = ?", (we, 1 if same else 0, u["id"]))
             if not same:
                 self.send_work_verify(self.reload_user())
+        if gives and not asker:
+            self.check_company(u["id"])
         u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
         if first and nxt:
@@ -1251,17 +1488,17 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
             gmail = ('<div class="sync-row"><span>Gmail <span class="muted small">read-only, referral emails only</span></span>'
                      '<a class="btn dark small" href="/gmail/connect">Connect Gmail</a></div>')
         else:
-            gmail = ('<div class="sync-row"><span>Gmail <span class="muted small">not set up on this server yet '
-                     '(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET; see the README)</span></span></div>')
+            gmail = ""  # Gmail import is off until GMAIL_IMPORT=1 (Google must review the Gmail permission first)
         linkedin = (f'<form method="post" action="/import/linkedin" enctype="multipart/form-data" class="sync-row">{csrf}'
                     f'<label class="file"><span>LinkedIn export</span><input type="file" name="export" accept=".zip,application/zip" required></label>'
                     f'<button class="btn dark small">Upload and sync</button></form>')
         how = ('<details><summary>How to get your LinkedIn export</summary><p class="muted small">In LinkedIn: Settings → Data privacy → '
                'Get a copy of your data → tick Messages and Invitations. LinkedIn emails you a zip, usually within a day. '
                'Upload it as it is; it\'s read on this machine.</p></details>')
-        intro = ("<h2>Bring in the asks already in your inbox.</h2><p class=\"muted\">Referral requests sent to your LinkedIn and Gmail "
+        where = "LinkedIn and Gmail" if imports.gmail_configured() else "LinkedIn"
+        intro = (f"<h2>Bring in the asks already in your inbox.</h2><p class=\"muted\">Referral requests sent to your {where} "
                  "before you had a page get the same fit check and join one sorted list.</p>" if wide else
-                 "<b>Bring in your LinkedIn and Gmail asks</b>")
+                 f"<b>Bring in your {where} asks</b>")
         return (f'<section class="sync{" wide" if wide else ""}" id="sync">{"<span class=\"eyebrow\">Sync</span>" if wide else ""}'
                 f'{intro}{linkedin}{gmail}{how}{synced}</section>')
 
@@ -1476,6 +1713,56 @@ RefSort emails them only when you mark them referred. Submit the referral in you
         store.run("UPDATE requests SET told_at = ? WHERE id = ?", (time.time(), r["id"]))
 
     # ---------- admin: platform stats (only for ADMIN_EMAILS) ----------
+    def company_queue(self, u):
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+
+        def people(d, key):
+            return [x for x in store.q("SELECT name, handle, work_email, company FROM users WHERE gives_referrals = 1 AND work_email != ''")
+                    if store.base_domain(store.email_domain(x["work_email"])) == d and store.company_key(x["company"]) == key]
+
+        def row(x, buttons):
+            who = people(x["domain"], x["company_key"])
+            names = ", ".join(f'<a href="/@{e(p["handle"])}">{e(p["name"])}</a>' for p in who[:4]) or '<span class="muted">nobody now</span>'
+            forms = "".join(
+                f'<form method="post" action="/admin/company" class="inline">{csrf}<input type="hidden" name="domain" value="{e(x["domain"])}">'
+                f'<input type="hidden" name="key" value="{e(x["company_key"])}"><button class="{cls}" name="do" value="{v}">{label}</button></form> '
+                for v, label, cls in buttons)
+            return f'<tr><td>{e(x["company"])}</td><td>@{e(x["domain"])}</td><td>{names}</td><td>{forms}</td></tr>'
+        pending = store.q("SELECT * FROM domains WHERE status = 'pending' ORDER BY created_at")
+        recent = store.q("SELECT * FROM domains WHERE status = 'approved' ORDER BY decided_at DESC LIMIT 15")
+        head = '<thead><tr><th>Company</th><th>Domain</th><th>Referrers</th><th></th></tr></thead>'
+        p_rows = "".join(row(x, [("approve", "Approve", "btn small"), ("reject", "Reject", "link")]) for x in pending)
+        r_rows = "".join(row(x, [("reject", "Reject", "link")]) for x in recent)
+        return (f'<section class="admin-group" id="companies"><h2>Companies to check ({len(pending)})</h2>'
+                '<p class="muted small">A referrer\'s page stays hidden until their company matches their work email\'s domain. '
+                'Approve a pair once and everyone at that domain who names that company goes live. Rejecting emails them to fix it.</p>'
+                f'<table class="admin-table wide">{head}<tbody>{p_rows or "<tr><td colspan=4 class=muted>Nothing to check</td></tr>"}</tbody></table>'
+                f'<h2 style="margin-top:24px">Recently approved</h2><p class="muted small">Plain name matches are approved on their own; '
+                f'reject any that look wrong.</p><table class="admin-table wide">{head}<tbody>'
+                f'{r_rows or "<tr><td colspan=4 class=muted>None yet</td></tr>"}</tbody></table></section>')
+
+    def admin_company(self, f):
+        u = self.need_user(f, profile=False)
+        if not u:
+            return
+        if not is_admin(u):
+            return self.not_found()
+        d, key, approve = f.get("domain", ""), f.get("key", ""), f.get("do") == "approve"
+        row = store.q("SELECT company FROM domains WHERE domain = ? AND company_key = ?", (d, key), one=True)
+        if row:
+            for uid in store.decide_company(d, key, approve):
+                p = store.q("SELECT * FROM users WHERE id = ?", (uid,), one=True)
+                if approve and page_live(p):
+                    mailer.send(p["email"], "Your RefSort page is live",
+                                f'Hi {first_name(p["name"])},\n\nWe checked that {row["company"]} uses @{d}, so your referral page is live:\n'
+                                f'{self.base_url()}/@{p["handle"]}\n\nShare it whenever someone asks you for a referral.\n')
+                elif not approve:
+                    mailer.send(p["email"], "Check the company on your RefSort page",
+                                f'Hi {first_name(p["name"])},\n\nWe couldn\'t match {row["company"]} to your work email at @{d}, so your '
+                                f'referral page is hidden for now. Check the company name, or use the work email you have at that company:\n'
+                                f'{self.base_url()}/profile#company\n\nIf it is right, write to ' + (CONTACT or 'us through the Contact link on RefSort') + ' and we\'ll fix it.\n')
+        self.redirect("/admin#companies")
+
     def admin_page(self):
         u = self.need_user(profile=False)
         if not u:
@@ -1505,10 +1792,12 @@ RefSort emails them only when you mark them referred. Submit the referral in you
             ("Referrers", [
                 ("Referrer pages", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1")),
                 ("Taking requests now", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 AND accepting = 1 "
-                                          f"AND email_verified = 1 AND (work_verified = 1 OR {admin_sql})", admins)),
+                                          f"AND email_verified = 1 AND (work_verified = 1 AND company_ok = 1 OR {admin_sql})", admins)),
                 ("Work email confirmed", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND work_verified = 1")),
                 ("Waiting on work email", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 "
                                             f"AND work_verified = 0 AND NOT {admin_sql}", admins)),
+                ("Waiting on company check", n("SELECT COUNT(*) FROM users WHERE gives_referrals = 1 AND profile_done = 1 "
+                                               f"AND work_verified = 1 AND company_ok = 0 AND NOT {admin_sql}", admins)),
                 ("With open roles loaded", n("SELECT COUNT(DISTINCT referrer_id) FROM roles")),
                 ("Got at least one ask", n(f"SELECT COUNT(DISTINCT referrer_id) FROM requests WHERE {site}")),
                 ("Referred someone", n("SELECT COUNT(DISTINCT referrer_id) FROM requests WHERE status = 'referred'")),
@@ -1573,6 +1862,7 @@ RefSort emails them only when you mark them referred. Submit the referral in you
 <th>Sign-ups</th><th>Asks</th><th>Referred</th></tr></thead><tbody>{daily}</tbody></table></section>
 <section class="admin-group"><h2>Companies with referrers</h2><table class="admin-table"><thead><tr><th>Company</th><th>Referrers</th></tr>
 </thead><tbody>{co_rows or '<tr><td colspan=2 class="muted">None yet</td></tr>'}</tbody></table></section></div>
+{self.company_queue(u)}
 <section class="admin-group"><h2>Busiest referrers</h2><table class="admin-table wide"><thead><tr><th>Referrer</th><th>Company</th>
 <th>Asks</th><th>Referred</th><th>Unopened</th><th>Taking asks</th></tr></thead><tbody>
 {top_rows or '<tr><td colspan=6 class="muted">No asks yet</td></tr>'}</tbody></table></section></section>"""
@@ -1588,8 +1878,9 @@ def main():
     secretbox.check()
     store.reseal_secrets()
     store.confirm_work_emails()
+    store.check_companies()
     print(f"RefSort running at http://{a.host}:{a.port}  (data: {store.data_dir()})", flush=True)
-    if PUBLIC_URL and imports.gmail_keys_set() and not secretbox.enabled():
+    if PUBLIC_URL and os.environ.get("GMAIL_IMPORT") == "1" and imports.gmail_keys_set() and not secretbox.enabled():
         print("Gmail sync is OFF: set TOKEN_KEY so Gmail access is stored encrypted (see README).", flush=True)
     if PUBLIC_URL:
         print(f"Public address: {PUBLIC_URL}" + ("" if mailer.configured() else

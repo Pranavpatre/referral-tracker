@@ -143,7 +143,10 @@ def gmail_keys_set():
 
 
 def gmail_configured():
-    """Gmail is on when Google's keys are set, and, on a public site, Gmail access can be stored encrypted."""
+    """Gmail import is on when GMAIL_IMPORT=1 and Google's keys are set, and, on a public site, Gmail access can be stored
+    encrypted. The same keys also run Sign in with Google, which never touches Gmail, so the import needs its own switch."""
+    if os.environ.get("GMAIL_IMPORT") != "1":
+        return False
     if os.environ.get("PUBLIC_URL") and not os.environ.get("TOKEN_KEY"):
         return False
     return gmail_keys_set()

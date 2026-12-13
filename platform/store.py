@@ -83,6 +83,15 @@ CREATE TABLE IF NOT EXISTS blocks (
   created_at REAL NOT NULL,
   PRIMARY KEY (referrer_id, candidate_id)
 );
+CREATE TABLE IF NOT EXISTS domains (
+  domain TEXT NOT NULL,        -- base email domain, e.g. acme.com
+  company_key TEXT NOT NULL,   -- normalised company name
+  company TEXT NOT NULL,       -- as first written
+  status TEXT NOT NULL,        -- 'approved', 'pending' (an admin checks it) or 'rejected'
+  created_at REAL NOT NULL,
+  decided_at REAL,
+  PRIMARY KEY (domain, company_key)
+);
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   referrer_id INTEGER NOT NULL,
@@ -114,7 +123,11 @@ def db():
                                  ("users", "notify_asks", "INTEGER DEFAULT 1"),
                                  ("requests", "referred_at", "REAL"), ("requests", "told_at", "REAL"),
                                  # Referrers confirm a work email (not Gmail and the like) before their page goes live.
-                                 ("users", "work_email", "TEXT DEFAULT ''"), ("users", "work_verified", "INTEGER DEFAULT 0")):
+                                 ("users", "work_email", "TEXT DEFAULT ''"), ("users", "work_verified", "INTEGER DEFAULT 0"),
+                                 # The company a referrer names must belong to their work email's domain.
+                                 ("users", "company_ok", "INTEGER DEFAULT 0"),
+                                 # Sign in with Google; accounts made through it have no password of their own.
+                                 ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
@@ -198,6 +211,101 @@ def confirm_work_emails():
     for r in q("SELECT id, email FROM users WHERE email_verified = 1 AND work_verified = 0 AND work_email = ''"):
         if not personal_email(r["email"]):
             run("UPDATE users SET work_email = ?, work_verified = 1 WHERE id = ?", (r["email"].lower(), r["id"]))
+
+
+# --- does the company a referrer names belong to their work email's domain? ---
+
+_SUFFIX = set("com co org net gov edu ac in io ai app dev tech uk us de fr jp au ca sg nl se ch es it br cn kr ie il nz".split())
+_STOP = set("""inc inc. llc ltd ltd. limited corp corporation co company plc pvt private pte gmbh ag sa bv the
+group holdings technologies technology tech labs lab software solutions systems services global india""".split())
+
+
+def base_domain(domain):
+    """eng.acme.co.uk -> acme.co.uk; mail.acme.com -> acme.com."""
+    parts = [p for p in (domain or "").lower().strip(".").split(".") if p]
+    if len(parts) >= 3 and parts[-2] in _SUFFIX and len(parts[-1]) == 2:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def _label(domain):
+    parts = base_domain(domain).split(".")
+    while len(parts) > 1 and parts[-1] in _SUFFIX:
+        parts.pop()
+    return parts[-1] if parts else ""
+
+
+def _words(company):
+    import re
+    return [w for w in re.sub(r"[^a-z0-9& ]+", " ", (company or "").lower().replace("&", " and ")).split() if w]
+
+
+def company_key(company):
+    words = _words(company)
+    core = [w for w in words if w not in _STOP]
+    return " ".join(core or words)
+
+
+def name_matches(domain, company):
+    """True when the name plainly fits the domain: Acme Corp / acme.com, Scale AI / scale.com,
+    International Business Machines / ibm.com. Anything else waits for an admin."""
+    label = _label(domain).replace("-", "")
+    words = [w for w in _words(company) if w not in _STOP] or _words(company)
+    if len(label) < 2 or not words:
+        return False
+    squashed = "".join(words)
+    initials = "".join(w[0] for w in words if w != "and")
+    # Exact on purpose: a look-alike such as micro.com for Microsoft or googlecareers.com for Google waits for an admin.
+    return label == squashed or (len(label) >= 3 and (label == words[0] or label == initials))
+
+
+def company_status(email, company):
+    """'approved', 'pending' or 'rejected' for this company at this work email's domain. A new pair that plainly
+    matches is approved on the spot; any other new pair is saved as pending. Returns (status, is_new)."""
+    domain, key = base_domain(email_domain(email)), company_key(company)
+    if not domain or not key:
+        return "pending", False
+    row = q("SELECT status FROM domains WHERE domain = ? AND company_key = ?", (domain, key), one=True)
+    if row:
+        return row["status"], False
+    status = "approved" if name_matches(domain, company) else "pending"
+    run("INSERT OR IGNORE INTO domains VALUES (?,?,?,?,?,?)",
+        (domain, key, company.strip()[:200], status, time.time(), time.time() if status == "approved" else None))
+    return status, True
+
+
+def domain_companies(email):
+    """Companies already approved for this work email's domain, to offer the person as a choice."""
+    return [r["company"] for r in q("SELECT company FROM domains WHERE domain = ? AND status = 'approved' ORDER BY created_at",
+                                     (base_domain(email_domain(email)),))]
+
+
+def refresh_company_ok(user_id):
+    """Set users.company_ok from their work email and company. Returns (status, is_new)."""
+    u = q("SELECT work_email, company FROM users WHERE id = ?", (user_id,), one=True)
+    if not u or not u["work_email"] or not u["company"]:
+        run("UPDATE users SET company_ok = 0 WHERE id = ?", (user_id,))
+        return "pending", False
+    status, new = company_status(u["work_email"], u["company"])
+    run("UPDATE users SET company_ok = ? WHERE id = ?", (1 if status == "approved" else 0, user_id))
+    return status, new
+
+
+def decide_company(domain, key, approve):
+    """An admin approves or rejects a pending pair; returns the ids of the referrers it affects."""
+    run("UPDATE domains SET status = ?, decided_at = ? WHERE domain = ? AND company_key = ?",
+        ("approved" if approve else "rejected", time.time(), domain, key))
+    ids = [r["id"] for r in q("SELECT id, work_email, company FROM users WHERE gives_referrals = 1 AND work_email != ''")
+           if base_domain(email_domain(r["work_email"])) == domain and company_key(r["company"]) == key]
+    for i in ids:
+        run("UPDATE users SET company_ok = ? WHERE id = ?", (1 if approve else 0, i))
+    return ids
+
+
+def check_companies():
+    """At start-up: work out company_ok for referrers who have a work email (new rule, existing accounts)."""
+    for r in q("SELECT id FROM users WHERE gives_referrals = 1 AND work_email != ''"):
+        refresh_company_ok(r["id"])
 
 
 def new_token(user_id, kind, hours):
