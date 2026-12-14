@@ -567,8 +567,8 @@ class App(BaseHTTPRequestHandler):
 
     def home(self):
         u = self.user()
-        body = f"""<section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
-<h1>Referral asks pile up. The right ones get lost.</h1>
+        body = f"""<div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
+<h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
 <p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
 on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
 <ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
@@ -578,7 +578,7 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
 <span class="go">Start referring →</span></a>
 <a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
 <p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
-<span class="go">Get referred →</span></a></section>
+<span class="go">Get referred →</span></a></section></div>
 {self.WINS}"""
         self.send(page("Referrals that work for everyone", body, u, here="/"))
 
@@ -596,7 +596,7 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
 <h1>Refer the right people. Earn the bonus.</h1>
 <p>RefSort turns the referral asks piling up in your LinkedIn inbox into one list, sorted by fit. The candidates who fit get seen,
 you refer them in minutes and collect your company's referral bonus, and your company hires people already checked against the real role.</p>
-<div class="ctas">{cta}<a class="btn ghost" href="#how">How it works</a></div></div>
+<div class="ctas">{cta}</div></div>
 <figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
 <section class="steps" id="how"><div><b>01</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
 Asks already in your LinkedIn DMs come in too.</p></div>
