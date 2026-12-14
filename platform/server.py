@@ -568,7 +568,7 @@ class App(BaseHTTPRequestHandler):
     def home(self):
         u = self.user()
         body = f"""<div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
-<h1>Referral asks pile up. The right ones get lost.</h1>
+<h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
 <p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
 on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
 <ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>

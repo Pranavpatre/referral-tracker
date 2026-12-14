@@ -295,7 +295,7 @@ main:has(.home-fold){padding-top:0}
 .home-fold{display:flex;flex-direction:column;justify-content:center;gap:clamp(14px,3vh,40px);
   min-height:calc(100svh - 76px);padding:clamp(0px,1.5vh,28px) 0 clamp(12px,2.4vh,36px);margin-bottom:40px}
 .home-fold .choose-hero{margin:0 auto}.home-fold .choose{margin:0}
-.home-fold .choose-hero h1{font-size:clamp(34px,min(4.6vw,6.4vh),64px);margin:6px 0 clamp(8px,1.6vh,16px)}
+.home-fold .choose-hero h1{font-size:clamp(34px,min(4.6vw,5.9vh),64px);margin:6px 0 clamp(8px,1.6vh,16px)}
 .home-fold .choose-hero p{font-size:clamp(16px,2.4vh,19px);max-width:860px}
 .home-fold .choose-hero{max-width:900px}
 .home-fold .three-wins{margin:clamp(10px,1.8vh,18px) auto clamp(10px,2vh,20px);gap:clamp(4px,.9vh,10px)}
@@ -307,3 +307,5 @@ main:has(.home-fold){padding-top:0}
   .home-fold{min-height:0;padding-top:0;gap:18px}.home-fold .choose-hero h1{font-size:30px}
   .home-fold .choose{gap:12px}.home-fold .side{min-height:0;padding:18px 20px;gap:6px}.home-fold .side h2{font-size:32px}
   .home-fold .side p{font-size:15px}}
+.home-fold .h-line{display:block}
+@media (min-width:861px) and (max-height:800px){.home-fold{gap:14px;padding-top:0}.home-fold .side{min-height:0;padding:20px 30px 18px}.home-fold .three-wins{margin:10px auto 12px}}
