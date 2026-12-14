@@ -1840,9 +1840,13 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 score, width = (sc if sc or r["verdict"] != "needs_info" else "–"), 42 + 58 * sc / 100
             chip = '<span class="chip-fit">Strong fit</span>' if r["verdict"] == "strong" and r["fit_state"] != "pending" else ""
             sub = " · ".join(x for x in (role, who) if x)
+            said = ""
+            if r["source"] in SOURCES:
+                line = r["subject"] or imports.preview(r["cover_letter"])
+                said = f'<span class="said">“{e(line)}”</span>' if line else ""
             items.append(
                 f'<a class="ask" href="/dashboard/r/{r["id"]}"><div class="bar {cls}" style="width:{width:.1f}%">'
-                f'<div class="who"><b>{e(r["name"])} <i class="v">asked you</i>{chip}{src}</b><span>{e(sub)}</span></div>'
+                f'<div class="who"><b>{e(r["name"])} <i class="v">asked you</i>{chip}{src}</b><span>{e(sub)}</span>{said}</div>'
                 f'<div class="score">{score}</div></div>'
                 f'<div class="meta"><span class="st {e(r["status"])}">{e(REFERRER_STATUS.get(r["status"], r["status"]))}</span>'
                 f'<span>{ago(r["created_at"])}</span></div></a>')
@@ -2021,21 +2025,21 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         """Store imported asks; returns (new, updated). Re-imports update the text and re-run the fit check."""
         new = updated = 0
         for a in asks:
-            old = store.q("SELECT id, cover_letter FROM requests WHERE referrer_id = ? AND source = ? AND external_id = ?",
+            old = store.q("SELECT id, cover_letter, subject FROM requests WHERE referrer_id = ? AND source = ? AND external_id = ?",
                           (u["id"], source, a["external_id"]), one=True)
-            text = a["text"][:8000]
+            text, subject = a["text"][:8000], a.get("subject", "")[:300]
             if old:
-                if old["cover_letter"] == text:
+                if old["cover_letter"] == text and (old["subject"] or "") == subject:
                     continue
-                store.run("UPDATE requests SET cover_letter = ?, job_url = COALESCE(NULLIF(?, ''), job_url), fit_state = 'pending' "
-                          "WHERE id = ?", (text, safe_url(a.get("job_url")), old["id"]))
+                store.run("UPDATE requests SET cover_letter = ?, subject = ?, job_url = COALESCE(NULLIF(?, ''), job_url), fit_state = 'pending' "
+                          "WHERE id = ?", (text, subject, safe_url(a.get("job_url")), old["id"]))
                 rid, updated = old["id"], updated + 1
             else:
                 rid = store.run(
                     "INSERT INTO requests (referrer_id, candidate_id, created_at, name, email, linkedin_url, job_url, "
-                    "cover_letter, source, external_id) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "cover_letter, source, external_id, subject) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (u["id"], a["date"], a["name"][:200], a.get("email", "")[:200], a.get("linkedin_url", "")[:300],
-                     safe_url(a.get("job_url"))[:1000], text, source, a["external_id"][:200]))
+                     safe_url(a.get("job_url"))[:1000], text, source, a["external_id"][:200], subject))
                 new += 1
             threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()
         store.run("UPDATE users SET synced_at = ? WHERE id = ?", (time.time(), u["id"]))
@@ -2146,7 +2150,8 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
 <div class="three four"><div><h4>Strengths</h4>{ul(fit.get("strengths"))}</div><div><h4>Gaps</h4>{ul(fit.get("gaps"))}</div>
 <div><h4>Flags</h4>{ul(fit.get("flags"))}</div><div><h4>Missing</h4>{ul(fit.get("missing_info"))}</div></div>
 {f"<h4>Roles they may fit better</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>"""
-        facts = [("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>' if r["email"] else ""),
+        facts = [("Subject", e(r["subject"] or "")),
+                 ("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>' if r["email"] else ""),
                  ("LinkedIn", linkedin_link(r["linkedin_url"], r["linkedin_url"])),
                  ("Current", e(" · ".join(x for x in (r["current_title"], r["current_company"]) if x))),
                  ("Experience", e(r["years_exp"])), ("Location", e(r["location"])),
