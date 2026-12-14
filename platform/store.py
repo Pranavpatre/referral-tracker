@@ -117,6 +117,17 @@ CREATE TABLE IF NOT EXISTS feedback (
   UNIQUE (user_id, moment)
 );
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS broadcasts (  -- a referrer telling candidates about a role they can refer for
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  job_url TEXT NOT NULL,
+  location TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at REAL NOT NULL,
+  closed INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS broadcasts_open ON broadcasts (closed, created_at);
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   referrer_id INTEGER NOT NULL,
@@ -157,6 +168,10 @@ def db():
                                  ("users", "linkedin_sub", "TEXT"),
                                  # Where someone was headed when they signed up, kept across the email confirmation.
                                  ("users", "signup_next", "TEXT DEFAULT ''"),
+                                 # Candidate profile: a resume kept for every ask, a portfolio, a short brief, the role wanted.
+                                 ("users", "resume_file", "TEXT DEFAULT ''"), ("users", "resume_name", "TEXT DEFAULT ''"),
+                                 ("users", "portfolio_url", "TEXT DEFAULT ''"), ("users", "brief", "TEXT DEFAULT ''"),
+                                 ("users", "seeking", "TEXT DEFAULT ''"), ("requests", "portfolio_url", "TEXT DEFAULT ''"),
                                  # When the referrer first opened an ask, for response times.
                                  ("requests", "opened_at", "REAL")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
@@ -406,6 +421,7 @@ def delete_user(user_id):
     """Remove the account, its sessions and links, its page's roles, every ask sent to or by it, and their resumes."""
     files = [r["resume_file"] for r in q("SELECT resume_file FROM requests WHERE (referrer_id = ? OR candidate_id = ?) "
                                           "AND resume_file != ''", (user_id, user_id))]
+    files += [r["resume_file"] for r in q("SELECT resume_file FROM users WHERE id = ? AND resume_file != ''", (user_id,))]
     with _lock:
         c = db()
         for sql in ("DELETE FROM requests WHERE referrer_id = ? OR candidate_id = ?",
@@ -413,7 +429,8 @@ def delete_user(user_id):
             c.execute(sql, (user_id, user_id))
         for sql in ("DELETE FROM roles WHERE referrer_id = ?", "DELETE FROM sessions WHERE referrer_id = ?",
                     "DELETE FROM events WHERE user_id = ?", "DELETE FROM feedback WHERE user_id = ?",
-                    "DELETE FROM tokens WHERE user_id = ?", "DELETE FROM users WHERE id = ?"):
+                    "DELETE FROM tokens WHERE user_id = ?", "DELETE FROM broadcasts WHERE user_id = ?",
+                    "DELETE FROM users WHERE id = ?"):
             c.execute(sql, (user_id,))
         c.commit()
     for f in files:

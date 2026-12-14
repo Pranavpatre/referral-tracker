@@ -128,6 +128,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True):
         if user["profile_done"] and user["gives_referrals"]:
             links += [a("/dashboard", "Requests to me"), a(f'/@{e(user["handle"])}', "My page")]
         links.append(a("/get-referred", "Get referred"))
+        links.append(a("/broadcasts", "Broadcasts"))
         if user["profile_done"]:
             links.append(a("/me/requests", "My asks"))
         links.append(a("/profile", "Profile"))
@@ -137,7 +138,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True):
                      '<button class="link">Log out</button></form>')
         nav = "".join(links)
     else:
-        nav = (a("/refer", "Refer") + a("/get-referred", "Get referred") + '<a href="/login">Log in</a>'
+        nav = (a("/refer", "Refer") + a("/get-referred", "Get referred") + a("/broadcasts", "Broadcasts") + '<a href="/login">Log in</a>'
                '<a class="btn small" href="/signup">Sign up</a>')
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     if bar and user and not user["email_verified"]:
@@ -157,7 +158,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True):
 
 # Screens for usage counts: one name per kind of page, so /@ann and /@bob both count as /@:handle.
 SCREENS = {"/", "/refer", "/get-referred", "/signup", "/login", "/check-email", "/verify", "/verify-work", "/forgot", "/reset",
-           "/profile", "/me/requests", "/dashboard", "/dashboard/reply-kit", "/privacy", "/terms"}
+           "/profile", "/me/requests", "/dashboard", "/dashboard/reply-kit", "/privacy", "/terms", "/broadcasts"}
 BOT_RE = re.compile(r"bot|crawl|spider|slurp|preview|curl|wget|python|headless|facebookexternalhit|monitor|fly-", re.I)
 
 
@@ -400,6 +401,10 @@ class App(BaseHTTPRequestHandler):
                 return self.refer_page()
             if path == "/get-referred":
                 return self.seek_page()
+            if path == "/broadcasts":
+                return self.broadcasts_page()
+            if path == "/profile/resume":
+                return self.own_resume()
             if path in ("/favicon.svg", "/favicon.ico"):
                 path = "/assets/favicon.svg"
             if path.startswith("/assets/") and path[8:] in ASSETS:
@@ -484,7 +489,12 @@ class App(BaseHTTPRequestHandler):
                 self.redirect("/", session_cookie("", 0))
             return
         if path == "/profile":
-            return self.profile_submit(f)
+            return self.profile_submit(f, files)
+        if path == "/broadcasts":
+            return self.broadcast_submit(f)
+        m = re.match(r"^/broadcasts/(\d+)/close$", path)
+        if m:
+            return self.broadcast_close(int(m.group(1)), f)
         if path == "/account/delete":
             u = self.need_user(f, profile=False, verified=False)
             if not u:
@@ -724,6 +734,11 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             return self.send(page("Closed", f'<section class="card narrow"><h1>{e(r["name"])} isn\'t taking requests right now.</h1></section>', u))
         f = f or {}
         role_id = f.get("role_id", self.query().get("role", ""))
+        job_q = safe_url(self.query().get("job", "")) if not f else ""
+        if not role_id and job_q:  # from a broadcast: the job post may be one of the company's listed roles
+            hit = store.q("SELECT id FROM roles WHERE referrer_id = ? AND url = ?", (r["id"], job_q), one=True)
+            role_id = hit["id"] if hit else ""
+            f = {"job_url": job_q} if not hit else f
         role = store.q("SELECT * FROM roles WHERE referrer_id = ? AND id = ?", (r["id"], role_id), one=True) if role_id else None
         if role:
             u_post = safe_url(role["url"])
@@ -740,6 +755,11 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         def v(k, prof=None):
             return f.get(k, u[prof or k] if (prof or k) in u.keys() else "")
         err = flash(err=errors)
+        have_cv = u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists()
+        cv_input = (f'<label>Resume (PDF, max 5 MB)<input type="file" name="resume" accept="application/pdf,.pdf">'
+                    f'<small>Your profile resume ({e(u["resume_name"] or "resume.pdf")}) is attached. Upload a PDF only to send a different one with this ask.</small></label>'
+                    if have_cv else
+                    '<label>Resume (PDF, max 5 MB) *<input type="file" name="resume" accept="application/pdf,.pdf" required></label>')
         body = f"""<a class="back" href="/@{e(handle)}">← {e(r["name"])}</a><section class="card narrow"><span class="eyebrow">Referral request</span>
 <h1>Ask {e(r["name"])} for a referral</h1>
 <p class="muted">to {e(r["company"])}. {e(r["name"].split()[0])} sees your answers, your resume and your LinkedIn profile, plus an automatic check of how well you match the role.</p>{err}
@@ -756,8 +776,9 @@ with you directly; if someone you know isn't here yet, invite them.</p>
 {field("Notice period", "notice_period", f.get("notice_period", ""), hint="Optional")}
 </fieldset>
 <fieldset><legend>Application</legend>
-<label>Resume (PDF, max 5 MB) *<input type="file" name="resume" accept="application/pdf,.pdf" required></label>
-{field("Cover letter / why you", "cover_letter", f.get("cover_letter", ""), "textarea", hint="Optional, but it helps.")}
+{cv_input}
+{field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url", hint="Optional")}
+{field("Cover letter / why you", "cover_letter", f.get("cover_letter", u["brief"] or ""), "textarea", hint="Optional, but it helps. Starts with the brief from your profile.")}
 <label class="check"><input type="checkbox" name="consent" value="1" required> I agree that {e(r["name"])} can see this information and that it is checked automatically against the role, including by an AI model.</label>
 </fieldset>
 <div><button class="btn">Send request</button></div></form></section>"""
@@ -786,6 +807,12 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         if not role_ok and not safe_url(f.get("job_url")):
             err = "Paste a job link that starts with http:// or https://." if f.get("job_url") or not f.get("role_id") \
                 else "That role is no longer listed. Go back and pick another, or paste a job link."
+        elif "resume" not in files and u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists():
+            files["resume"] = (u["resume_name"] or "resume.pdf", (store.data_dir() / "resumes" / u["resume_file"]).read_bytes())
+        if err:
+            pass
+        elif f.get("portfolio_url") and not safe_url(f["portfolio_url"]):
+            err = "The GitHub or portfolio link must start with https://."
         elif "resume" not in files or not files["resume"][1].startswith(b"%PDF"):
             err = "Please attach your resume as a PDF."
         elif len(files["resume"][1]) > MAX_UPLOAD:
@@ -806,7 +833,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             "years_exp": f.get("years_exp", ""), "location": f.get("location", ""),
             "expected_pay": f.get("expected_pay", ""), "notice_period": f.get("notice_period", ""),
             "job_url": "" if role_ok else f.get("job_url", ""), "role_id": f["role_id"] if role_ok else "",
-            "cover_letter": f.get("cover_letter", ""),
+            "cover_letter": f.get("cover_letter", ""), "portfolio_url": f.get("portfolio_url", ""),
         }
         vals = {k: v[:8000] for k, v in vals.items()}
         rid = store.run(
@@ -1043,6 +1070,90 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             return self.auth_page("login", "Your LinkedIn account has no confirmed email. Sign up with email and a password instead.")
         self.sign_in_with("linkedin", sub, email, info.get("name"), nxt)
 
+    # ---------- a candidate's own profile resume ----------
+    def own_resume(self):
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        p = store.data_dir() / "resumes" / (u["resume_file"] or "")
+        if not u["resume_file"] or not p.exists():
+            return self.not_found()
+        safe = re.sub(r"[^\w.-]", "_", u["resume_name"] or "resume.pdf")
+        self.send(p.read_bytes(), ctype="application/pdf", headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+    # ---------- broadcasts: referrers tell candidates which roles they can refer for ----------
+    def broadcast_card(self, u):
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        mine = store.q("SELECT * FROM broadcasts WHERE user_id = ? AND closed = 0 ORDER BY created_at DESC", (u["id"],))
+        rows = "".join(
+            f'<li><b>{e(b["title"])}</b> <span class="muted">· {ago(b["created_at"])}</span>'
+            f'<form method="post" action="/broadcasts/{b["id"]}/close" class="inline">{csrf}<button class="link">Close</button></form></li>'
+            for b in mine)
+        return f"""<section class="card" id="broadcast"><span class="eyebrow">Broadcasts</span><h2>Tell candidates what you can refer for</h2>
+<p class="muted">Post a role you're happy to refer people for. It shows on <a href="/broadcasts">Broadcasts</a> with your name and company,
+and candidates ask you for it through your page, checked against the role.</p>
+{f'<ul class="mine">{rows}</ul>' if rows else ""}
+<form method="post" action="/broadcasts" class="grid">{csrf}
+{field("Role", "title", "", req=True, hint="e.g. Senior Backend Engineer, Payments")}
+{field("Job post link", "job_url", "", "url", req=True, hint="The public job post, so candidates can read it first")}
+{field("Location", "location", "", hint="Optional. e.g. Bangalore or Remote (India)")}
+{field("A note for candidates", "note", "", "textarea", hint="Optional. Who you'd love to hear from.")}
+<div><button class="btn dark">Broadcast this role</button></div></form></section>"""
+
+    def broadcast_submit(self, f):
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        if not f.get("title") or not safe_url(f.get("job_url")):
+            return self.dashboard(err="Add the role and a job post link that starts with https://.")
+        if limited("broadcast", u["id"], 10, 86400):
+            return self.dashboard(err="That's 10 broadcasts today. Try again tomorrow.")
+        if store.q("SELECT COUNT(*) FROM broadcasts WHERE user_id = ? AND closed = 0", (u["id"],), one=True)[0] >= 20:
+            return self.dashboard(err="You have 20 open broadcasts. Close one first.")
+        store.run("INSERT INTO broadcasts (user_id, title, job_url, location, note, created_at) VALUES (?,?,?,?,?,?)",
+                  (u["id"], f["title"][:200], f["job_url"][:1000], f.get("location", "")[:120], f.get("note", "")[:1000], time.time()))
+        self.redirect("/dashboard#broadcast")
+
+    def broadcast_close(self, bid, f):
+        u = self.need_user(f, referrer=True)
+        if u:
+            store.run("UPDATE broadcasts SET closed = 1 WHERE id = ? AND user_id = ?", (bid, u["id"]))
+            self.redirect("/dashboard#broadcast")
+
+    def broadcasts_page(self):
+        u = self.user()
+        q = (self.query().get("q") or "").strip()[:80]
+        sql = ("SELECT b.*, u.name, u.title AS who_title, u.company, u.handle FROM broadcasts b JOIN users u ON u.id = b.user_id "
+               "WHERE b.closed = 0 AND b.created_at > ? AND u.gives_referrals = 1 AND u.profile_done = 1 AND u.accepting = 1 "
+               "AND u.email_verified = 1")
+        args = [time.time() - 60 * 86400]  # a broadcast fades after 60 days
+        if q:
+            sql += " AND (b.title LIKE ? OR u.company LIKE ? OR b.location LIKE ? OR b.note LIKE ?)"
+            args += [f"%{q}%"] * 4
+        rows = store.q(sql + " ORDER BY b.created_at DESC LIMIT 100", args)
+        cards = "".join(
+            f'<article class="bcast"><div class="top"><div><h3>{e(b["title"])}</h3>'
+            f'<span class="muted">{e(b["company"])}{" · " + e(b["location"]) if b["location"] else ""} · {ago(b["created_at"])}</span></div>'
+            f'<a class="btn small" href="/@{e(b["handle"])}/ask?job={urllib.parse.quote(b["job_url"], safe="")}">Ask {e(first_name(b["name"]))} for a referral</a></div>'
+            + (f'<p>{e(b["note"])}</p>' if b["note"] else "")
+            + f'<div class="by">{avatar(b["name"])}<span><a href="/@{e(b["handle"])}">{e(b["name"])}</a>'
+            f'{" · " + e(b["who_title"]) if b["who_title"] else ""}</span>'
+            f'<a class="post" href="{e(safe_url(b["job_url"]))}" target="_blank" rel="noopener nofollow">Read the job post ↗</a></div></article>'
+            for b in rows)
+        if not cards:
+            cards = (f'<div class="empty">No broadcasts{" for " + e(q) if q else ""} yet. '
+                     + ('<a href="/broadcasts">See all</a>' if q else 'Referrers post the roles they can refer for here.') + '</div>')
+        post = ('<a class="btn ghost" href="/dashboard#broadcast">Broadcast a role</a>' if u and u["gives_referrals"] else
+                '<a class="btn ghost" href="/refer">I work somewhere: broadcast a role</a>')
+        body = f"""<section><span class="eyebrow">Broadcasts</span><h1>Roles people inside will refer you for</h1>
+<p class="muted" style="max-width:640px">Employees post the roles they're happy to refer people for. Ask them here: your resume and
+note reach them checked against the role, not lost in their LinkedIn inbox.</p>
+<div class="ctas" style="margin:18px 0 8px">{post}</div>
+<form class="search" method="get" action="/broadcasts"><input name="q" value="{e(q)}" placeholder="Role, company or location">
+<button class="btn dark small">Search</button></form>
+<div class="bcasts">{cards}</div></section>"""
+        self.send(page("Broadcasts", body, u, here="/broadcasts"))
+
     # ---------- privacy policy and terms ----------
     def legal(self, kind):
         contact = (f'<a href="mailto:{e(CONTACT)}">{e(CONTACT)}</a>' if CONTACT else "the Contact link at the foot of every page")
@@ -1053,7 +1164,10 @@ with you directly; if someone you know isn't here yet, invite them.</p>
 we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
 show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
 <h2>What we keep</h2>
-<ul><li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
+<ul><li><b>Broadcasts:</b> a role a referrer posts on Broadcasts is public, with their name, title and company, until they close it.</li>
+<li><b>Your profile resume:</b> if you're asking for referrals, the resume, GitHub or portfolio link, brief and the role you want
+on your profile. They are sent only with the asks you choose to send, never shown publicly.</li>
+<li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
 your name, email and Google account ID, and nothing from your Gmail, Drive or contacts. If you sign in with LinkedIn, we receive
 your name, email and LinkedIn account ID, and nothing else from LinkedIn: not your connections, messages or profile.</li>
 <li><b>Your profile:</b> LinkedIn link, title, company, team and location. Referrers can add a work email, which we use once
@@ -1377,13 +1491,24 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if u["work_verified"]:
             work_hint = "Confirmed. Changing it means confirming the new one."
         work_field = "" if asker else (f'<div id="work">{field("Work email", "work_email", work_val, "email", hint=work_hint)}</div>')
+        have_cv = u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists()
+        cv_hint = (f"Yours now: {u['resume_name'] or 'resume.pdf'}. Upload a new one to replace it." if have_cv else
+                   "PDF, up to 5 MB. It's attached to every ask you send, and you can swap it for one ask.")
+        cv_link = '<p class="small"><a href="/profile/resume">Download the resume on your profile</a></p>' if have_cv else ""
+        seek_fields = "" if not asker else f"""<fieldset><legend>What you're looking for</legend>
+{field("Role you want next", "seeking", v("seeking"), req=True, hint="e.g. Senior Backend Engineer, payments or infra")}
+{field("Years of experience", "years_exp", v("years_exp"))}
+<label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}
+{field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url", hint="Optional. e.g. https://github.com/your-name")}
+{field("A short brief", "brief", v("brief"), "textarea", hint="Optional. Two or three lines on what you've done and what you're best at. It starts the note on every ask.")}
+</fieldset>"""
         page_fields = "" if asker else f"""<fieldset><legend>Your page</legend>
 {field("About you, for your page", "bio", v("bio"), "textarea", hint="What you work on, in a few lines.")}
 {field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
 {field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Greenhouse, Lever, Ashby, SmartRecruiters or Workable board, e.g. https://job-boards.greenhouse.io/yourcompany")}
 </fieldset>"""
         body = f"""<section class="card narrow">{top}{note}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
-<form method="post" action="/profile" class="grid">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
+<form method="post" action="/profile" class="grid" enctype="multipart/form-data">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
 <input type="hidden" name="as" value="{mode}">
 <fieldset><legend>About you</legend>
 {field("Name", "name", v("name"), req=True)}
@@ -1396,7 +1521,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 {field("Team", "team", v("team"))}
 {field("Location", "location", v("location"))}
 </fieldset>
-{page_fields}
+{seek_fields}{page_fields}
 <div><button class="btn">{"Make my referral page" if first and not asker else "Create profile" if first else "Save profile"}</button></div></form></section>"""
         if asker and not first:
             body += ('<section class="card narrow"><span class="eyebrow">Work somewhere?</span><h2>Refer people at your company</h2>'
@@ -1409,7 +1534,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             body += (f'<section class="card narrow" id="roles"><span class="eyebrow">Open roles</span><h2>{e(fetched)}</h2>'
                      f'<p class="muted">RefSort checks every ask against these. Add your careers page above, then load them.</p>'
                      f'<form method="post" action="/profile/roles">{csrf}<button class="btn dark">Load roles from careers page</button></form></section>')
-        body += (f'<section class="card narrow danger-zone" id="delete"><span class="eyebrow">Your data</span><h2>Delete my account</h2>'
+        if not first:
+            body += (f'<section class="card narrow danger-zone" id="delete"><span class="eyebrow">Your data</span><h2>Delete my account</h2>'
                  '<p class="muted">Removes your profile, your page and its roles, every ask you sent or received with their resumes, '
                  'and your Gmail link. This can\'t be undone.</p>'
                  f'<form method="post" action="/account/delete" class="grid">{csrf}'
@@ -1418,7 +1544,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                  + '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
         self.send(page("Profile", body, u, here="/profile"), 400 if err else 200)
 
-    def profile_submit(self, f):
+    def profile_submit(self, f, files=None):
+        files = files or {}
         u = self.need_user(f, profile=False)
         if not u:
             return
@@ -1440,6 +1567,28 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                                              "you@yourcompany.com, or leave the field empty.", f=f)
         if f.get("careers_url") and not safe_url(f["careers_url"]):
             return self.profile_page(err="The careers page link must start with https://.", f=f)
+        cv = files.get("resume")
+        if asker:
+            if not f.get("seeking"):
+                return self.profile_page(err="Add the role you want next.", f=f)
+            if f.get("portfolio_url") and not safe_url(f["portfolio_url"]):
+                return self.profile_page(err="The GitHub or portfolio link must start with https://.", f=f)
+            if cv and not cv[1].startswith(b"%PDF"):
+                return self.profile_page(err="Your resume must be a PDF.", f=f)
+            if cv and len(cv[1]) > MAX_UPLOAD:
+                return self.profile_page(err="The resume is larger than 5 MB.", f=f)
+            if not cv and not (u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists()):
+                return self.profile_page(err="Add your resume as a PDF.", f=f)
+            if cv:
+                stored = f"p-{secrets.token_hex(12)}.pdf"
+                (store.data_dir() / "resumes" / stored).write_bytes(cv[1])
+                old = u["resume_file"]
+                store.run("UPDATE users SET resume_file = ?, resume_name = ? WHERE id = ?", (stored, Path(cv[0]).name[:200], u["id"]))
+                if old and (store.data_dir() / "resumes" / old).exists():
+                    (store.data_dir() / "resumes" / old).unlink()
+            store.run("UPDATE users SET seeking = ?, years_exp = ?, portfolio_url = ?, brief = ? WHERE id = ?",
+                      (f["seeking"][:300], f.get("years_exp", "")[:50], f.get("portfolio_url", "")[:500],
+                       f.get("brief", "")[:2000], u["id"]))
         first = not u["profile_done"]
         gives = bool(f.get("company")) and not asker  # a candidate's current company is just part of their profile
         gives = gives or bool(u["gives_referrals"])  # someone who already has a page keeps it
@@ -1566,7 +1715,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         body = f"""<section><div class="dash-head"><div><span class="eyebrow">Requests to me</span><h1 class="tally">{tally}</h1>{toggle(u, "/dashboard")}{notify_toggle(u, "/dashboard")}</div>{self.import_card(u)}</div>
 {self.work_note(u)}<div class="share">Your page <a href="/@{e(u["handle"])}">{share}</a><a class="kit-link" href="/dashboard/reply-kit">Reply kit: answer every referral DM with this link →</a></div>{flash(msg, err)}{load}
 <nav class="tabs">{tabs}</nav><div class="pills">{pills}</div>
-<div class="bars">{"".join(items) or empty}</div></section>"""
+<div class="bars">{"".join(items) or empty}</div></section>{self.broadcast_card(u)}"""
         if store.q("SELECT COUNT(*) FROM requests WHERE referrer_id = ? AND opened_at IS NOT NULL", (u["id"],), one=True)[0] >= 3:
             body += self.feedback_box(u, "queue", "Is this list saving you time compared with your LinkedIn inbox?", "/dashboard")
         self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err) else None, here="/dashboard"))
@@ -1805,6 +1954,7 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                  ("Experience", e(r["years_exp"])), ("Location", e(r["location"])),
                  ("Expected pay", e(r["expected_pay"])), ("Notice period", e(r["notice_period"])),
                  ("Job link", f'<a href="{e(safe_url(r["job_url"]))}" target="_blank" rel="noopener">{e(r["job_url"])}</a>' if safe_url(r["job_url"]) else ""),
+                 ("GitHub / portfolio", f'<a href="{e(safe_url(r["portfolio_url"]))}" target="_blank" rel="noopener nofollow">{e(r["portfolio_url"])}</a>' if safe_url(r["portfolio_url"]) else ""),
                  ("Resume", f'<a href="/dashboard/r/{rid}/resume">{e(r["resume_name"] or "resume.pdf")}</a>' if r["resume_file"] else "")]
         dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in facts if v)
         if r["candidate_id"]:
