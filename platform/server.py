@@ -569,16 +569,18 @@ class App(BaseHTTPRequestHandler):
         u = self.user()
         body = f"""<section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
 <h1>Referral asks pile up. The right ones get lost.</h1>
-<p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
-on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
-<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
-<li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
+<p><span class="lead-more">RefSort puts every referral ask in one list, checked against the company's real open roles and sorted by fit.</span>
+<b>Which side are you on?</b></p></section>
 <section class="choose"><a class="side refer" href="/refer"><span class="eyebrow">I work at a company</span><h2>Refer</h2>
 <p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
 <span class="go">Start referring →</span></a>
 <a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
 <p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
 <span class="go">Get referred →</span></a></section>
+<section class="why-home"><p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate
+sits unread on page four of an inbox. With every ask in one list, sorted by fit:</p>
+<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
+<li><b>The company</b> hires someone checked against the real role</li></ul></section>
 {self.WINS}"""
         self.send(page("Referrals that work for everyone", body, u, here="/"))
 
