@@ -326,3 +326,46 @@ main:has(.home-fold){padding-top:0}
 .hub-card li em.good{color:#007A70}.hub-card .none{color:var(--muted);font-size:15px;line-height:1.5}
 .hub-links{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:4px;font-size:15px}
 @media (max-width:860px){.hub-grid{grid-template-columns:1fr}.hub-card{padding:20px}}
+/* signed-in navigation: Referrals tabs, filters, Find, Account */
+.subtabs{display:flex;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px;width:max-content;max-width:100%;margin:0 0 26px;overflow-x:auto}
+.subtabs a{color:var(--muted);font-weight:600;font-size:15px;padding:8px 16px;border-radius:6px;white-space:nowrap}
+.subtabs a:hover{color:var(--carbon);text-decoration:none}
+.subtabs a.active{background:var(--carbon);color:var(--paper)}
+.subtabs a i{font-style:normal;font-size:12px;background:var(--vermilion);color:var(--carbon);border-radius:10px;padding:1px 7px;margin-left:6px}
+.dash-head h1{font-size:clamp(30px,3.4vw,42px);letter-spacing:-.035em;margin:0 0 6px}
+.filters{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin:18px 0 20px}
+.filters label{display:grid;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
+.filters select{min-width:180px;font-size:15px}
+.sharebar{margin:14px 0;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.sharebar summary{cursor:pointer;padding:10px 14px;font-weight:600;font-size:15px}
+.sharebar>div{padding:0 14px 6px}.sharebar p{margin:0 0 8px;font-size:15px}
+.ask .who b i,.hub-card li b i{font-style:normal;font-weight:400;color:var(--muted)}
+.ask .bar.top .who b i,.ask .bar.fit .who b i{color:inherit;opacity:.8}
+.ask .who .hint{display:block;font-size:13px;color:var(--carbon);margin-top:2px}
+.pagecard{display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);
+  border-top:4px solid var(--vermilion);border-radius:8px;padding:22px 26px;margin:18px 0 40px}
+.pagecard>div:first-child{flex:1;min-width:280px}.pagecard p{margin:4px 0 0}
+.copy input{flex:1;min-width:0;font-size:15px;background:var(--paper)}
+.pagestrip{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:8px;
+  padding:10px 16px;margin:0 0 20px}
+.pagestrip>span{font-weight:600;font-size:14px}.pagestrip .copy{flex:1;margin:0;min-width:240px;align-items:center}
+.hub-search{max-width:520px;margin:0 0 20px}.hub-search input{flex:1;width:auto}
+.hub-grid.one{grid-template-columns:minmax(0,640px)}
+.hub-foot{margin:22px 0 0;color:var(--muted);font-size:15px}
+.hub-card li em.warn{color:var(--carbon);background:var(--blush);padding:2px 6px;border-radius:4px}
+.find-part{margin-top:28px}.find-part h2{font-size:26px;letter-spacing:-.03em;display:flex;align-items:center;gap:10px;margin:0 0 4px}
+.tag{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;background:var(--vermilion);color:var(--carbon);border-radius:4px;padding:3px 7px}
+.tag.dark{background:var(--carbon);color:var(--paper)}
+.find-part .people,.find-part .bcasts{margin-top:14px}
+.acct-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+@media (max-width:860px){
+  header.top.signed{flex-wrap:nowrap;gap:12px}.logo img{height:24px}
+  header nav{gap:14px;font-size:14px}
+  .filters select{min-width:0;width:100%}.filters label{flex:1}
+  .pagestrip .copy{flex-direction:row}.pagestrip .copy .btn{width:auto;min-width:0}
+}
+.ask .who b i,.hub-card li b i{margin-right:.3em}.ask .who b i.v,.hub-card li b i.v{margin:0 .4em 0 .3em}
+.filters .btn{min-height:40px}
+.sharebar .import,.sharebar>div>section,.sharebar>div>div{margin:10px 0}
+@media (max-width:860px){header.top.signed{padding:16px 16px}header.top.signed .logo img{height:20px}
+  header.top.signed nav{gap:12px;font-size:14px;flex-wrap:nowrap}}
