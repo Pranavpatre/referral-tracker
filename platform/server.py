@@ -126,7 +126,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True):
     if user:
         links = []
         if user["profile_done"] and user["gives_referrals"]:
-            links += [a("/dashboard", "Requests to me"), a(f'/@{e(user["handle"])}', "My page")]
+            links.append(a("/dashboard", "Requests to me"))
         links.append(a("/get-referred", "Get referred"))
         links.append(a("/broadcasts", "Broadcasts"))
         if user["profile_done"]:
@@ -567,6 +567,8 @@ class App(BaseHTTPRequestHandler):
 
     def home(self):
         u = self.user()
+        if u and u["profile_done"]:
+            return self.home_summary(u)
         body = f"""<div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
 <h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
 <p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
@@ -864,6 +866,56 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                        f'<p><a href="/@{e(handle)}">Back to {e(r["name"])}\'s page</a></p></section>'
                        + self.feedback_box(self.user(), "ask_sent", "How easy was it to ask for a referral here?", f"/@{handle}/thanks"),
                        self.user()))
+
+    def home_summary(self, u):
+        """Signed-in home: what needs you on each side, in two plainly named halves."""
+        first = e((u["name"] or "").split()[0]) if u["name"] else ""
+        panels = []
+        if u["gives_referrals"]:
+            rows = store.q("SELECT * FROM requests WHERE referrer_id = ? AND status IN ('new', 'reviewing', 'waiting') "
+                           "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
+            new = sum(1 for r in rows if r["status"] == "new")
+            fits = sum(1 for r in rows if r["verdict"] in ("strong", "possible") and r["fit_state"] == "done")
+            done = store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND status = 'referred'", (u["id"],), one=True)["n"]
+            items = "".join(
+                f'<li><a href="/dashboard/r/{r["id"]}"><b>{e(r["name"])}</b>'
+                f'<span>{e(" · ".join(x for x in (r["current_title"], r["current_company"]) if x) or "No title given")}</span></a>'
+                f'<em class="{"good" if r["verdict"] in ("strong", "possible") and r["fit_state"] == "done" else ""}">'
+                f'{"Checking…" if r["fit_state"] == "pending" else VERDICTS.get(r["verdict"], "")}</em></li>'
+                for r in rows[:3])
+            stats = (f'<div class="nums"><div><b>{new}</b>new</div><div><b>{fits}</b>fit a role</div>'
+                     f'<div><b>{done}</b>referred</div></div>')
+            empty = (f'<p class="none">Nobody has asked yet. Share your page so asks come here instead of your DMs:<br>'
+                     f'<a href="/@{e(u["handle"])}">{e(self.base_url())}/@{e(u["handle"])}</a></p>')
+            panels.append(
+                f'<section class="hub-card give"><span class="eyebrow">You refer</span><h2>People asking you</h2>'
+                f'<p class="muted small">Candidates who want you to refer them at {e(u["company"] or "your company")}, best fit first.</p>'
+                f'{stats}{"<ul>" + items + "</ul>" if items else empty}'
+                f'<div class="hub-links"><a class="btn dark small" href="/dashboard">Review all {len(rows)} open →</a>'
+                f'<a href="/@{e(u["handle"])}">See your public page</a></div></section>')
+        mine = store.q("SELECT q.*, r.name AS ref_name, r.company FROM requests q JOIN users r ON r.id = q.referrer_id "
+                       "WHERE q.candidate_id = ? ORDER BY q.created_at DESC", (u["id"],))
+        open_n = sum(1 for q in mine if q["status"] in ("new", "reviewing", "waiting"))
+        ref_n = sum(1 for q in mine if q["status"] == "referred")
+        items = "".join(
+            f'<li><a href="/me/requests"><b>{e(q["company"])}</b><span>asked {e(q["ref_name"])} · {ago(q["created_at"])}</span></a>'
+            f'<em class="{"good" if q["status"] == "referred" else ""}">{e(CANDIDATE_STATUS.get(q["status"], q["status"]))}</em></li>'
+            for q in mine[:3])
+        empty = ('<p class="none">You haven\'t asked anyone yet. Find someone at the company you want, or see who is offering.</p>')
+        panels.append(
+            f'<section class="hub-card seek"><span class="eyebrow">You get referred</span><h2>Your asks</h2>'
+            f'<p class="muted small">Referrals you have asked others for, and where each one stands.</p>'
+            f'<div class="nums"><div><b>{len(mine)}</b>sent</div><div><b>{open_n}</b>open</div><div><b>{ref_n}</b>referred</div></div>'
+            f'{"<ul>" + items + "</ul>" if items else empty}'
+            f'<div class="hub-links">{"<a class=\"btn dark small\" href=\"/me/requests\">See all your asks →</a>" if mine else ""}'
+            f'<a href="/get-referred">Find a referrer</a><a href="/broadcasts">Broadcasts</a></div></section>')
+        if not u["gives_referrals"]:
+            panels.append('<section class="hub-card invite"><span class="eyebrow">You refer</span><h2>Work somewhere?</h2>'
+                          '<p class="muted small">Get your own page, and the referral asks in your DMs become one list sorted by fit.</p>'
+                          '<div class="hub-links"><a class="btn small" href="/profile?as=referrer">Start referring →</a></div></section>')
+        body = (f'<section class="hub"><span class="eyebrow">Home</span><h1>Hi {first}.</h1>'
+                f'<div class="hub-grid">{"".join(panels)}</div></section>')
+        self.send(page("Home", body, u, here="/"))
 
     def my_requests(self):
         u = self.need_user()
