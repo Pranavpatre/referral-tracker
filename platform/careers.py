@@ -1,5 +1,7 @@
 """Find a company's careers board from what a referrer told us: the company name and their work email's domain.
 
+0. With FIRECRAWL_API_KEY set: a Firecrawl web search for the company's careers page. A job-board link among the
+   results, or on the pages found, wins; otherwise the company's own careers page is offered as it is.
 1. The company's own site (https://<domain>/careers, /jobs, the home page, careers.<domain>): look for a link to
    one of the five job boards RefSort reads.
 2. If none, try the company's name as the board's slug on each of the five boards' public APIs.
@@ -10,6 +12,7 @@ Only public https sites on public addresses are fetched. Standard library only.
 """
 import ipaddress
 import json
+import os
 import re
 import socket
 import urllib.error
@@ -41,6 +44,7 @@ BOARD_URL = {
     "smartrecruiters": "https://careers.smartrecruiters.com/{}",
     "workable": "https://apply.workable.com/{}",
 }
+SUFFIXES = ("ai", "hq", "inc", "labs", "app", "io", "tech", "careers", "jobs")
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
 
 
@@ -129,33 +133,99 @@ def _slugs(company, domain):
     words = [w for w in store._words(company) if w not in ("inc", "llc", "ltd", "corp", "co", "the", "pvt", "limited")]
     whole = ["".join(words), "-".join(words), "_".join(words)] if words else []
     label = store._label(domain) if domain else ""
-    loose = [s for s in ([label] + words[:1]) if s and s not in whole]
+    stems = [x for x in dict.fromkeys([label, "".join(words), words[0] if words else ""]) if x]
+    # Boards are often named with a suffix: Scale -> scaleai, Notion -> notionhq.
+    loose = [x for x in stems + [st + suf for st in stems for suf in SUFFIXES] if x not in whole]
     dedupe = lambda xs: list(dict.fromkeys(x for x in xs if x and SLUG_RE.fullmatch(x)))
     return dedupe(whole), dedupe(loose)
+
+
+def _same(board_name, company):
+    """The board's own name is the company's: equal, or the company's name plus a suffix word (Scale / Scale AI)."""
+    a, b = store.company_key(board_name).split(), store.company_key(company).split()
+    if not a or not b:
+        return False
+    return a == b or (a[:len(b)] == b and len(a) - len(b) == 1 and a[-1] in SUFFIXES) or \
+        (b[:len(a)] == a and len(b) - len(a) == 1 and b[-1] in SUFFIXES)
+
+
+def _search(query):
+    """Result URLs from a Firecrawl web search, or [] without a key or on any failure. Only the company's name is sent."""
+    key = os.environ.get("FIRECRAWL_API_KEY", "")
+    if not key:
+        return []
+    req = urllib.request.Request("https://api.firecrawl.dev/v2/search", json.dumps({"query": query, "limit": 8}).encode(),
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.loads(r.read(5_000_000)).get("data") or {}
+    except (urllib.error.URLError, OSError, ValueError):
+        return []
+    rows = data.get("web", []) if isinstance(data, dict) else data
+    return [x.get("url", "") for x in rows if isinstance(x, dict) and x.get("url", "").startswith("https://")]
+
+
+def _boards_in(urls):
+    """(ats, slug) for job-board links among the URLs or on those pages."""
+    found = []
+    def add(u):
+        ats, slug = fetch_jobs.detect(u)
+        if ats and slug and slug.lower() not in ("embed", "jobs", "v1") and (ats, slug.lower()) not in found:
+            found.append((ats, slug.lower()))
+    for u in urls:
+        if BOARD_RE.match(u):
+            add(u)
+    if not found:
+        with ThreadPoolExecutor(4) as ex:
+            for t in ex.map(_get, urls[:4]):
+                for m in BOARD_RE.finditer(t or ""):
+                    add(m.group(0))
+    return found
+
+
+def _via_search(company, domain):
+    urls = _search(f"{company} careers open jobs")
+    if not urls:
+        return None
+    for ats, slug in _boards_in(urls):
+        n, _ = _count(ats, slug)
+        if n:
+            return BOARD_URL[ats].format(slug), ats, n, "search"
+    # No board RefSort can read: offer the company's own careers page, so at least the link is right.
+    label = store._label(domain) if domain else "".join(store._words(company))
+    for u in urls:
+        host = urllib.parse.urlparse(u).hostname or ""
+        if label and label in host.replace("-", "") and re.search(r"career|jobs|join|work-with|hiring", u, re.I):
+            return u, None, 0, "page"
+    return None
 
 
 def find(company, email=""):
     """(board_url, ats, open_roles, how) for the company's careers board, or None.
 
-    how is "site" when the company's own site links to the board, "name" when the board was found by name."""
+    how: "search" (Firecrawl found the board), "site" (the company's own site links to it), "name" (found by name), or
+    "page" (a careers page that isn't a board RefSort reads; ats is None and open_roles 0)."""
     domain = "" if store.personal_email(email) else store.base_domain(store.email_domain(email))
+    page = None
+    if company:
+        hit = _via_search(company, domain)
+        if hit and hit[1]:
+            return hit
+        page = hit
     if domain:
         for ats, slug in _from_site(domain):
             n, _ = _count(ats, slug)
             if n:
                 return BOARD_URL[ats].format(slug), ats, n, "site"
     if not company:
-        return None
+        return page
     whole, loose = _slugs(company, domain)
     tries = [(ats, s, True) for s in whole for ats in APIS] + [(ats, s, False) for s in loose for ats in APIS]
     if not tries:
-        return None
+        return page
     with ThreadPoolExecutor(10) as ex:
         results = list(ex.map(lambda t: _count(t[0], t[1]), tries))
-    key = store.company_key(company)
     for (ats, slug, is_whole), (n, name) in zip(tries, results):
-        if not n:
-            continue
-        if is_whole or (name and store.company_key(name) == key):
+        if n and (is_whole or (name and _same(name, company))):
             return BOARD_URL[ats].format(slug), ats, n, "name"
-    return None
+    return page

@@ -113,7 +113,7 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
     for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
                         ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"), ("corridor.jpg", "image/jpeg"),
-                        ("kit.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
+                        ("kit.js", "text/javascript; charset=utf-8"), ("careers.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
                         ("heat.js", "text/javascript; charset=utf-8")]
 }
 
@@ -424,6 +424,8 @@ class App(BaseHTTPRequestHandler):
                 return self.profile_page()
             if path == "/profile/resume":
                 return self.own_resume()
+            if path == "/profile/careers/suggest":
+                return self.careers_suggest()
             if path in ("/favicon.svg", "/favicon.ico"):
                 path = "/assets/favicon.svg"
             if path.startswith("/assets/") and path[8:] in ASSETS:
@@ -530,8 +532,6 @@ class App(BaseHTTPRequestHandler):
                              headers={"Set-Cookie": session_cookie("", 0)})
         if path == "/profile/roles":
             return self.roles_refresh(f)
-        if path == "/profile/careers/find":
-            return self.careers_find(f)
         if path == "/profile/company":
             return self.company_choose(f)
         if path == "/admin/company":
@@ -1661,7 +1661,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         page_fields = "" if asker else f"""<fieldset><legend>Your page</legend>
 {field("About you, for your page", "bio", v("bio"), "textarea", hint="What you work on, in a few lines.")}
 {field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
-{field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Leave it empty and RefSort looks it up from your company and work email. Or paste a Greenhouse, Lever, Ashby, SmartRecruiters or Workable link.")}
+{field("Careers page URL", "careers_url", v("careers_url"), "url", attrs='id="careers_url"',
+        hint="RefSort looks this up when you fill in your company. Check it's right before you save.")}
 </fieldset>"""
         body = f"""<section class="card narrow">{top}{note}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
 <form method="post" action="/profile" class="grid" enctype="multipart/form-data">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
@@ -1693,7 +1694,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                         f'<p class="muted">RefSort checks every ask against these. It can look up {e(u["company"] or "your company")}\'s careers page for you, or paste the link above.</p>')
                      + (f'<form method="post" action="/profile/roles">{csrf}<button class="btn dark">Load roles from careers page</button></form></section>'
                         if u["careers_url"] else
-                        f'<form method="post" action="/profile/careers/find">{csrf}<button class="btn dark">Find my careers page</button></form></section>'))
+                        '<a class="btn dark" href="#careers_url">Find my careers page</a></section>'))
         if not first:
             body += (f'<section class="card narrow danger-zone" id="delete"><span class="eyebrow">Your data</span><h2>Delete my account</h2>'
                  '<p class="muted">Removes your profile, your page and its roles, every ask you sent or received with their resumes, '
@@ -1702,6 +1703,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                  + (field("Type your password to confirm", "password", "", "password", req=True) if u["has_password"] else
                     field("Type your email to confirm", "confirm_email", "", "email", req=True, hint=u["email"]))
                  + '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
+        body += '<script src="/assets/careers.js" defer></script>'
         self.send(page("Account", body, u, here="/account"), 400 if err else 200)
 
     def profile_submit(self, f, files=None):
@@ -1767,56 +1769,44 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 self.send_work_verify(self.reload_user())
         if gives and not asker:
             self.check_company(u["id"])
+        careers_changed = (f.get("careers_url", "") or "") != (u["careers_url"] or "")
         u = self.reload_user()
-        found = ""
-        if gives and not asker and not u["careers_url"] and u["company"] and not limited("careers", u["id"], 5, 3600):
-            found = self.find_and_load(u)
-            u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
         if first and nxt and not nxt.startswith(("/dashboard", "/referrals")):
             return self.redirect(nxt)
-        if found:
-            return self.profile_page(msg=("Profile created. " if first else "Saved. ") + found)
+        if gives and not first and careers_changed and u["careers_url"] and fetch_jobs.detect(u["careers_url"])[0]:
+            return self.roles_refresh({"csrf": u["csrf"]}, saved=True)
         if first and gives and u["careers_url"]:
             return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
         if first and gives:
             return self.redirect("/referrals")
         self.profile_page(msg="Saved.")
 
-    def find_and_load(self, u):
-        """Look for the company's careers board; if found, save it and load its roles. Returns a message, or ""."""
+    def careers_suggest(self):
+        """JSON for the profile form: a careers page for the company typed, for the person to check before saving."""
+        u = self.user()
+        if not u:
+            return self.send(json.dumps({"url": ""}), 401, "application/json")
+        qy = self.query()
+        company = (qy.get("company") or u["company"] or "").strip()[:120]
+        email = (qy.get("email") or u["work_email"] or u["email"] or "").strip()[:200]
+        if not company or limited("careers", u["id"], 15, 3600):
+            return self.send(json.dumps({"url": ""}), ctype="application/json")
         try:
-            hit = careers.find(u["company"], u["work_email"] or u["email"])
+            hit = careers.find(company, email)
         except Exception:
             hit = None
         if not hit:
-            return ""
+            return self.send(json.dumps({"url": "", "note": f"Couldn't find a careers page for {company}. Paste its link here."}),
+                             ctype="application/json")
         url, ats, n, how = hit
-        store.run("UPDATE users SET careers_url = ? WHERE id = ?", (url, u["id"]))
-        where = "linked from your company's site" if how == "site" else f"found under the name {u['company']}"
-        try:
-            jobs = fetch_jobs.FETCHERS[ats](fetch_jobs.detect(url)[1])
-            store.save_roles(u["id"], jobs)
-            loaded = f"loaded its {len(jobs)} open roles"
-        except Exception:
-            loaded = "but couldn't load its roles yet. Try Load roles below"
-        return f"We found your careers page ({where}): {url}, and {loaded}. If it isn't your company's, change it below."
+        note = (f"Found for {company}: a {ats.title()} board with {n} open roles. Check it's your company's, then save. "
+                "If it isn't, replace it with the right link." if ats else
+                f"Found {company}'s careers page. RefSort can't read roles from it directly: if it links to a Greenhouse, "
+                "Lever, Ashby, SmartRecruiters or Workable board, paste that link instead.")
+        self.send(json.dumps({"url": url, "note": note}), ctype="application/json")
 
-    def careers_find(self, f):
-        u = self.need_user(f, referrer=True)
-        if not u:
-            return
-        if not u["company"]:
-            return self.profile_page(err="Add your company first.")
-        if limited("careers", u["id"], 5, 3600):
-            return self.profile_page(err="That's a lot of searches for one hour. Try again later, or paste the link below.")
-        msg = self.find_and_load(u)
-        if not msg:
-            return self.profile_page(err=f"Couldn't find a careers board for {u['company']}. RefSort reads Greenhouse, Lever, Ashby, "
-                                         "SmartRecruiters and Workable boards. If your company uses one, paste its link below.")
-        self.profile_page(msg=msg)
-
-    def roles_refresh(self, f, welcome=False):
+    def roles_refresh(self, f, welcome=False, saved=False):
         u = self.need_user(f, referrer=True)
         if not u:
             return
@@ -1837,7 +1827,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return self.profile_page(err=f"Couldn't load roles from {ats}: {ex}")
         store.save_roles(u["id"], jobs)
         self.reload_user()
-        self.profile_page(msg=("Profile created. " if welcome else "") + f"Loaded {len(jobs)} open roles from {ats}.")
+        self.profile_page(msg=("Profile created. " if welcome else "Saved. " if saved else "") + f"Loaded {len(jobs)} open roles from {ats}.")
 
     # ---------- referrer dashboard ----------
     def dashboard(self, msg="", err=""):
@@ -1909,8 +1899,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         load = "" if roles_n else (
             '<div class="load-roles"><div><b>Load your company\'s open roles to sort these.</b>'
             '<span>Every ask is scored against the real roles. Without them, RefSort can\'t tell who fits.</span></div>'
-            + (f'<form method="post" action="/profile/careers/find"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
-               f'<button class="btn">Find my careers page</button></form></div>' if not u["careers_url"] else
+            + ('<a class="btn" href="/account#careers_url">Find my careers page</a></div>' if not u["careers_url"] else
                '<a class="btn" href="/account#roles">Load your roles</a></div>'))
         sharebar = (f'<details class="sharebar"><summary>Your page link, reply kit{" and LinkedIn import" if total else ""}</summary><div>'
                     f'<p>Your page: <a href="/@{e(u["handle"])}">{share}</a></p>'
