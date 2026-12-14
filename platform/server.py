@@ -2012,7 +2012,7 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                     f'<label class="file"><span>LinkedIn export</span><input type="file" name="export" accept=".zip,application/zip" required></label>'
                     f'<button class="btn dark small">Upload and sync</button></form>')
         how = ('<details><summary>How to get your LinkedIn export</summary><p class="muted small">In LinkedIn: Settings → Data privacy → '
-               'Get a copy of your data → tick Messages and Invitations. LinkedIn emails you a zip, usually within a day. '
+               'Get a copy of your data → tick Connections, Messages and Invitations. LinkedIn emails you a zip, usually within a day. '
                'Upload it as it is; it\'s read on this machine.</p></details>')
         where = "LinkedIn and Gmail" if imports.gmail_configured() else "LinkedIn"
         intro = (f"<h2>Bring in the asks already in your inbox.</h2><p class=\"muted\">Referral requests sent to your {where} "
@@ -2025,21 +2025,27 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         """Store imported asks; returns (new, updated). Re-imports update the text and re-run the fit check."""
         new = updated = 0
         for a in asks:
-            old = store.q("SELECT id, cover_letter, subject FROM requests WHERE referrer_id = ? AND source = ? AND external_id = ?",
-                          (u["id"], source, a["external_id"]), one=True)
+            old = store.q("SELECT id, cover_letter, subject, current_title, current_company, email FROM requests "
+                          "WHERE referrer_id = ? AND source = ? AND external_id = ?", (u["id"], source, a["external_id"]), one=True)
             text, subject = a["text"][:8000], a.get("subject", "")[:300]
+            known = {k: (a.get(k) or "")[:200] for k in ("current_title", "current_company", "email")}
             if old:
-                if old["cover_letter"] == text and (old["subject"] or "") == subject:
+                fills = {k: v for k, v in known.items() if v and not old[k]}  # never overwrite what's already there
+                if old["cover_letter"] == text and (old["subject"] or "") == subject and not fills:
                     continue
-                store.run("UPDATE requests SET cover_letter = ?, subject = ?, job_url = COALESCE(NULLIF(?, ''), job_url), fit_state = 'pending' "
-                          "WHERE id = ?", (text, subject, safe_url(a.get("job_url")), old["id"]))
+                store.run("UPDATE requests SET cover_letter = ?, subject = ?, job_url = COALESCE(NULLIF(?, ''), job_url), fit_state = 'pending', "
+                          "current_title = CASE WHEN current_title IS NULL OR current_title = '' THEN ? ELSE current_title END, "
+                          "current_company = CASE WHEN current_company IS NULL OR current_company = '' THEN ? ELSE current_company END, "
+                          "email = CASE WHEN email IS NULL OR email = '' THEN ? ELSE email END WHERE id = ?",
+                          (text, subject, safe_url(a.get("job_url")), known["current_title"], known["current_company"], known["email"], old["id"]))
                 rid, updated = old["id"], updated + 1
             else:
                 rid = store.run(
                     "INSERT INTO requests (referrer_id, candidate_id, created_at, name, email, linkedin_url, job_url, "
-                    "cover_letter, source, external_id, subject) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (u["id"], a["date"], a["name"][:200], a.get("email", "")[:200], a.get("linkedin_url", "")[:300],
-                     safe_url(a.get("job_url"))[:1000], text, source, a["external_id"][:200], subject))
+                    "cover_letter, source, external_id, subject, current_title, current_company) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (u["id"], a["date"], a["name"][:200], known["email"], a.get("linkedin_url", "")[:300],
+                     safe_url(a.get("job_url"))[:1000], text, source, a["external_id"][:200], subject,
+                     known["current_title"], known["current_company"]))
                 new += 1
             threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()
         store.run("UPDATE users SET synced_at = ? WHERE id = ?", (time.time(), u["id"]))
@@ -2059,7 +2065,8 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         except ValueError as ex:
             return self.dashboard(err=str(ex))
         new, updated = self.save_asks(u, "linkedin", asks)
-        self.dashboard(msg=f"Read {info['conversations']} LinkedIn conversations: {len(asks)} mention a referral. "
+        self.dashboard(msg=f"Read {info['conversations']} LinkedIn conversations: {len(asks)} mention a referral"
+                           + (f", {info['known']} with a job title from your connections. " if info.get("known") else ". ")
                            + (f"{new} new, {updated} updated. Fit checks are running." if new or updated else "All of them were already here."))
 
     def import_gmail(self, f):

@@ -54,7 +54,7 @@ def _csv(raw):
     lines = raw.decode("utf-8-sig", errors="replace").splitlines(keepends=True)
     for i, line in enumerate(lines[:20]):  # LinkedIn sometimes puts a "Notes:" preamble above the header
         low = line.lower()
-        if ("conversation id" in low or "sent at" in low or "direction" in low) and "," in low:
+        if ("conversation id" in low or "sent at" in low or "direction" in low or low.startswith("first name")) and "," in low:
             return list(csv.DictReader(io.StringIO("".join(lines[i:]))))
     return list(csv.DictReader(io.StringIO("".join(lines))))
 
@@ -87,17 +87,25 @@ def linkedin_asks(zip_bytes, me_url=""):
         z = zipfile.ZipFile(io.BytesIO(zip_bytes))
     except zipfile.BadZipFile:
         raise ValueError("That file isn't a zip. Upload the .zip LinkedIn emailed you, unchanged.")
-    msgs, invs = [], []
+    msgs, invs, conns = [], [], []
     for zi in z.infolist():
         base = os.path.basename(zi.filename).lower()
-        if base not in ("messages.csv", "invitations.csv"):
+        if base not in ("messages.csv", "invitations.csv", "connections.csv"):
             continue
         if zi.file_size > MAX_CSV:
             raise ValueError(f"{base} in the zip is too large to read.")
         rows = _csv(z.read(zi))
-        (msgs if base == "messages.csv" else invs).extend(rows)
+        {"messages.csv": msgs, "invitations.csv": invs, "connections.csv": conns}[base].extend(rows)
+    # The user's own connections list: each person's current title and company, and their email if they share it.
+    people = {}
+    for r in conns:
+        url = norm_li(_col(r, "url", "profile url"))
+        if url:
+            email = _col(r, "email address", "email")
+            people[url] = {"current_title": _col(r, "position")[:200], "current_company": _col(r, "company")[:200],
+                           "email": email[:200] if "@" in email else ""}
     if not msgs and not invs:
-        raise ValueError("No messages.csv or Invitations.csv in that zip. When you request the export, tick Messages and Invitations.")
+        raise ValueError("No messages.csv or Invitations.csv in that zip. When you request the export, tick Connections, Messages and Invitations.")
 
     convs = defaultdict(list)
     for r in msgs:
@@ -141,11 +149,12 @@ def linkedin_asks(zip_bytes, me_url=""):
         subject = next((m[k] for m in ms for k in ("subject", "title") if m.get(k)), "")
         asks.append({
             "external_id": cid, "name": inbound[-1]["from"] or "LinkedIn member", "linkedin_url": inbound[-1]["url"],
-            "subject": subject[:300],
+            "subject": subject[:300], **people.get(inbound[-1]["url"], {}),
             "date": inbound[-1]["date"].timestamp(), "job_url": job.group(0) if job else "",
             "text": "\n\n".join(f"[{m['date']:%d %b %Y}] {m['text']}" for m in inbound)[-TEXT_LIMIT:],
         })
-    info = {"conversations": len(convs), "me": me}
+    info = {"conversations": len(convs), "me": me, "connections": len(people),
+            "known": sum(1 for a in asks if a.get("current_title") or a.get("current_company"))}
     return asks, info
 
 
