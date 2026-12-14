@@ -272,3 +272,21 @@ footer a{color:#D4D5D8}
   font-weight:700;cursor:pointer}.face:hover{background:var(--vermilion);border-color:var(--vermilion)}
 @media (max-width:760px){.fstep{grid-template-columns:1fr;gap:4px}}
 .heat-pick{display:flex;gap:8px;align-items:center}.heat-pick select{width:auto;flex:0 0 auto}
+html{scroll-behavior:smooth}.steps{scroll-margin-top:32px}
+.choose-role{display:grid;gap:12px;margin:22px 0 14px}
+.choose-role .side{display:block;min-height:0;padding:18px 20px;border-radius:6px;box-shadow:inset 0 0 0 1.5px var(--line);background:var(--surface);color:var(--carbon);text-decoration:none}
+.choose-role .side:hover{box-shadow:inset 0 0 0 1.5px var(--vermilion)}
+.choose-role .side b{display:block;font-size:18px;margin-bottom:4px}.choose-role .side span{color:var(--muted);font-size:15px}
+.choose-role .side:hover{transform:none}
+.bcasts{display:grid;gap:14px;margin-top:18px}
+.bcast{background:var(--surface);border-radius:8px;padding:22px 24px;box-shadow:inset 0 0 0 1.5px var(--line)}
+.bcast .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.bcast h3{margin:0 0 4px;font-size:21px;letter-spacing:-.02em}
+.bcast p{margin:12px 0 0;max-width:720px}
+.bcast .by{display:flex;align-items:center;gap:10px;margin-top:16px;font-size:15px}
+.bcast .by .post{margin-left:auto}
+.bcast .btn{flex:0 0 auto}
+ul.mine{list-style:none;padding:0;margin:14px 0 20px}ul.mine li{padding:8px 0;border-bottom:1px solid var(--line)}
+ul.mine form{margin-left:10px}
+@media (max-width:720px){.bcast .top{flex-direction:column}.bcast .by{flex-wrap:wrap}.bcast .by .post{margin-left:0}}
+.bcast .avatar{width:34px;height:34px;font-size:13px}
