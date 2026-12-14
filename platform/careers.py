@@ -1,0 +1,161 @@
+"""Find a company's careers board from what a referrer told us: the company name and their work email's domain.
+
+1. The company's own site (https://<domain>/careers, /jobs, the home page, careers.<domain>): look for a link to
+   one of the five job boards RefSort reads.
+2. If none, try the company's name as the board's slug on each of the five boards' public APIs.
+
+A board counts only if it lists at least one open role. A guess from the name alone is accepted only when the slug
+is the whole company name (scaleai, scale-ai), or, for Greenhouse, when the board's own name matches the company.
+Only public https sites on public addresses are fetched. Standard library only.
+"""
+import ipaddress
+import json
+import re
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+import fetch_jobs
+import store
+
+UA = "Mozilla/5.0 (compatible; RefSort careers finder; +https://refsort.com)"
+TIMEOUT = 6
+MAX_PAGE = 1_500_000   # a careers web page
+MAX_API = 30_000_000   # a board's job list with descriptions (Ashby sends them all)
+BOARD_RE = re.compile(
+    r"https?://(?:job-boards(?:\.eu)?\.greenhouse\.io|boards(?:\.eu)?\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|"
+    r"(?:careers|jobs)\.smartrecruiters\.com|apply\.workable\.com|[a-z0-9-]+\.workable\.com)/[^\s\"'<>)\\]*", re.I)
+APIS = {
+    "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs",
+    "lever": "https://api.lever.co/v0/postings/{}?mode=json&limit=5",
+    "ashby": "https://api.ashbyhq.com/posting-api/job-board/{}",
+    "smartrecruiters": "https://api.smartrecruiters.com/v1/companies/{}/postings?limit=1",
+    "workable": "https://apply.workable.com/api/v1/widget/accounts/{}",
+}
+BOARD_URL = {
+    "greenhouse": "https://job-boards.greenhouse.io/{}",
+    "lever": "https://jobs.lever.co/{}",
+    "ashby": "https://jobs.ashbyhq.com/{}",
+    "smartrecruiters": "https://careers.smartrecruiters.com/{}",
+    "workable": "https://apply.workable.com/{}",
+}
+SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
+
+
+def _public(host):
+    """True if every address the host resolves to is public (no loopback, private, link-local or metadata)."""
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError):
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global or ip.is_multicast:
+            return False
+    return bool(infos)
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        p = urllib.parse.urlparse(newurl)
+        if p.scheme != "https" or not p.hostname or not _public(p.hostname):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_SafeRedirect)
+
+
+def _get(url, accept="text/html"):
+    p = urllib.parse.urlparse(url)
+    if p.scheme != "https" or not p.hostname or not _public(p.hostname):
+        return ""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
+    try:
+        with _opener.open(req, timeout=TIMEOUT) as r:
+            return r.read(MAX_API if "json" in accept else MAX_PAGE).decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError, ValueError):
+        return ""
+
+
+def _count(ats, slug):
+    """Open roles on that board, and the board's own name where the API gives one. (0, '') if none or no board."""
+    if not SLUG_RE.fullmatch(slug):
+        return 0, ""
+    raw = _get(APIS[ats].format(urllib.parse.quote(slug)), "application/json")
+    try:
+        data = json.loads(raw) if raw else None
+    except ValueError:
+        return 0, ""
+    if data is None:
+        return 0, ""
+    if ats == "lever":
+        return (len(data), "") if isinstance(data, list) else (0, "")
+    if ats == "smartrecruiters":
+        return int(data.get("totalFound") or 0), ""
+    if ats == "workable":
+        return len(data.get("jobs") or []), data.get("name") or ""
+    if ats == "greenhouse":
+        n = len(data.get("jobs") or [])
+        name = ""
+        if n:
+            meta = _get(f"https://boards-api.greenhouse.io/v1/boards/{urllib.parse.quote(slug)}", "application/json")
+            try:
+                name = json.loads(meta).get("name", "") if meta else ""
+            except ValueError:
+                pass
+        return n, name
+    return len(data.get("jobs") or []), ""
+
+
+def _from_site(domain):
+    """Job-board links on the company's own careers pages."""
+    pages = [f"https://{domain}/careers", f"https://{domain}/jobs", f"https://www.{domain}/careers",
+             f"https://careers.{domain}", f"https://{domain}/"]
+    with ThreadPoolExecutor(5) as ex:
+        texts = list(ex.map(_get, pages))
+    found = []
+    for t in texts:
+        for m in BOARD_RE.finditer(t or ""):
+            ats, slug = fetch_jobs.detect(m.group(0))
+            if ats and slug and (ats, slug.lower()) not in found and slug.lower() not in ("embed", "jobs", "v1"):
+                found.append((ats, slug.lower()))
+    return found
+
+
+def _slugs(company, domain):
+    words = [w for w in store._words(company) if w not in ("inc", "llc", "ltd", "corp", "co", "the", "pvt", "limited")]
+    whole = ["".join(words), "-".join(words), "_".join(words)] if words else []
+    label = store._label(domain) if domain else ""
+    loose = [s for s in ([label] + words[:1]) if s and s not in whole]
+    dedupe = lambda xs: list(dict.fromkeys(x for x in xs if x and SLUG_RE.fullmatch(x)))
+    return dedupe(whole), dedupe(loose)
+
+
+def find(company, email=""):
+    """(board_url, ats, open_roles, how) for the company's careers board, or None.
+
+    how is "site" when the company's own site links to the board, "name" when the board was found by name."""
+    domain = "" if store.personal_email(email) else store.base_domain(store.email_domain(email))
+    if domain:
+        for ats, slug in _from_site(domain):
+            n, _ = _count(ats, slug)
+            if n:
+                return BOARD_URL[ats].format(slug), ats, n, "site"
+    if not company:
+        return None
+    whole, loose = _slugs(company, domain)
+    tries = [(ats, s, True) for s in whole for ats in APIS] + [(ats, s, False) for s in loose for ats in APIS]
+    if not tries:
+        return None
+    with ThreadPoolExecutor(10) as ex:
+        results = list(ex.map(lambda t: _count(t[0], t[1]), tries))
+    key = store.company_key(company)
+    for (ats, slug, is_whole), (n, name) in zip(tries, results):
+        if not n:
+            continue
+        if is_whole or (name and store.company_key(name) == key):
+            return BOARD_URL[ats].format(slug), ats, n, "name"
+    return None

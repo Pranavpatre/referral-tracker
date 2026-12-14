@@ -39,6 +39,7 @@ import fetch_jobs  # noqa: E402  (shared with the Claude Code plugin)
 import fitcheck  # noqa: E402
 import functions  # noqa: E402
 import imports  # noqa: E402
+import careers  # noqa: E402
 import mailer  # noqa: E402
 import secretbox  # noqa: E402
 import store  # noqa: E402
@@ -529,6 +530,8 @@ class App(BaseHTTPRequestHandler):
                              headers={"Set-Cookie": session_cookie("", 0)})
         if path == "/profile/roles":
             return self.roles_refresh(f)
+        if path == "/profile/careers/find":
+            return self.careers_find(f)
         if path == "/profile/company":
             return self.company_choose(f)
         if path == "/admin/company":
@@ -1658,7 +1661,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         page_fields = "" if asker else f"""<fieldset><legend>Your page</legend>
 {field("About you, for your page", "bio", v("bio"), "textarea", hint="What you work on, in a few lines.")}
 {field("Who you can refer", "refer_for", v("refer_for"), "textarea", hint="e.g. Engineering roles in the US; I know the infra and ML teams best.")}
-{field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Greenhouse, Lever, Ashby, SmartRecruiters or Workable board, e.g. https://job-boards.greenhouse.io/yourcompany")}
+{field("Careers page URL", "careers_url", v("careers_url"), "url", hint="Leave it empty and RefSort looks it up from your company and work email. Or paste a Greenhouse, Lever, Ashby, SmartRecruiters or Workable link.")}
 </fieldset>"""
         body = f"""<section class="card narrow">{top}{note}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
 <form method="post" action="/profile" class="grid" enctype="multipart/form-data">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
@@ -1686,8 +1689,11 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             n = len(store.roles(u["id"]))
             fetched = f'{n} roles, updated {ago(u["roles_fetched_at"])}' if u["roles_fetched_at"] else "No roles loaded yet."
             body += (f'<section class="card narrow" id="roles"><span class="eyebrow">Open roles</span><h2>{e(fetched)}</h2>'
-                     f'<p class="muted">RefSort checks every ask against these. Add your careers page above, then load them.</p>'
-                     f'<form method="post" action="/profile/roles">{csrf}<button class="btn dark">Load roles from careers page</button></form></section>')
+                     + (f'<p class="muted">RefSort checks every ask against these. Add your careers page above, then load them.</p>' if u["careers_url"] else
+                        f'<p class="muted">RefSort checks every ask against these. It can look up {e(u["company"] or "your company")}\'s careers page for you, or paste the link above.</p>')
+                     + (f'<form method="post" action="/profile/roles">{csrf}<button class="btn dark">Load roles from careers page</button></form></section>'
+                        if u["careers_url"] else
+                        f'<form method="post" action="/profile/careers/find">{csrf}<button class="btn dark">Find my careers page</button></form></section>'))
         if not first:
             body += (f'<section class="card narrow danger-zone" id="delete"><span class="eyebrow">Your data</span><h2>Delete my account</h2>'
                  '<p class="muted">Removes your profile, your page and its roles, every ask you sent or received with their resumes, '
@@ -1762,14 +1768,53 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if gives and not asker:
             self.check_company(u["id"])
         u = self.reload_user()
+        found = ""
+        if gives and not asker and not u["careers_url"] and u["company"] and not limited("careers", u["id"], 5, 3600):
+            found = self.find_and_load(u)
+            u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
         if first and nxt and not nxt.startswith(("/dashboard", "/referrals")):
             return self.redirect(nxt)
+        if found:
+            return self.profile_page(msg=("Profile created. " if first else "Saved. ") + found)
         if first and gives and u["careers_url"]:
             return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
         if first and gives:
             return self.redirect("/referrals")
         self.profile_page(msg="Saved.")
+
+    def find_and_load(self, u):
+        """Look for the company's careers board; if found, save it and load its roles. Returns a message, or ""."""
+        try:
+            hit = careers.find(u["company"], u["work_email"] or u["email"])
+        except Exception:
+            hit = None
+        if not hit:
+            return ""
+        url, ats, n, how = hit
+        store.run("UPDATE users SET careers_url = ? WHERE id = ?", (url, u["id"]))
+        where = "linked from your company's site" if how == "site" else f"found under the name {u['company']}"
+        try:
+            jobs = fetch_jobs.FETCHERS[ats](fetch_jobs.detect(url)[1])
+            store.save_roles(u["id"], jobs)
+            loaded = f"loaded its {len(jobs)} open roles"
+        except Exception:
+            loaded = "but couldn't load its roles yet. Try Load roles below"
+        return f"We found your careers page ({where}): {url}, and {loaded}. If it isn't your company's, change it below."
+
+    def careers_find(self, f):
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        if not u["company"]:
+            return self.profile_page(err="Add your company first.")
+        if limited("careers", u["id"], 5, 3600):
+            return self.profile_page(err="That's a lot of searches for one hour. Try again later, or paste the link below.")
+        msg = self.find_and_load(u)
+        if not msg:
+            return self.profile_page(err=f"Couldn't find a careers board for {u['company']}. RefSort reads Greenhouse, Lever, Ashby, "
+                                         "SmartRecruiters and Workable boards. If your company uses one, paste its link below.")
+        self.profile_page(msg=msg)
 
     def roles_refresh(self, f, welcome=False):
         u = self.need_user(f, referrer=True)
@@ -1864,7 +1909,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         load = "" if roles_n else (
             '<div class="load-roles"><div><b>Load your company\'s open roles to sort these.</b>'
             '<span>Every ask is scored against the real roles. Without them, RefSort can\'t tell who fits.</span></div>'
-            '<a class="btn" href="/account#roles">Add your careers page</a></div>')
+            + (f'<form method="post" action="/profile/careers/find"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+               f'<button class="btn">Find my careers page</button></form></div>' if not u["careers_url"] else
+               '<a class="btn" href="/account#roles">Load your roles</a></div>'))
         sharebar = (f'<details class="sharebar"><summary>Your page link, reply kit{" and LinkedIn import" if total else ""}</summary><div>'
                     f'<p>Your page: <a href="/@{e(u["handle"])}">{share}</a></p>'
                     f'<p><a href="/dashboard/reply-kit">Reply kit: answer every referral DM with this link →</a></p>'
