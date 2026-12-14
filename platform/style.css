@@ -272,3 +272,4 @@ footer a{color:#D4D5D8}
   font-weight:700;cursor:pointer}.face:hover{background:var(--vermilion);border-color:var(--vermilion)}
 @media (max-width:760px){.fstep{grid-template-columns:1fr;gap:4px}}
 .heat-pick{display:flex;gap:8px;align-items:center}.heat-pick select{width:auto;flex:0 0 auto}
+html{scroll-behavior:smooth}.steps{scroll-margin-top:32px}

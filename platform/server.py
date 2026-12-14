@@ -109,7 +109,7 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
     name: ((HERE / "assets" / name).read_bytes(), ctype)
     for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
-                        ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
+                        ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"), ("corridor.jpg", "image/jpeg"),
                         ("kit.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
                         ("heat.js", "text/javascript; charset=utf-8")]
 }
@@ -586,9 +586,9 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
 <h1>Refer the right people. Earn the bonus.</h1>
 <p>RefSort turns the referral asks piling up in your LinkedIn inbox into one list, sorted by fit. The candidates who fit get seen,
 you refer them in minutes and collect your company's referral bonus, and your company hires people already checked against the real role.</p>
-<div class="ctas">{cta}<a class="btn ghost" href="/get-referred">I want to get referred</a></div></div>
+<div class="ctas">{cta}<a class="btn ghost" href="#how">How it works</a></div></div>
 <figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
-<section class="steps"><div><b>01</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
+<section class="steps" id="how"><div><b>01</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
 Asks already in your LinkedIn DMs come in too.</p></div>
 <div><b>02</b><h3>Every ask is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
 <div><b>03</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
@@ -626,7 +626,7 @@ and you get the bonus.</p></div></section>"""
 <p>A referral is the surest way into a company, but asks sent as LinkedIn DMs mostly go unread. On RefSort you ask on the
 referrer's own page, your ask is checked against the real opening, and if you fit, you're at the top of their list.</p>
 <div class="ctas">{cta}<a class="btn ghost" href="#people">Referrers on RefSort</a></div></div>
-<figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
+<figure><img src="/assets/corridor.jpg" alt="Two colleagues walking down an office corridor toward a meeting room" style="object-position:70% 50%"></figure></section>
 <section class="steps"><div><b>01</b><h3>Make your profile once</h3><p>Your title, experience and resume, ready to attach to every ask.</p></div>
 <div><b>02</b><h3>Open your referrer's page</h3><p>From the link they share on LinkedIn, or the list below. Their open roles are filtered to your kind of work.</p></div>
 <div><b>03</b><h3>Ask once, properly</h3><p>Resume, a short note, expected pay and the job link. Everything they need to refer you, in one place.</p></div></section>
