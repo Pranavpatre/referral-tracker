@@ -155,6 +155,8 @@ def db():
                                  ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1"),
                                  # Sign in with LinkedIn (name and email only).
                                  ("users", "linkedin_sub", "TEXT"),
+                                 # Where someone was headed when they signed up, kept across the email confirmation.
+                                 ("users", "signup_next", "TEXT DEFAULT ''"),
                                  # When the referrer first opened an ask, for response times.
                                  ("requests", "opened_at", "REAL")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:

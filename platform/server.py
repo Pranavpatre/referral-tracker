@@ -383,7 +383,7 @@ class App(BaseHTTPRequestHandler):
             self.redirect("/profile?next=" + urllib.parse.quote(self.path))
             return None
         if referrer and not u["gives_referrals"]:
-            self.redirect("/profile")
+            self.redirect("/profile?as=referrer")
             return None
         return u
 
@@ -575,13 +575,13 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
     def refer_page(self):
         u = self.user()
         if not u:
-            cta = '<a class="btn" href="/signup">Make my referral page</a>'
+            cta = '<a class="btn" href="/signup?next=/dashboard">Make my referral page</a>'
         elif not u["profile_done"]:
             cta = '<a class="btn" href="/profile">Finish your profile</a>'
         elif u["gives_referrals"]:
             cta = '<a class="btn" href="/dashboard">See your asks</a>'
         else:
-            cta = '<a class="btn" href="/profile">Add your company to get a page</a>'
+            cta = '<a class="btn" href="/profile?as=referrer">Make my referral page</a>'
         body = f"""<section class="hero"><div><span class="eyebrow">Refer</span>
 <h1>Refer the right people. Earn the bonus.</h1>
 <p>RefSort turns the referral asks piling up in your LinkedIn inbox into one list, sorted by fit. The candidates who fit get seen,
@@ -911,8 +911,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 return self.auth_page("signup", "Please enter your name and a valid email.", f)
             if store.q("SELECT 1 FROM users WHERE email = ?", (email,), one=True):
                 return self.auth_page("signup", "That email already has an account. Log in instead.", f)
-            store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified) VALUES (?,?,?,?,0)",
-                      (email, store.hash_pw(f["password"]), f["name"][:200], time.time()))
+            store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified, signup_next) VALUES (?,?,?,?,0,?)",
+                      (email, store.hash_pw(f["password"]), f["name"][:200], time.time(), nxt))
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
             self.send_verify(r)
         token = store.new_session(r["id"])
@@ -1145,7 +1145,11 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                                   '<p>Log in and use "Send it again" at the top of the page for a new one.</p></section>', self.user()), 400)
         store.run("UPDATE users SET email_verified = 1 WHERE id = ?", (uid,))
         u = self.reload_user()
-        nxt = "/profile" if not u or not u["profile_done"] else "/dashboard" if u["gives_referrals"] else "/get-referred"
+        if not u or not u["profile_done"]:
+            sn = safe_next(u["signup_next"] or "") if u else ""
+            nxt = "/profile" + ("?next=" + urllib.parse.quote(sn) if sn else "")
+        else:
+            nxt = "/dashboard" if u["gives_referrals"] else "/get-referred"
         self.send(page("Email confirmed", f'<section class="card narrow"><span class="eyebrow">Done</span><h1>Email confirmed.</h1>'
                        f'<p><a class="btn" href="{nxt if u else "/login"}">Continue</a></p></section>', u))
 
@@ -1319,6 +1323,19 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         self.redirect("/dashboard", session_cookie(store.new_session(uid)))
 
     # ---------- profile (first step after sign-up) ----------
+    def profile_mode(self, u, nxt, f):
+        """candidate (asks for referrals), referrer (has a page), or '' when a new person hasn't said yet."""
+        want = f.get("as") or self.query().get("as", "")
+        if want in ("candidate", "referrer"):
+            return want
+        if nxt.startswith(("/@", "/get-referred", "/me")):
+            return "candidate"
+        if nxt.startswith("/dashboard"):
+            return "referrer"
+        if u["profile_done"]:
+            return "referrer" if u["gives_referrals"] else "candidate"
+        return ""
+
     def profile_page(self, msg="", err="", f=None):
         u = self.need_user(profile=False)
         if not u:
@@ -1333,7 +1350,14 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
         has_page = u["gives_referrals"] and u["handle"] and u["profile_done"]
         # Someone who came here to ask for a referral needs a profile, not a page.
-        asker = nxt.startswith("/@") or (not first and not u["gives_referrals"])
+        mode = self.profile_mode(u, nxt, f)
+        asker = mode == "candidate"
+        if first and not mode:
+            return self.send(page("Welcome", f"""<section class="card narrow"><span class="eyebrow">Step 2 of 2</span>
+<h1>What brings you to RefSort?</h1>{note}<div class="choose-role">
+<a class="side" href="/profile?as=candidate"><b>I want to get referred</b><span>Make a profile to ask employees for referrals.</span></a>
+<a class="side" href="/profile?as=referrer"><b>I want to refer people</b><span>Make a page where candidates ask you, sorted by fit.</span></a>
+</div><p class="muted small">You can add the other later.</p></section>""", u, here="/profile"))
         if first and asker:
             top = "<span class=\"eyebrow\">Step 2 of 2</span><h1>Create your profile</h1><p class=\"muted\">The person you ask sees it with your request.</p>"
         elif first:
@@ -1360,6 +1384,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 </fieldset>"""
         body = f"""<section class="card narrow">{top}{note}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
 <form method="post" action="/profile" class="grid">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
+<input type="hidden" name="as" value="{mode}">
 <fieldset><legend>About you</legend>
 {field("Name", "name", v("name"), req=True)}
 {field("LinkedIn profile URL", "linkedin_url", v("linkedin_url"), "url", req=True, hint="e.g. https://www.linkedin.com/in/your-name")}
@@ -1373,6 +1398,10 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 </fieldset>
 {page_fields}
 <div><button class="btn">{"Make my referral page" if first and not asker else "Create profile" if first else "Save profile"}</button></div></form></section>"""
+        if asker and not first:
+            body += ('<section class="card narrow"><span class="eyebrow">Work somewhere?</span><h2>Refer people at your company</h2>'
+                     '<p class="muted">Get your own page where candidates ask you properly, sorted by fit.</p>'
+                     '<p><a class="btn ghost" href="/profile?as=referrer">Make my referral page</a></p></section>')
         if has_page:
             body += f'<section class="card narrow">{self.import_card(u, wide=True)}</section>'
             n = len(store.roles(u["id"]))
@@ -1399,7 +1428,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return self.profile_page(err="Your name is required.", f=f)
         if not LINKEDIN_RE.match(li):
             return self.profile_page(err="Add your LinkedIn profile link, like https://www.linkedin.com/in/your-name.", f=f)
-        asker = safe_next(f.get("next", "")).startswith("/@") or (u["profile_done"] and not u["gives_referrals"])
+        asker = self.profile_mode(u, safe_next(f.get("next", "")), f) == "candidate"
         if not f.get("company") and not asker:
             return self.profile_page(err="Add your company so people know where you can refer them.", f=f)
         we = (f.get("work_email") or "").strip().lower()
@@ -1412,7 +1441,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if f.get("careers_url") and not safe_url(f["careers_url"]):
             return self.profile_page(err="The careers page link must start with https://.", f=f)
         first = not u["profile_done"]
-        gives = bool(f.get("company"))  # anyone with a company gets a page; asking needs only a profile
+        gives = bool(f.get("company")) and not asker  # a candidate's current company is just part of their profile
+        gives = gives or bool(u["gives_referrals"])  # someone who already has a page keeps it
         handle = u["handle"] or (make_handle(li, f["name"], u["id"]) if gives else None)
         store.run("UPDATE users SET name=?, linkedin_url=?, title=?, company=?, location=?, gives_referrals=?, "
                   "handle=?, team=?, bio=?, refer_for=?, careers_url=?, profile_done=1 WHERE id=?",
@@ -1430,7 +1460,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             self.check_company(u["id"])
         u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
-        if first and nxt:
+        if first and nxt and nxt != "/dashboard":
             return self.redirect(nxt)
         if first and gives and u["careers_url"]:
             return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
