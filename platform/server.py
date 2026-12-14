@@ -567,7 +567,7 @@ class App(BaseHTTPRequestHandler):
 
     def home(self):
         u = self.user()
-        body = f"""<section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
+        body = f"""<div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
 <h1>Referral asks pile up. The right ones get lost.</h1>
 <p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
 on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
@@ -578,7 +578,7 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
 <span class="go">Start referring →</span></a>
 <a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
 <p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
-<span class="go">Get referred →</span></a></section>
+<span class="go">Get referred →</span></a></section></div>
 {self.WINS}"""
         self.send(page("Referrals that work for everyone", body, u, here="/"))
 
