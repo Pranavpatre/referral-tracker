@@ -1497,7 +1497,6 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         cv_link = '<p class="small"><a href="/profile/resume">Download the resume on your profile</a></p>' if have_cv else ""
         seek_fields = "" if not asker else f"""<fieldset><legend>What you're looking for</legend>
 {field("Role you want next", "seeking", v("seeking"), req=True, hint="e.g. Senior Backend Engineer, payments or infra")}
-{field("Years of experience", "years_exp", v("years_exp"))}
 <label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}
 {field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url", hint="Optional. e.g. https://github.com/your-name")}
 {field("A short brief", "brief", v("brief"), "textarea", hint="Optional. Two or three lines on what you've done and what you're best at. It starts the note on every ask.")}
@@ -1519,6 +1518,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 {('<datalist id="known-companies">' + "".join(f'<option value="{e(c)}">' for c in known) + '</datalist>') if known else ""}
 {work_field}
 {field("Team", "team", v("team"))}
+{field("Years of experience", "years_exp", v("years_exp")) if asker else ""}
 {field("Location", "location", v("location"))}
 </fieldset>
 {seek_fields}{page_fields}
