@@ -54,7 +54,7 @@ def _csv(raw):
     lines = raw.decode("utf-8-sig", errors="replace").splitlines(keepends=True)
     for i, line in enumerate(lines[:20]):  # LinkedIn sometimes puts a "Notes:" preamble above the header
         low = line.lower()
-        if ("conversation id" in low or "sent at" in low or "direction" in low) and "," in low:
+        if ("conversation id" in low or "sent at" in low or "direction" in low or low.startswith("first name")) and "," in low:
             return list(csv.DictReader(io.StringIO("".join(lines[i:]))))
     return list(csv.DictReader(io.StringIO("".join(lines))))
 
@@ -67,6 +67,16 @@ def _col(row, *names):
     return ""
 
 
+def preview(text, limit=140):
+    """The line of an imported thread worth showing in a list: the first one that asks for a referral, else the first."""
+    lines = [re.sub(r"^\[\d{1,2} \w{3} \d{4}\]\s*", "", ln).strip() for ln in (text or "").splitlines()]
+    lines = [ln for ln in lines if ln and ln != "(sent an attachment)"]
+    if not lines:
+        return ""
+    ln = next((x for x in lines if ASK_RE.search(x)), lines[0])
+    return ln if len(ln) <= limit else ln[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
 # ---------- LinkedIn export ----------
 
 def linkedin_asks(zip_bytes, me_url=""):
@@ -77,26 +87,41 @@ def linkedin_asks(zip_bytes, me_url=""):
         z = zipfile.ZipFile(io.BytesIO(zip_bytes))
     except zipfile.BadZipFile:
         raise ValueError("That file isn't a zip. Upload the .zip LinkedIn emailed you, unchanged.")
-    msgs, invs = [], []
+    msgs, invs, conns = [], [], []
     for zi in z.infolist():
         base = os.path.basename(zi.filename).lower()
-        if base not in ("messages.csv", "invitations.csv"):
+        if base not in ("messages.csv", "invitations.csv", "connections.csv"):
             continue
         if zi.file_size > MAX_CSV:
             raise ValueError(f"{base} in the zip is too large to read.")
         rows = _csv(z.read(zi))
-        (msgs if base == "messages.csv" else invs).extend(rows)
+        {"messages.csv": msgs, "invitations.csv": invs, "connections.csv": conns}[base].extend(rows)
+    # The user's own connections list: each person's current title and company, and their email if they share it.
+    people = {}
+    for r in conns:
+        url = norm_li(_col(r, "url", "profile url"))
+        if url:
+            email = _col(r, "email address", "email")
+            people[url] = {"current_title": _col(r, "position")[:200], "current_company": _col(r, "company")[:200],
+                           "email": email[:200] if "@" in email else ""}
     if not msgs and not invs:
-        raise ValueError("No messages.csv or Invitations.csv in that zip. When you request the export, tick Messages and Invitations.")
+        raise ValueError("No messages.csv or Invitations.csv in that zip. When you request the export, tick Connections, Messages and Invitations.")
 
     convs = defaultdict(list)
     for r in msgs:
         if _col(r, "is message draft").lower() in ("yes", "true"):
             continue
         cid, d = _col(r, "conversation id"), _date(_col(r, "date"))
-        if cid and d:
+        if not (cid and d):
+            continue
+        subject, body = clean(_col(r, "subject")), clean(_col(r, "content"))
+        # InMails and sponsored messages carry a subject line apart from the body: keep both.
+        text = f"{subject}\n{body}" if subject and body and subject.lower() not in body.lower() else (body or subject)
+        if not text and _col(r, "attachments"):
+            text = "(sent an attachment)"
+        if text:
             convs[cid].append({"date": d, "from": _col(r, "from"), "url": norm_li(_col(r, "sender profile url")),
-                               "text": clean(_col(r, "content")) or clean(_col(r, "subject"))})
+                               "text": text, "subject": subject, "title": clean(_col(r, "conversation title"))})
 
     me = norm_li(me_url)
     if not me or not any(m["url"] == me for ms in convs.values() for m in ms):
@@ -108,7 +133,8 @@ def linkedin_asks(zip_bytes, me_url=""):
         inviter = norm_li(_col(r, "inviterprofileurl", "inviter profile url"))
         direction = _col(r, "direction").upper()
         incoming = direction == "INCOMING" if direction else (inviter and inviter != me)
-        if text and d and incoming:
+        seen = inviter and any(m["url"] == inviter and text in m["text"] for ms in convs.values() for m in ms)
+        if text and d and incoming and not seen:  # LinkedIn often files the note as a message too
             cid = "inv-" + (inviter.rsplit("/", 1)[-1] if inviter else re.sub(r"\W+", "", _col(r, "from")).lower()) + d.strftime("-%Y%m%d")
             convs[cid].append({"date": d, "from": _col(r, "from"), "url": inviter, "text": text})
 
@@ -120,12 +146,15 @@ def linkedin_asks(zip_bytes, me_url=""):
         if not inbound or not ASK_RE.search(blob):
             continue
         job = JOB_URL_RE.search(blob)
+        subject = next((m[k] for m in ms for k in ("subject", "title") if m.get(k)), "")
         asks.append({
             "external_id": cid, "name": inbound[-1]["from"] or "LinkedIn member", "linkedin_url": inbound[-1]["url"],
+            "subject": subject[:300], **people.get(inbound[-1]["url"], {}),
             "date": inbound[-1]["date"].timestamp(), "job_url": job.group(0) if job else "",
             "text": "\n\n".join(f"[{m['date']:%d %b %Y}] {m['text']}" for m in inbound)[-TEXT_LIMIT:],
         })
-    info = {"conversations": len(convs), "me": me}
+    info = {"conversations": len(convs), "me": me, "connections": len(people),
+            "known": sum(1 for a in asks if a.get("current_title") or a.get("current_company"))}
     return asks, info
 
 
@@ -227,7 +256,7 @@ def gmail_asks(refresh, my_email="", limit=60):
         t = by_thread.setdefault(msg["threadId"], {
             "external_id": msg["threadId"], "name": (name or addr).strip(), "email": addr.strip(),
             "linkedin_url": norm_li(li.group(0)) if li else "", "job_url": job.group(0) if job else "",
-            "date": ts, "parts": []})
+            "date": ts, "subject": hdr.get("subject", "")[:300], "parts": []})
         t["parts"].append((ts, f"[{datetime.fromtimestamp(ts):%d %b %Y}] {hdr.get('subject', '')}\n{text}"))
         t["date"] = max(t["date"], ts)
     asks = []

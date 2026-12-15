@@ -173,7 +173,9 @@ def db():
                                  ("users", "portfolio_url", "TEXT DEFAULT ''"), ("users", "brief", "TEXT DEFAULT ''"),
                                  ("users", "seeking", "TEXT DEFAULT ''"), ("requests", "portfolio_url", "TEXT DEFAULT ''"),
                                  # When the referrer first opened an ask, for response times.
-                                 ("requests", "opened_at", "REAL")):
+                                 ("requests", "opened_at", "REAL"),
+                                 # Subject line or conversation title of an ask imported from LinkedIn or Gmail.
+                                 ("requests", "subject", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
