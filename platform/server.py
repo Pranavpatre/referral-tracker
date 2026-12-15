@@ -188,7 +188,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
 <title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body>
 <header class="top{" signed" if user else ""}"><a class="logo" href="/"><img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
 <main>{body}</main>
-<footer><div class="in"><img src="/assets/reversed.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>
+<footer><div class="in"><img src="/assets/primary.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>
 <script src="/assets/track.js" defer></script></body></html>"""
 
 
@@ -645,32 +645,26 @@ class App(BaseHTTPRequestHandler):
         return r
 
     # ---------- public pages ----------
-    WINS = """<section class="wins"><div class="win"><span class="eyebrow">For candidates</span><h3>Get seen, not buried.</h3>
-<ul><li>Ask on one page: resume, note, expected pay, job link</li><li>Checked against the real opening</li>
-<li>If you fit, you're at the top of the list</li></ul></div>
-<div class="win"><span class="eyebrow">For referrers</span><h3>Refer the best. Get paid for it.</h3>
-<ul><li>Every ask scored against your open roles</li><li>Strengths and gaps written out</li>
-<li>Refer with confidence and earn the bonus</li></ul></div>
-<div class="win"><span class="eyebrow">For companies</span><h3>Better hires through referrals.</h3>
-<ul><li>Referrals matched to the role's must-haves</li><li>Vouched for by employees who know them</li>
-<li>Candidates who can do the job</li></ul></div></section>"""
+    WINS = """<section class="wins"><div class="win"><h3>Candidates get seen.</h3>
+<p>One page for your resume, note, expected pay and the job link, checked against the real opening. If you fit, you're at the top.</p></div>
+<div class="win"><h3>Referrers refer the best.</h3><p>Every ask is scored against your open roles, with strengths and gaps written out,
+so you refer with confidence and earn the bonus.</p></div>
+<div class="win"><h3>Companies hire better.</h3><p>Referrals matched to the role's must-haves and vouched for by employees who know the work.</p></div></section>"""
 
     def home(self):
         u = self.user()
         if u and u["profile_done"]:
             return self.home_summary(u)
-        body = f"""<div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
-<h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
-<p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
-on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
-<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
-<li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
-<section class="choose"><a class="side refer" href="/refer"><span class="eyebrow">I work at a company</span><h2>Refer</h2>
-<p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
-<span class="go">Start referring →</span></a>
-<a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
-<p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
-<span class="go">Get referred →</span></a></section></div>
+        body = f"""<section class="intro"><h1>Referral asks pile up.<br>The right ones get lost.</h1>
+<p class="lead">Referral requests land in LinkedIn DMs and email, and most are never opened. RefSort puts every ask in one list,
+checked against the company's real open roles and sorted by fit.</p>
+<div class="ctas"><a class="btn" href="/refer">I want to refer</a><a class="btn ghost" href="/get-referred">I want to get referred</a></div></section>
+<section class="choose"><a class="side refer" href="/refer"><figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure>
+<div class="txt"><h2>Refer</h2><p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
+<span class="go">Start referring</span></div></a>
+<a class="side seek" href="/get-referred"><figure><img src="/assets/corridor.jpg" alt="Two colleagues walking down an office corridor" style="object-position:70% 50%"></figure>
+<div class="txt"><h2>Get referred</h2><p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
+<span class="go">Find a referrer</span></div></a></section>
 {self.WINS}"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
@@ -684,16 +678,16 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
             cta = '<a class="btn" href="/referrals?tab=inbox">See your asks</a>'
         else:
             cta = '<a class="btn" href="/profile?as=referrer">Make my referral page</a>'
-        body = f"""<section class="hero"><div><span class="eyebrow">Refer</span>
+        body = f"""<section class="hero"><div>
 <h1>Refer the right people. Earn the bonus.</h1>
 <p>RefSort turns the referral asks piling up in your LinkedIn inbox into one list, sorted by fit. The candidates who fit get seen,
 you refer them in minutes and collect your company's referral bonus, and your company hires people already checked against the real role.</p>
 <div class="ctas">{cta}</div></div>
 <figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
-<section class="steps" id="how"><div><b>01</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
+<section class="steps" id="how"><div><b>Step 1</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
 Asks already in your LinkedIn DMs come in too.</p></div>
-<div><b>02</b><h3>Every ask is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
-<div><b>03</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
+<div><b>Step 2</b><h3>Every ask is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
+<div><b>Step 3</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
 and you get the bonus.</p></div></section>"""
         self.send(page("Refer the right people", body, u, here="/refer", index=True,
                        desc="Get your own referral page. Candidates ask you there with resume, note and job link, and RefSort sorts them against your company's open roles."))
@@ -724,15 +718,15 @@ and you get the bonus.</p></div></section>"""
             cta = '<a class="btn" href="/profile?next=/get-referred">Finish your profile</a>'
         else:
             cta = '<a class="btn" href="/referrals?tab=sent">See my asks</a>'
-        body = f"""<section class="hero"><div><span class="eyebrow">Get referred</span>
+        body = f"""<section class="hero"><div>
 <h1>Get referred by someone inside.</h1>
 <p>A referral is the surest way into a company, but asks sent as LinkedIn DMs mostly go unread. On RefSort you ask on the
 referrer's own page, your ask is checked against the real opening, and if you fit, you're at the top of their list.</p>
 <div class="ctas">{cta}<a class="btn ghost" href="#people">Referrers on RefSort</a></div></div>
 <figure><img src="/assets/corridor.jpg" alt="Two colleagues walking down an office corridor toward a meeting room" style="object-position:70% 50%"></figure></section>
-<section class="steps"><div><b>01</b><h3>Make your profile once</h3><p>Your title, experience and resume, ready to attach to every ask.</p></div>
-<div><b>02</b><h3>Open your referrer's page</h3><p>From the link they share on LinkedIn, or the list below. Their open roles are filtered to your kind of work.</p></div>
-<div><b>03</b><h3>Ask once, properly</h3><p>Resume, a short note, expected pay and the job link. Everything they need to refer you, in one place.</p></div></section>
+<section class="steps"><div><b>Step 1</b><h3>Make your profile once</h3><p>Your title, experience and resume, ready to attach to every ask.</p></div>
+<div><b>Step 2</b><h3>Open your referrer's page</h3><p>From the link they share on LinkedIn, or the list below. Their open roles are filtered to your kind of work.</p></div>
+<div><b>Step 3</b><h3>Ask once, properly</h3><p>Resume, a short note, expected pay and the job link. Everything they need to refer you, in one place.</p></div></section>
 <section id="people"><span class="eyebrow">Taking referral requests now</span><h2>Referrers on RefSort</h2>
 <p class="muted" style="max-width:640px;margin-top:-6px">Employees who have a RefSort page and are taking requests. Most people will share their page link
 with you directly; if someone you know isn't here yet, invite them.</p>
@@ -820,9 +814,9 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 if r["work_note"] else "")
         return (f'<section class="company-box"><span class="eyebrow">About working here</span><h3>What it\'s like at {e(co)}</h3>{note}'
                 f'<p class="small">Read what employees say: '
-                f'<a href="https://www.glassdoor.co.in/Search/results.htm?keyword={q}" target="_blank" rel="noopener nofollow">Glassdoor reviews →</a> · '
+                f'<a href="https://www.glassdoor.co.in/Search/results.htm?keyword={q}" target="_blank" rel="noopener nofollow">Glassdoor reviews</a> · '
                 f'<a href="https://www.google.com/search?q={urllib.parse.quote(co + " reviews site:ambitionbox.com")}" target="_blank" '
-                f'rel="noopener nofollow">AmbitionBox reviews →</a></p></section>')
+                f'rel="noopener nofollow">AmbitionBox reviews</a></p></section>')
 
     # ---------- asking for a referral ----------
     def ask_form(self, handle, errors="", f=None):
@@ -968,7 +962,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         if not r:
             return self.not_found()
         self.send(page("Sent", f'<section class="card narrow"><span class="eyebrow">Done</span><h1>Request sent.</h1><p>{e(r["name"])} will review it. '
-                       'You can follow it under <a href="/referrals?tab=sent">Referrals → Sent</a>. '
+                       'You can follow it under <a href="/referrals?tab=sent">Referrals Sent</a>. '
                        'If they refer you, the company\'s recruiting team usually reaches out by email.</p>'
                        f'<p><a href="/@{e(handle)}">Back to {e(r["name"])}\'s page</a></p></section>'
                        + self.feedback_box(self.user(), "ask_sent", "How easy was it to ask for a referral here?", f"/@{handle}/thanks"),
@@ -1002,7 +996,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 f'<p class="muted small">Candidates who want a referral at {e(u["company"] or "your company")}, best fit first.</p>'
                 f'<div class="nums"><div><b>{new}</b>new</div><div><b>{fits}</b>fit a role</div><div><b>{done}</b>referred</div></div>'
                 f'{"<ul>" + items + "</ul>" if items else empty}'
-                f'<div class="hub-links"><a class="btn dark small" href="/referrals?tab=inbox">Open Inbox ({len(rows)}) →</a></div></section>')
+                f'<div class="hub-links"><a class="btn dark small" href="/referrals?tab=inbox">Open Inbox ({len(rows)})</a></div></section>')
         if seek:
             mine = store.q("SELECT q.*, r.name AS ref_name, r.company FROM requests q JOIN users r ON r.id = q.referrer_id "
                            "WHERE q.candidate_id = ? ORDER BY q.created_at DESC", (u["id"],))
@@ -1020,7 +1014,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 f'<p class="muted small">Referrals you\'ve asked for, and where each one stands.</p>'
                 f'<div class="nums"><div><b>{need}</b>need more from you</div><div><b>{review}</b>sent or in review</div><div><b>{ref_n}</b>referred</div></div>'
                 f'{"<ul>" + items + "</ul>" if items else empty}'
-                f'<div class="hub-links">{f"<a class=\"btn dark small\" href=\"/referrals?tab=sent\">View all sent ({len(mine)}) →</a>" if mine else ""}'
+                f'<div class="hub-links">{f"<a class=\"btn dark small\" href=\"/referrals?tab=sent\">View all sent ({len(mine)})</a>" if mine else ""}'
                 f'<a href="/find">Find a referrer</a></div></section>')
             if not refer:
                 top = ('<form class="search hub-search" method="get" action="/find"><input name="q" placeholder="Search a company or role">'
@@ -1030,11 +1024,11 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             panels.append('<section class="hub-card side"><span class="eyebrow">You can refer too</span><h2>Anyone at any company can refer</h2>'
                           '<p>Get your own page where people ask you for a referral properly, each ask checked against your '
                           'company\'s open roles, best fit first.</p>'
-                          '<div class="hub-links"><a class="btn" href="/profile?as=referrer">Set up your referrer page →</a></div></section>')
+                          '<div class="hub-links"><a class="btn" href="/profile?as=referrer">Set up your referrer page</a></div></section>')
         elif not sent:
             panels.append('<section class="hub-card side"><span class="eyebrow">Get referred</span><h2>Looking for your next job?</h2>'
                           '<p>Search referrers and posted roles at the companies you want, and ask on their page instead of in a DM.</p>'
-                          '<div class="hub-links"><a class="btn" href="/find">Find a referrer →</a></div></section>')
+                          '<div class="hub-links"><a class="btn" href="/find">Find a referrer</a></div></section>')
         line = []
         if refer:
             line.append(f"{new} new {'ask' if new == 1 else 'asks'} waiting for you" if new else "No new asks right now")
@@ -1065,8 +1059,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             hint = (f'<span class="hint">Check your email or Messages: {e(first_name(q["ref_name"]))} may have written to you.</span>'
                     if q["status"] == "waiting" else "")
             conv = store.q("SELECT id FROM conversations WHERE referrer_id = ? AND candidate_id = ?", (q["referrer_id"], u["id"]), one=True)
-            hint += (f'<a class="hint" href="/messages/{conv["id"]}">Open your messages with {e(first_name(q["ref_name"]))} →</a>' if conv else
-                     f'<a class="hint" href="/@{e(q["handle"])}#message">Message {e(first_name(q["ref_name"]))} →</a>')
+            hint += (f'<a class="hint" href="/messages/{conv["id"]}">Open your messages with {e(first_name(q["ref_name"]))}</a>' if conv else
+                     f'<a class="hint" href="/@{e(q["handle"])}#message">Message {e(first_name(q["ref_name"]))}</a>')
             items.append(f'<div class="ask"><div class="bar{" fit" if q["status"] == "referred" else ""}"><div class="who">'
                          f'<b><i>You asked</i> {e(q["ref_name"])} ({e(q["company"])})</b><span>{what}</span>{hint}</div></div>'
                          f'<div class="meta"><span class="st {e(q["status"])}">{e(CANDIDATE_STATUS.get(q["status"], q["status"]))}</span>'
@@ -2021,7 +2015,7 @@ Let candidates message me with questions (one message each until I reply)</label
                '<a class="btn" href="/account#roles">Load your roles</a></div>'))
         sharebar = (f'<details class="sharebar"><summary>Your page link, reply kit{" and LinkedIn import" if total else ""}</summary><div>'
                     f'<p>Your page: <a href="/@{e(u["handle"])}">{share}</a></p>'
-                    f'<p><a href="/dashboard/reply-kit">Reply kit: answer every referral DM with this link →</a></p>'
+                    f'<p><a href="/dashboard/reply-kit">Reply kit: answer every referral DM with this link</a></p>'
                     f'{self.import_card(u) if total else ""}</div></details>')
         body = f"""{self.subnav(u, "inbox")}<section><div class="dash-head"><div><h1>People asking you for a referral</h1>
 <p class="muted">Sorted by fit with the open roles at {e(u["company"] or "your company")}. {tally}</p>
@@ -2091,7 +2085,7 @@ Let candidates message me with questions (one message each until I reply)</label
                     f'Log in</a> to ask {first} about the team or the company.</p></div>')
         if state == "open":
             return (f'<div class="chatbox"><b>Your conversation with {first}</b><p class="small">'
-                    f'<a href="/messages/{conv["id"]}">Open it →</a></p></div>')
+                    f'<a href="/messages/{conv["id"]}">Open it</a></p></div>')
         if state == "profile":
             return (f'<div class="chatbox"><b>Have a question first?</b><p class="small"><a href="/profile?as=candidate">Finish your profile '
                     f'with your resume</a> to message {first}.</p></div>')
@@ -2323,12 +2317,12 @@ and RefSort sorts them by fit. Edit any text below before you copy it.</p>
 <div class="kit-card"><span class="step">2</span><div><h2>Make it a two-second shortcut</h2>
 <p class="muted">Save the reply as a text shortcut on your phone and laptop. Typing <code>;ref</code> anywhere, LinkedIn included,
 then fills in the whole message. Nothing is sent for you: you still press send.</p>
-<div class="how"><div><h3>iPhone</h3><ol><li>Copy the reply above.</li><li>Settings → General → Keyboard → Text Replacement → <b>+</b>.</li>
+<div class="how"><div><h3>iPhone</h3><ol><li>Copy the reply above.</li><li>Settings General Keyboard Text Replacement <b>+</b>.</li>
 <li>Paste it into <b>Phrase</b>, type <code>;ref</code> as the <b>Shortcut</b>, then Save.</li></ol></div>
-<div><h3>Mac</h3><ol><li>Copy the reply above.</li><li>System Settings → Keyboard → Text Replacements… → <b>+</b>.</li>
+<div><h3>Mac</h3><ol><li>Copy the reply above.</li><li>System Settings Keyboard Text Replacements… <b>+</b>.</li>
 <li>Type <code>;ref</code> under <b>Replace</b> and paste the reply under <b>With</b>.</li></ol>
 <p class="muted small">With iCloud on, iPhone and Mac share these shortcuts.</p></div>
-<div><h3>Android (Gboard)</h3><ol><li>Copy the shorter version above.</li><li>Gboard settings → Dictionary → Personal dictionary → your language → <b>+</b>.</li>
+<div><h3>Android (Gboard)</h3><ol><li>Copy the shorter version above.</li><li>Gboard settings Dictionary Personal dictionary your language <b>+</b>.</li>
 <li>Paste it as the word and type <code>;ref</code> as the shortcut.</li></ol>
 <p class="muted small">Some keyboards cap the length, which is why the shorter version is there.</p></div></div></div></div>
 
@@ -2336,15 +2330,15 @@ then fills in the whole message. Nothing is sent for you: you still press send.<
 <p class="muted">Put your page on your LinkedIn profile, so people find it before they message you.</p>
 <div class="how two"><div><h3>Add to your headline</h3>{box("headline", 1)}</div>
 <div><h3>Add to your About section</h3>{box("about", 3)}</div>
-<div><h3>Featured link</h3><p class="muted small">Profile → Add section → Featured → Add a link. Paste your page, then use this title:</p>
+<div><h3>Featured link</h3><p class="muted small">Profile Add section Featured Add a link. Paste your page, then use this title:</p>
 {box("featured", 1, "Copy title")}<div class="copy"><textarea id="kit-link" rows="1" spellcheck="false">{e(link)}</textarea>
 <button type="button" class="btn dark small" data-copy="kit-link">Copy link</button></div></div></div></div></div>
 
 <div class="kit-card"><span class="step">4</span><div><h2>Referral emails: reply automatically</h2>
 <p class="muted">Gmail can answer referral emails for you with a saved reply. This is Gmail's own feature, set up in your account.</p>
 {box("email", 8, "Copy email")}
-<ol><li>Gmail → Settings → See all settings → <b>Advanced</b> → Templates: <b>Enable</b> → Save changes.</li>
-<li>Compose a new email, paste the text above, then ⋮ → Templates → Save draft as template → <b>Save as new template</b>. Call it "Referral reply".</li>
+<ol><li>Gmail Settings See all settings <b>Advanced</b> Templates: <b>Enable</b> Save changes.</li>
+<li>Compose a new email, paste the text above, then ⋮ Templates Save draft as template <b>Save as new template</b>. Call it "Referral reply".</li>
 <li>In the Gmail search bar, open the search options. Paste this into <b>Has the words</b>:</li></ol>
 {box("filter", 1, "Copy filter")}
 <ol start="4"><li>Click <b>Create filter</b>, tick <b>Send template</b>, choose "Referral reply", then <b>Create filter</b>.</li></ol>
@@ -2373,8 +2367,8 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         linkedin = (f'<form method="post" action="/import/linkedin" enctype="multipart/form-data" class="sync-row">{csrf}'
                     f'<label class="file"><span>LinkedIn export</span><input type="file" name="export" accept=".zip,application/zip" required></label>'
                     f'<button class="btn dark small">Upload and sync</button></form>')
-        how = ('<details><summary>How to get your LinkedIn export</summary><p class="muted small">In LinkedIn: Settings → Data privacy → '
-               'Get a copy of your data → tick Connections, Messages and Invitations. LinkedIn emails you a zip, usually within a day. '
+        how = ('<details><summary>How to get your LinkedIn export</summary><p class="muted small">In LinkedIn: Settings Data privacy '
+               'Get a copy of your data tick Connections, Messages and Invitations. LinkedIn emails you a zip, usually within a day. '
                'Upload it as it is; it\'s read on this machine.</p></details>')
         where = "LinkedIn and Gmail" if imports.gmail_configured() else "LinkedIn"
         intro = (f"<h2>Bring in the asks already in your inbox.</h2><p class=\"muted\">Referral requests sent to your {where} "
@@ -3054,7 +3048,7 @@ slightly off if the page has changed or the visitor's screen was a different siz
         co_rows = "".join(f'<tr><td>{e(c["company"])}</td><td>{c["c"]}</td></tr>' for c in cos)
         body = f"""<section class="admin"><span class="eyebrow">Admin</span><h1>RefSort in numbers.</h1>
 <p class="muted">Live counts from the database. {e(rate)} Times are UTC.</p>
-<p><a class="btn dark small" href="/admin/insights">Funnels, drop-off, heatmaps and feedback →</a></p>{blocks}
+<p><a class="btn dark small" href="/admin/insights">Funnels, drop-off, heatmaps and feedback</a></p>{blocks}
 <section class="admin-group"><h2>Fit checks</h2><p>{e(fit_line)}</p><p class="muted small">{e(eng_line)}</p></section>
 <div class="admin-tables"><section class="admin-group"><h2>Last 14 days</h2><table class="admin-table"><thead><tr><th>Day</th>
 <th>Sign-ups</th><th>Asks</th><th>Referred</th></tr></thead><tbody>{daily}</tbody></table></section>
