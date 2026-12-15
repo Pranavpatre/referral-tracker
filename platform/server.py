@@ -793,11 +793,10 @@ with you directly; if someone you know isn't here yet, invite them.</p>
 <fieldset><legend>About you</legend>
 <p class="small muted">From your profile: <b>{e(u["name"])}</b> · {e(u["email"])} · {linkedin_link(u["linkedin_url"])} · <a href="/profile">edit</a></p>
 {field("Current title", "current_title", v("current_title", "title"))}
-{field("Current company", "current_company", v("current_company", "company"))}
 {field("Years of experience", "years_exp", v("years_exp"))}
-{field("Location", "location", v("location"))}
+{field("Where you want to work", "location", v("location", "seek_location"))}
 {field("Expected pay", "expected_pay", f.get("expected_pay", ""), hint="Optional")}
-{field("Notice period", "notice_period", f.get("notice_period", ""), hint="Optional")}
+{field("Notice period", "notice_period", v("notice_period"), hint="Optional")}
 </fieldset>
 <fieldset><legend>Application</legend>
 {cv_input}
@@ -893,7 +892,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         """Signed-in home: what needs you on each side, written so the direction can't be misread."""
         refer, seek, sent = sides(u)
         first = e((u["name"] or "").split()[0]) if u["name"] else ""
-        top, panels, footer = "", [], ""
+        top, panels = "", []
         if refer:
             rows = store.q("SELECT * FROM requests WHERE referrer_id = ? AND status IN ('new', 'reviewing', 'waiting') "
                            "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
@@ -940,12 +939,25 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             if not refer:
                 top = ('<form class="search hub-search" method="get" action="/find"><input name="q" placeholder="Search a company or role">'
                        '<button class="btn dark small">Find</button></form>')
-        if refer and not sent:
-            footer = '<p class="hub-foot">Looking for a job yourself? <a href="/find">Find a referrer →</a></p>'
+        # The other side, in the space a one-sided person would otherwise leave empty.
         if not refer:
-            footer = '<p class="hub-foot">Work at a tech company? <a href="/profile?as=referrer">Set up your referrer page →</a></p>'
-        body = (f'<section class="hub"><h1>Hi {first}.</h1>{top}'
-                f'<div class="hub-grid{" one" if len(panels) == 1 else ""}">{"".join(panels)}</div>{footer}</section>'
+            panels.append('<section class="hub-card side"><span class="eyebrow">You can refer too</span><h2>Anyone at any company can refer</h2>'
+                          '<p>Get your own page where people ask you for a referral properly, each ask checked against your '
+                          'company\'s open roles, best fit first.</p>'
+                          '<div class="hub-links"><a class="btn" href="/profile?as=referrer">Set up your referrer page →</a></div></section>')
+        elif not sent:
+            panels.append('<section class="hub-card side"><span class="eyebrow">Get referred</span><h2>Looking for your next job?</h2>'
+                          '<p>Search referrers and posted roles at the companies you want, and ask on their page instead of in a DM.</p>'
+                          '<div class="hub-links"><a class="btn" href="/find">Find a referrer →</a></div></section>')
+        line = []
+        if refer:
+            line.append(f"{new} new {'ask' if new == 1 else 'asks'} waiting for you" if new else "No new asks right now")
+        if seek:
+            line.append(f"{need} of your asks {'needs' if need == 1 else 'need'} more from you" if need else
+                        f"{len(mine)} {'ask' if len(mine) == 1 else 'asks'} sent" if mine else "Find someone to refer you")
+        body = (f'<section class="hub"><div class="hub-hero"><div><h1>Hi {first}.</h1><p>{". ".join(line)}.</p></div>'
+                f'<div class="hub-hero-act">{top}</div></div>'
+                f'<div class="hub-grid{" with-side" if not (refer and sent) else ""}">{"".join(panels)}</div></section>'
                 f'<script src="/assets/kit.js" defer></script>')
         self.send(page("Home", body, u, here="/"))
 
@@ -1654,6 +1666,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         cv_link = '<p class="small"><a href="/profile/resume">Download the resume on your profile</a></p>' if have_cv else ""
         seek_fields = "" if not asker else f"""<fieldset><legend>What you're looking for</legend>
 {field("Role you want next", "seeking", v("seeking"), req=True, hint="e.g. Senior Backend Engineer, payments or infra")}
+{field("Where you want to work", "seek_location", v("seek_location"), hint="Optional. e.g. Bangalore, or Remote (India)")}
+{field("Notice period", "notice_period", v("notice_period"), hint="Optional. e.g. 30 days, or Immediately")}
 <label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}
 {field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url", hint="Optional. e.g. https://github.com/your-name")}
 {field("A short brief", "brief", v("brief"), "textarea", hint="Optional. Two or three lines on what you've done and what you're best at. It starts the note on every ask.")}
@@ -1671,13 +1685,12 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 {field("Name", "name", v("name"), req=True)}
 {field("LinkedIn profile URL", "linkedin_url", v("linkedin_url"), "url", req=True, hint="e.g. https://www.linkedin.com/in/your-name")}
 {field("Title", "title", v("title"), hint="e.g. Senior Software Engineer")}
-{field("Company", "company", v("company") or suggested, req=not asker, attrs='list="known-companies"' if known else "",
-        hint=("People with your email's domain are at: " + ", ".join(known[:5]) + ". Pick yours, or type it.") if len(known) > 1 and not asker else "")}
-{('<datalist id="known-companies">' + "".join(f'<option value="{e(c)}">' for c in known) + '</datalist>') if known else ""}
+{"" if asker else field("Company", "company", v("company") or suggested, req=True, attrs='list="known-companies"' if known else "",
+        hint=("People with your email's domain are at: " + ", ".join(known[:5]) + ". Pick yours, or type it.") if len(known) > 1 else "")}
+{('<datalist id="known-companies">' + "".join(f'<option value="{e(c)}">' for c in known) + '</datalist>') if known and not asker else ""}
 {work_field}
-{field("Team", "team", v("team"))}
 {field("Years of experience", "years_exp", v("years_exp")) if asker else ""}
-{field("Location", "location", v("location"))}
+{"" if asker else field("Location", "location", v("location"))}
 </fieldset>
 {seek_fields}{page_fields}
 <div><button class="btn">{"Make my referral page" if first and not asker else "Create profile" if first else "Save profile"}</button></div></form></section>"""
@@ -1748,18 +1761,19 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 store.run("UPDATE users SET resume_file = ?, resume_name = ? WHERE id = ?", (stored, Path(cv[0]).name[:200], u["id"]))
                 if old and (store.data_dir() / "resumes" / old).exists():
                     (store.data_dir() / "resumes" / old).unlink()
-            store.run("UPDATE users SET seeking = ?, years_exp = ?, portfolio_url = ?, brief = ? WHERE id = ?",
+            store.run("UPDATE users SET seeking = ?, years_exp = ?, portfolio_url = ?, brief = ?, seek_location = ?, notice_period = ? WHERE id = ?",
                       (f["seeking"][:300], f.get("years_exp", "")[:50], f.get("portfolio_url", "")[:500],
-                       f.get("brief", "")[:2000], u["id"]))
+                       f.get("brief", "")[:2000], f.get("seek_location", "")[:120], f.get("notice_period", "")[:60], u["id"]))
         first = not u["profile_done"]
         gives = bool(f.get("company")) and not asker  # a candidate's current company is just part of their profile
         gives = gives or bool(u["gives_referrals"])  # someone who already has a page keeps it
         handle = u["handle"] or (make_handle(li, f["name"], u["id"]) if gives else None)
+        # The candidate form has no referrer fields: keep what's there, so someone who does both doesn't lose their page.
+        keep = (lambda k, n=None: (u[k] or "") if asker else f.get(k, "")[:n] if n else f.get(k, ""))
         store.run("UPDATE users SET name=?, linkedin_url=?, title=?, company=?, location=?, gives_referrals=?, "
-                  "handle=?, team=?, bio=?, refer_for=?, careers_url=?, profile_done=1 WHERE id=?",
-                  (f["name"], li, f.get("title", ""), f.get("company", ""), f.get("location", ""), 1 if gives else 0,
-                   handle, f.get("team", ""), f.get("bio", "")[:2000], f.get("refer_for", "")[:1000],
-                   f.get("careers_url", ""), u["id"]))
+                  "handle=?, team='', bio=?, refer_for=?, careers_url=?, profile_done=1 WHERE id=?",
+                  (f["name"], li, f.get("title", ""), keep("company"), keep("location"), 1 if gives else 0,
+                   handle, keep("bio", 2000), keep("refer_for", 1000), keep("careers_url"), u["id"]))
         if gives and not asker and not we and u["work_email"]:
             store.run("UPDATE users SET work_email = '', work_verified = 0 WHERE id = ?", (u["id"],))
         if gives and not asker and we and we != (u["work_email"] or "").lower():
@@ -1769,7 +1783,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 self.send_work_verify(self.reload_user())
         if gives and not asker:
             self.check_company(u["id"])
-        careers_changed = (f.get("careers_url", "") or "") != (u["careers_url"] or "")
+        careers_changed = not asker and (f.get("careers_url", "") or "") != (u["careers_url"] or "")
         u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
         if first and nxt and not nxt.startswith(("/dashboard", "/referrals")):

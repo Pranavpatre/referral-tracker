@@ -371,3 +371,16 @@ main:has(.home-fold){padding-top:0}
 @media (max-width:860px){header.top.signed{padding:16px 16px}header.top.signed .logo img{height:20px}
   header.top.signed nav{gap:12px;font-size:14px;flex-wrap:nowrap}}
 input.suggested{border-color:var(--vermilion);box-shadow:0 0 0 3px rgba(255,90,54,.15)}
+
+/* signed-in home: vermilion band, full width */
+.hub-hero{background:var(--vermilion);color:var(--carbon);border-radius:10px;padding:34px 38px;display:flex;justify-content:space-between;
+  align-items:center;gap:20px 48px;flex-wrap:wrap;margin:6px 0 22px}
+.hub-hero h1{margin:0 0 6px;color:var(--carbon)}.hub-hero p{margin:0;font-size:19px;font-weight:500}
+.hub-hero-act{flex:1;min-width:300px;max-width:600px}.hub-hero-act:empty{display:none}
+.hub-hero .pagestrip{margin:0;border:0;box-shadow:0 10px 30px rgba(17,17,17,.12)}
+.hub-hero .hub-search{margin:0;max-width:none}.hub-hero .hub-search input{background:var(--surface);border-color:transparent}
+.hub-grid.with-side{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.hub-card.side{background:var(--carbon);color:var(--paper);border:0;align-content:start}
+.hub-card.side .eyebrow{color:var(--vermilion)}.hub-card.side h2{color:var(--paper)}.hub-card.side p{color:#D6D4CC;line-height:1.5}
+.hub-card.give .nums div:first-child{background:var(--blush)}
+@media (max-width:860px){.hub-hero{padding:24px 22px}.hub-grid.with-side{grid-template-columns:1fr}.hub-hero-act{min-width:0}}
