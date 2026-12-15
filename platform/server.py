@@ -645,27 +645,33 @@ class App(BaseHTTPRequestHandler):
         return r
 
     # ---------- public pages ----------
-    WINS = """<section class="wins"><div class="win"><h3>Candidates get seen.</h3>
-<p>One page for your resume, note, expected pay and the job link, checked against the real opening. If you fit, you're at the top.</p></div>
-<div class="win"><h3>Referrers refer the best.</h3><p>Every ask is scored against your open roles, with strengths and gaps written out,
-so you refer with confidence and earn the bonus.</p></div>
-<div class="win"><h3>Companies hire better.</h3><p>Referrals matched to the role's must-haves and vouched for by employees who know the work.</p></div></section>"""
+    WINS = """<section class="wins"><div class="win"><span class="eyebrow">For candidates</span><h3>Get seen, not buried.</h3>
+<ul><li>Ask on one page: resume, note, expected pay, job link</li><li>Checked against the real opening</li>
+<li>If you fit, you're at the top of the list</li></ul></div>
+<div class="win"><span class="eyebrow">For referrers</span><h3>Refer the best. Get paid for it.</h3>
+<ul><li>Every ask scored against your open roles</li><li>Strengths and gaps written out</li>
+<li>Refer with confidence and earn the bonus</li></ul></div>
+<div class="win"><span class="eyebrow">For companies</span><h3>Better hires through referrals.</h3>
+<ul><li>Referrals matched to the role's must-haves</li><li>Vouched for by employees who know them</li>
+<li>Candidates who can do the job</li></ul></div></section>"""
 
     def home(self):
         u = self.user()
         if u and u["profile_done"]:
             return self.home_summary(u)
-        body = f"""<section class="intro"><h1>Referral asks pile up.<br>The right ones get lost.</h1>
-<p class="lead">Referral requests land in LinkedIn DMs and email, and most are never opened. RefSort puts every ask in one list,
-checked against the company's real open roles and sorted by fit.</p>
-<div class="ctas"><a class="btn" href="/refer">I want to refer</a><a class="btn ghost" href="/get-referred">I want to get referred</a></div></section>
-<section class="choose"><a class="side refer" href="/refer"><figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure>
-<div class="txt"><h2>Refer</h2><p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
-<span class="go">Start referring</span></div></a>
-<a class="side seek" href="/get-referred"><figure><img src="/assets/corridor.jpg" alt="Two colleagues walking down an office corridor" style="object-position:70% 50%"></figure>
-<div class="txt"><h2>Get referred</h2><p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
-<span class="go">Find a referrer</span></div></a></section>
-{self.WINS}"""
+        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
+<h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
+<p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
+on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
+<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
+<li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
+<section class="choose"><a class="side refer" href="/refer"><span class="eyebrow">I work at a company</span><h2>Refer</h2>
+<p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
+<span class="go">Start referring →</span></a>
+<a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
+<p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
+<span class="go">Get referred →</span></a></section></div>
+{self.WINS}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
     def refer_page(self):
