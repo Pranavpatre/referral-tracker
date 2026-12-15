@@ -17,3 +17,13 @@ document.querySelectorAll("button[data-copy]").forEach(function (b) {
     }
   });
 });
+
+// Requests: remember which groups are open, since the page reloads itself while fits are being checked.
+document.querySelectorAll("details[data-keep]").forEach(function (d) {
+  var key = "open:" + d.getAttribute("data-keep");
+  try {
+    var was = sessionStorage.getItem(key);
+    if (was !== null) d.open = was === "1";
+    d.addEventListener("toggle", function () { sessionStorage.setItem(key, d.open ? "1" : "0"); });
+  } catch (err) {}
+});
