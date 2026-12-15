@@ -1,10 +1,11 @@
 """Find a company's careers board from what a referrer told us: the company name and their work email's domain.
 
-0. With FIRECRAWL_API_KEY set: a Firecrawl web search for the company's careers page. A job-board link among the
-   results, or on the pages found, wins; otherwise the company's own careers page is offered as it is.
 1. The company's own site (https://<domain>/careers, /jobs, the home page, careers.<domain>): look for a link to
    one of the five job boards RefSort reads.
 2. If none, try the company's name as the board's slug on each of the five boards' public APIs.
+3. Only if both find nothing, and FIRECRAWL_API_KEY is set: a Firecrawl web search for the company's careers page.
+   A job-board link among the results, or on the pages found, wins; otherwise the company's own careers page is
+   offered as it is.
 
 A board counts only if it lists at least one open role. A guess from the name alone is accepted only when the slug
 is the whole company name (scaleai, scale-ai), or, for Greenhouse, when the board's own name matches the company.
@@ -200,32 +201,32 @@ def _via_search(company, domain):
     return None
 
 
-def find(company, email=""):
-    """(board_url, ats, open_roles, how) for the company's careers board, or None.
-
-    how: "search" (Firecrawl found the board), "site" (the company's own site links to it), "name" (found by name), or
-    "page" (a careers page that isn't a board RefSort reads; ats is None and open_roles 0)."""
-    domain = "" if store.personal_email(email) else store.base_domain(store.email_domain(email))
-    page = None
-    if company:
-        hit = _via_search(company, domain)
-        if hit and hit[1]:
-            return hit
-        page = hit
+def _free(company, domain):
+    """The free checks: links on the company's own site, then the company's name on the five boards."""
     if domain:
         for ats, slug in _from_site(domain):
             n, _ = _count(ats, slug)
             if n:
                 return BOARD_URL[ats].format(slug), ats, n, "site"
     if not company:
-        return page
+        return None
     whole, loose = _slugs(company, domain)
     tries = [(ats, s, True) for s in whole for ats in APIS] + [(ats, s, False) for s in loose for ats in APIS]
     if not tries:
-        return page
+        return None
     with ThreadPoolExecutor(10) as ex:
         results = list(ex.map(lambda t: _count(t[0], t[1]), tries))
     for (ats, slug, is_whole), (n, name) in zip(tries, results):
         if n and (is_whole or (name and _same(name, company))):
             return BOARD_URL[ats].format(slug), ats, n, "name"
-    return page
+    return None
+
+
+def find(company, email=""):
+    """(board_url, ats, open_roles, how) for the company's careers board, or None.
+
+    The free checks run first; the Firecrawl search (which costs credits) only when they find nothing.
+    how: "site" (the company's own site links to it), "name" (found by name), "search" (Firecrawl found the board),
+    or "page" (a careers page that isn't a board RefSort reads; ats is None and open_roles 0)."""
+    domain = "" if store.personal_email(email) else store.base_domain(store.email_domain(email))
+    return _free(company, domain) or (_via_search(company, domain) if company else None)
