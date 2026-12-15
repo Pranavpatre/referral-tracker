@@ -144,7 +144,12 @@ def sides(u):
     return refer, sent or not refer, sent
 
 
-def page(title, body, user=None, refresh=None, here="", bar=True):
+SITE_DESC = ("Ask for a job referral on the referrer's own RefSort page, not in their LinkedIn DMs. Referrers see every ask "
+             "checked against their company's open roles, best fit first.")
+
+
+def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, index=False):
+    """index=True: a public page search engines may list, with a description and canonical link. Others are noindex."""
     def a(href, text):
         return f'<a href="{href}"{" class=here" if href == here else ""}>{text}</a>'
     if user:
@@ -162,6 +167,16 @@ def page(title, body, user=None, refresh=None, here="", bar=True):
         nav = (a("/refer", "Refer") + a("/get-referred", "Get referred") + a("/broadcasts", "Broadcasts") + '<a href="/login">Log in</a>'
                '<a class="btn small" href="/signup">Sign up</a>')
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
+    d = e(desc or SITE_DESC)
+    meta += f'<meta name="description" content="{d}">'
+    if index and not user:
+        url = PUBLIC_URL + (here or "/")
+        meta += (f'<link rel="canonical" href="{e(url)}"><meta property="og:type" content="website">'
+                 f'<meta property="og:site_name" content="RefSort"><meta property="og:title" content="{e(title)}">'
+                 f'<meta property="og:description" content="{d}"><meta property="og:url" content="{e(url)}">'
+                 '<meta name="twitter:card" content="summary">')
+    elif not index:
+        meta += '<meta name="robots" content="noindex">'
     if bar and user and not user["email_verified"]:
         nav_note = (f'<div class="verify-bar">Confirm your email: we sent a link to <b>{e(user["email"])}</b>. '
                     f'Until then you can\'t send asks, and your page stays hidden. '
@@ -198,6 +213,28 @@ def screen_of(path):
 
 def is_admin(u):
     return bool(u and u["email_verified"] and u["email"].lower() in ADMIN_EMAILS)
+
+
+PRIVATE_PATHS = ("/account", "/profile", "/referrals", "/dashboard", "/messages", "/me/", "/admin", "/find", "/import",
+                 "/gmail", "/login", "/signup", "/forgot", "/reset", "/verify", "/check-email", "/auth")
+
+
+def robots_txt(base):
+    return ("User-agent: *\n" + "".join(f"Disallow: {p}\n" for p in PRIVATE_PATHS)
+            + "Disallow: /@*/ask\nDisallow: /@*/thanks\n" + f"\nSitemap: {base}/sitemap.xml\n")
+
+
+def sitemap_xml(base):
+    """The public pages, and every referrer page that is live and taking requests."""
+    pages = [("/", None), ("/refer", None), ("/get-referred", None), ("/broadcasts", None), ("/privacy", None), ("/terms", None)]
+    for u in store.q("SELECT handle FROM users WHERE gives_referrals = 1 AND email_verified = 1 AND accepting = 1 "
+                     "AND handle != '' ORDER BY id"):
+        pages.append((f"/@{u['handle']}", None))
+    items = "".join(f"<url><loc>{e(base + p)}</loc>"
+                    + (f"<lastmod>{time.strftime('%Y-%m-%d', time.gmtime(ts))}</lastmod>" if ts else "") + "</url>"
+                    for p, ts in pages)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + items + "</urlset>\n")
 
 
 def page_live(u):
@@ -456,6 +493,10 @@ class App(BaseHTTPRequestHandler):
                 return self.admin_page()
             if path in ("/privacy", "/terms"):
                 return self.legal(path[1:])
+            if path == "/robots.txt":
+                return self.send(robots_txt(self.base_url()), 200, "text/plain; charset=utf-8")
+            if path == "/sitemap.xml":
+                return self.send(sitemap_xml(self.base_url()), 200, "application/xml; charset=utf-8")
             if path == "/admin/insights":
                 return self.insights_page()
             if path == "/admin/heatmap":
@@ -631,7 +672,7 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
 <p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
 <span class="go">Get referred →</span></a></section></div>
 {self.WINS}"""
-        self.send(page("Referrals that work for everyone", body, u, here="/"))
+        self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
     def refer_page(self):
         u = self.user()
@@ -654,7 +695,8 @@ Asks already in your LinkedIn DMs come in too.</p></div>
 <div><b>02</b><h3>Every ask is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
 <div><b>03</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
 and you get the bonus.</p></div></section>"""
-        self.send(page("Refer the right people", body, u, here="/refer"))
+        self.send(page("Refer the right people", body, u, here="/refer", index=True,
+                       desc="Get your own referral page. Candidates ask you there with resume, note and job link, and RefSort sorts them against your company's open roles."))
 
     def seek_page(self):
         u = self.user()
@@ -697,7 +739,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
 <form class="search" method="get" action="/get-referred#people"><input name="q" value="{e(q)}" placeholder="Company, name or team">
 <button class="btn dark small">Search</button></form>
 <div class="people">{cards}</div></section>"""
-        self.send(page("Get referred", body, u, here="/get-referred"))
+        self.send(page("Get referred", body, u, here="/get-referred", index=True,
+                       desc="Find employees taking referral requests and ask them properly, with your resume and the job link, on their RefSort page."))
 
     def public_page(self, handle):
         r = self.referrer(handle)
@@ -763,7 +806,9 @@ with you directly; if someone you know isn't here yet, invite them.</p>
 <section><div class="roles-head"><div><span class="eyebrow">Open roles · {total}</span><h2>Roles at {e(r["company"] or "the company")}</h2></div>
 <form class="search">{'<input type="hidden" name="all" value="1">' if show_all else ""}<input name="q" value="{e(qy)}" placeholder="Search roles, teams, places"><button class="btn dark small">Search</button></form></div>
 {fit_note}{role_html}{self.company_box(r)}</section></div>"""
-        self.send(page(r["name"], body, me, here=f"/@{handle}"))
+        at = " at ".join(x for x in (r["title"] or "", r["company"] or "") if x)
+        self.send(page(r["name"], body, me, here=f"/@{handle}", index=True,
+                       desc=f"Ask {r['name']}{', ' + at + ',' if at else ''} for a referral on RefSort. See open roles and ask with your resume and the job link."))
 
     def company_box(self, r):
         """What it's like to work there: the referrer's own words, and links to read reviews elsewhere."""
@@ -1366,7 +1411,8 @@ note reach them checked against the role, not lost in their LinkedIn inbox.</p>
 <form class="search" method="get" action="/broadcasts"><input name="q" value="{e(q)}" placeholder="Role, company or location">
 <button class="btn dark small">Search</button></form>
 <div class="bcasts">{cards}</div></section>"""
-        self.send(page("Broadcasts", body, u, here="/broadcasts"))
+        self.send(page("Broadcasts", body, u, here="/broadcasts", index=True,
+                       desc="Roles employees on RefSort can refer you for right now. Ask them on their page."))
 
     # ---------- privacy policy and terms ----------
     def legal(self, kind):
@@ -1457,7 +1503,8 @@ misstates who someone works for.</p>
 indirect losses, or for decisions referrers, candidates or companies make.</p>
 <h2>Changes and contact</h2>
 <p>If these terms change in a way that matters, we'll email account holders first. Questions: {contact}.</p>"""
-        self.send(page(title, f'<section class="card legal"><span class="eyebrow">RefSort</span><h1>{title}</h1>{body}</section>', self.user()))
+        self.send(page(title, f'<section class="card legal"><span class="eyebrow">RefSort</span><h1>{title}</h1>{body}</section>', self.user(),
+                       here=f"/{kind}", index=True))
 
     # ---------- email confirmation and password reset ----------
     def send_verify(self, u):
