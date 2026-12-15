@@ -670,12 +670,12 @@ class App(BaseHTTPRequestHandler):
 on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
 <ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
 <li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
-<section class="choose"><a class="side refer" href="/refer"><span class="eyebrow">I work at a company</span><h2>Refer</h2>
+<section class="choose"><a class="side refer" href="/refer"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I work at a company</span><h2>Refer</h2>
 <p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
-<span class="go">Start referring →</span></a>
-<a class="side seek" href="/get-referred"><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
+<span class="go">Start referring <span class="arr">→</span></span></a>
+<a class="side seek" href="/get-referred"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
 <p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
-<span class="go">Get referred →</span></a></section></div>
+<span class="go">Get referred <span class="arr">→</span></span></a></section></div>
 {self.WINS}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 

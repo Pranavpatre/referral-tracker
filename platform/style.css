@@ -446,6 +446,31 @@ main:has(.landing){max-width:1120px;padding-top:0}
 @media (max-width:860px){.home-fold{min-height:0;padding-top:20px;gap:18px}.choose-hero h1{font-size:30px}.wins,.landing .choose{grid-template-columns:1fr}
   .landing .choose{gap:12px}.landing .side{min-height:0;padding:18px 20px;gap:6px}.landing .side h2{font-size:32px}.landing .side p{font-size:15px}}
 
+/* hovering a side: the card lifts, the arrow moves on, and three little asks sort themselves by fit
+   (Refer: shuffled to longest first; Get referred: yours goes from the bottom to the top) */
+.landing .side{position:relative;overflow:visible}
+.landing .arr{display:inline-block}
+.landing .sort{position:absolute;right:30px;top:30px;width:60px;height:36px;opacity:0;pointer-events:none}
+.landing .sort i{position:absolute;right:0;top:0;height:8px;border-radius:2px;background:#16181B}
+.landing .sort i:nth-child(1){width:60px;transform:translateY(28px)}
+.landing .sort i:nth-child(2){width:42px}
+.landing .sort i:nth-child(3){width:26px;transform:translateY(14px)}
+.landing .seek .sort i{background:#6B6E74}.landing .seek .sort i:nth-child(1){background:var(--vermilion)}
+@media (hover:hover) and (prefers-reduced-motion:no-preference){
+  .landing .side{transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
+  .landing .side::after{content:"";position:absolute;inset:100% 0 -6px}
+  .landing .arr{transition:transform .35s var(--ease)}
+  .landing .sort{transition:opacity .2s}.landing .sort i{transition:transform .5s var(--ease)}
+  .landing .side:is(:hover,:focus-visible){transform:translateY(-4px);box-shadow:0 4px 8px #16181b14,0 38px 64px -30px #16181b80}
+  .landing .side:is(:hover,:focus-visible) .arr{transform:translateX(6px)}
+  .landing .side:is(:hover,:focus-visible) .sort{opacity:1}
+  .landing .side:is(:hover,:focus-visible) .sort i{transition-delay:.12s}
+  .landing .side:is(:hover,:focus-visible) .sort i:nth-child(1){transform:none}
+  .landing .side:is(:hover,:focus-visible) .sort i:nth-child(2){transform:translateY(14px);transition-delay:.17s}
+  .landing .side:is(:hover,:focus-visible) .sort i:nth-child(3){transform:translateY(28px);transition-delay:.22s}
+  .landing .side:active{transform:translateY(-1px) scale(.99);transition-duration:.12s}
+}
+
 /* requests: stages across the top, then groups that open and close */
 .stagebar{display:flex;justify-content:space-between;align-items:center;gap:12px 20px;flex-wrap:wrap;margin:22px 0 16px}
 .stagebar .pills,.stagebar .subtabs{margin:0}.pill i{font-style:normal;opacity:.6;margin-left:3px;font-variant-numeric:tabular-nums}
