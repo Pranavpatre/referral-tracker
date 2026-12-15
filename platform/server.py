@@ -1101,8 +1101,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         hidden = f'<input type="hidden" name="next" value="{e(nxt)}">' if nxt else ""
         q = "?next=" + urllib.parse.quote(nxt) if nxt else ""
         if kind == "signup":
-            fields = (field("Your name", "name", f.get("name", ""), req=True) +
-                      field("Email", "email", f.get("email", ""), "email", req=True) +
+            # no name here: the profile step right after asks for it
+            fields = (field("Email", "email", f.get("email", ""), "email", req=True) +
                       field("Password", "password", "", "password", req=True, attrs='minlength="8"', hint="At least 8 characters."))
             title, button = "Sign up", "Sign up"
             other = f'<span class="muted">Have an account?</span> <a href="/login{q}">Log in</a>'
@@ -1140,12 +1140,12 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 return self.auth_page("signup", "Too many sign-ups from this network. Try again in an hour.", f)
             if len(f.get("password", "")) < 8:
                 return self.auth_page("signup", "Password must be at least 8 characters.", f)
-            if not f.get("name") or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
-                return self.auth_page("signup", "Please enter your name and a valid email.", f)
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+                return self.auth_page("signup", "Please enter a valid email.", f)
             if store.q("SELECT 1 FROM users WHERE email = ?", (email,), one=True):
                 return self.auth_page("signup", "That email already has an account. Log in instead.", f)
-            store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified, signup_next) VALUES (?,?,?,?,0,?)",
-                      (email, store.hash_pw(f["password"]), f["name"][:200], time.time(), nxt))
+            store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified, signup_next) VALUES (?,?,'',?,0,?)",
+                      (email, store.hash_pw(f["password"]), time.time(), nxt))
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
             self.send_verify(r)
         token = store.new_session(r["id"])
@@ -1213,7 +1213,8 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 store.run("UPDATE users SET pw_hash = ?, has_password = 0 WHERE id = ?", (store.hash_pw(secrets.token_urlsafe(32)), r["id"]))
                 store.end_all_sessions(r["id"])
             if r:
-                store.run(f"UPDATE users SET {col} = ?, email_verified = 1 WHERE id = ?", (sub, r["id"]))
+                store.run(f"UPDATE users SET {col} = ?, email_verified = 1, name = CASE WHEN name = '' THEN ? ELSE name END WHERE id = ?",
+                          (sub, (name or "")[:200], r["id"]))
             else:
                 if limited("signup-ip", self.client_ip(), 5, 3600):
                     return self.auth_page("signup", "Too many sign-ups from this network. Try again in an hour.")
@@ -1524,7 +1525,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
     def send_verify(self, u):
         link = f'{self.base_url()}/verify?t={store.new_token(u["id"], "verify", 48)}'
         mailer.send(u["email"], "Confirm your email for RefSort",
-                    f'Hi {u["name"]},\n\nConfirm your email to start using RefSort:\n{link}\n\n'
+                    f'Hi {first_name(u["name"])},\n\nConfirm your email to start using RefSort:\n{link}\n\n'
                     "The link works for 48 hours. If you didn't sign up, ignore this email.\n")
 
     def verify(self):
@@ -1687,7 +1688,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if u:
             link = f'{self.base_url()}/reset?t={store.new_token(u["id"], "reset", 1)}'
             mailer.send(u["email"], "Reset your RefSort password",
-                        f'Hi {u["name"]},\n\nChoose a new password here:\n{link}\n\n'
+                        f'Hi {first_name(u["name"])},\n\nChoose a new password here:\n{link}\n\n'
                         "The link works for one hour. If you didn't ask for this, ignore this email; your password stays the same.\n")
         # Same answer either way, so this form can't be used to find out who has an account.
         self.forgot_page(msg="If that email has an account, a reset link is on its way. It works for one hour.")
