@@ -1113,7 +1113,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             other = (f'<span class="muted">New here?</span> <a href="/signup{q}">Sign up</a>'
                      f' <span class="muted">·</span> <a href="/forgot">Forgot your password?</a>')
             intro = ""
-        side = ("Make your referral page." if kind == "signup" else "Your asks, sorted.")
+        side = ("Make your referral page." if kind == "signup" else "Referrals, best fit first.")
         google = ((f'<a class="btn google" href="/auth/google{q}">{GOOGLE_LOGO}Continue with Google</a>' if google_signin() else "")
                   + (f'<a class="btn google" href="/auth/linkedin{q}">{LINKEDIN_LOGO}Continue with LinkedIn</a>' if linkedin_signin() else ""))
         google += '<div class="or"><span>or</span></div>' if google else ""
