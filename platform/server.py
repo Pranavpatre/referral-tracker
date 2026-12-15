@@ -62,10 +62,10 @@ INDIA_CITIES = ("Bengaluru", "Mumbai", "Delhi", "Gurugram", "Noida", "Hyderabad"
 
 
 def seek_where(u):
-    """How a candidate's preference reads on an ask: "Remote", "Hybrid", "Onsite · Pune"."""
+    """How a candidate's preference reads on an ask: "Remote", "Hybrid · Pune", "Onsite · Pune"."""
     mode = WORK_MODES.get(u["work_mode"] or "", "")
     city = u["seek_location"] or ""
-    return " · ".join(x for x in (mode, city if (u["work_mode"] or "") == "onsite" else "") if x) or city
+    return " · ".join(x for x in (mode, city if (u["work_mode"] or "") in ("onsite", "hybrid") else "") if x) or city
 STATUSES = ["new", "reviewing", "waiting", "referred", "declined"]
 REFERRER_STATUS = {"new": "New", "reviewing": "Reviewing", "waiting": "Waiting on candidate",
                    "referred": "Referred", "declined": "Declined"}
@@ -1779,7 +1779,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                     (store.data_dir() / "resumes" / old).unlink()
             store.run("UPDATE users SET seeking = ?, years_exp = ?, portfolio_url = ?, brief = ?, seek_location = ?, notice_period = ? WHERE id = ?",
                       (f["seeking"][:300], f.get("years_exp", "")[:50], f.get("portfolio_url", "")[:500],
-                       f.get("brief", "")[:2000], f.get("seek_location", "")[:120] if f.get("work_mode") == "onsite" else "",
+                       f.get("brief", "")[:2000], f.get("seek_location", "")[:120] if f.get("work_mode") in ("onsite", "hybrid") else "",
                        f.get("notice_period", "")[:60], u["id"]))
             store.run("UPDATE users SET work_mode = ? WHERE id = ?", (f.get("work_mode") if f.get("work_mode") in WORK_MODES else "", u["id"]))
         first = not u["profile_done"]
