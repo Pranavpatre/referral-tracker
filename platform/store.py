@@ -177,7 +177,8 @@ def db():
                                  # Subject line or conversation title of an ask imported from LinkedIn or Gmail.
                                  ("requests", "subject", "TEXT DEFAULT ''"),
                                  # What a candidate is looking for: where they want to work, and their notice period.
-                                 ("users", "seek_location", "TEXT DEFAULT ''"), ("users", "notice_period", "TEXT DEFAULT ''")):
+                                 ("users", "seek_location", "TEXT DEFAULT ''"), ("users", "notice_period", "TEXT DEFAULT ''"),
+                                 ("users", "work_mode", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()

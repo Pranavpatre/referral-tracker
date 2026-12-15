@@ -53,6 +53,19 @@ ADMIN_EMAILS = {x.strip().lower() for x in os.environ.get("ADMIN_EMAILS", "").sp
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_EXPORT = 200 * 1024 * 1024  # LinkedIn export zip
 SOURCES = {"linkedin": "LinkedIn", "gmail": "Gmail"}
+WORK_MODES = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "Onsite"}
+# Offered in the city box; anyone can still type another city.
+INDIA_CITIES = ("Bengaluru", "Mumbai", "Delhi", "Gurugram", "Noida", "Hyderabad", "Pune", "Chennai", "Kolkata", "Ahmedabad",
+                "Jaipur", "Chandigarh", "Kochi", "Thiruvananthapuram", "Coimbatore", "Indore", "Bhubaneswar", "Lucknow",
+                "Nagpur", "Vadodara", "Surat", "Visakhapatnam", "Mysuru", "Mangaluru", "Goa", "Bhopal", "Dehradun",
+                "Vijayawada", "Madurai", "Ranchi", "Patna", "Guwahati", "Nashik", "Rajkot", "Kanpur")
+
+
+def seek_where(u):
+    """How a candidate's preference reads on an ask: "Remote", "Hybrid", "Onsite · Pune"."""
+    mode = WORK_MODES.get(u["work_mode"] or "", "")
+    city = u["seek_location"] or ""
+    return " · ".join(x for x in (mode, city if (u["work_mode"] or "") == "onsite" else "") if x) or city
 STATUSES = ["new", "reviewing", "waiting", "referred", "declined"]
 REFERRER_STATUS = {"new": "New", "reviewing": "Reviewing", "waiting": "Waiting on candidate",
                    "referred": "Referred", "declined": "Declined"}
@@ -113,7 +126,7 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
     for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
                         ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"), ("corridor.jpg", "image/jpeg"),
-                        ("kit.js", "text/javascript; charset=utf-8"), ("careers.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
+                        ("kit.js", "text/javascript; charset=utf-8"), ("careers.js", "text/javascript; charset=utf-8"), ("profile.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
                         ("heat.js", "text/javascript; charset=utf-8")]
 }
 
@@ -794,7 +807,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
 <p class="small muted">From your profile: <b>{e(u["name"])}</b> · {e(u["email"])} · {linkedin_link(u["linkedin_url"])} · <a href="/profile">edit</a></p>
 {field("Current title", "current_title", v("current_title", "title"))}
 {field("Years of experience", "years_exp", v("years_exp"))}
-{field("Where you want to work", "location", v("location", "seek_location"))}
+{field("Where you want to work", "location", f.get("location", seek_where(u)), hint="e.g. Remote, Hybrid, or Onsite · Pune")}
 {field("Expected pay", "expected_pay", f.get("expected_pay", ""), hint="Optional")}
 {field("Notice period", "notice_period", v("notice_period"), hint="Optional")}
 </fieldset>
@@ -1666,7 +1679,10 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         cv_link = '<p class="small"><a href="/profile/resume">Download the resume on your profile</a></p>' if have_cv else ""
         seek_fields = "" if not asker else f"""<fieldset><legend>What you're looking for</legend>
 {field("Role you want next", "seeking", v("seeking"), req=True, hint="e.g. Senior Backend Engineer, payments or infra")}
-{field("Where you want to work", "seek_location", v("seek_location"), hint="Optional. e.g. Bangalore, or Remote (India)")}
+<label>How you want to work<select name="work_mode" id="work_mode"><option value="">No preference</option>{"".join(
+    f'<option value="{k}"{" selected" if v("work_mode") == k else ""}>{l}</option>' for k, l in WORK_MODES.items())}</select></label>
+<div id="seek_city">{field("City", "seek_location", v("seek_location"), attrs='list="india-cities" autocomplete="off"',
+    hint="Pick a city, or type any other.")}<datalist id="india-cities">{"".join(f'<option value="{c}">' for c in INDIA_CITIES)}</datalist></div>
 {field("Notice period", "notice_period", v("notice_period"), hint="Optional. e.g. 30 days, or Immediately")}
 <label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}
 {field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url", hint="Optional. e.g. https://github.com/your-name")}
@@ -1716,7 +1732,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                  + (field("Type your password to confirm", "password", "", "password", req=True) if u["has_password"] else
                     field("Type your email to confirm", "confirm_email", "", "email", req=True, hint=u["email"]))
                  + '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
-        body += '<script src="/assets/careers.js" defer></script>'
+        body += '<script src="/assets/careers.js" defer></script><script src="/assets/profile.js" defer></script>'
         self.send(page("Account", body, u, here="/account"), 400 if err else 200)
 
     def profile_submit(self, f, files=None):
@@ -1763,7 +1779,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                     (store.data_dir() / "resumes" / old).unlink()
             store.run("UPDATE users SET seeking = ?, years_exp = ?, portfolio_url = ?, brief = ?, seek_location = ?, notice_period = ? WHERE id = ?",
                       (f["seeking"][:300], f.get("years_exp", "")[:50], f.get("portfolio_url", "")[:500],
-                       f.get("brief", "")[:2000], f.get("seek_location", "")[:120], f.get("notice_period", "")[:60], u["id"]))
+                       f.get("brief", "")[:2000], f.get("seek_location", "")[:120] if f.get("work_mode") == "onsite" else "",
+                       f.get("notice_period", "")[:60], u["id"]))
+            store.run("UPDATE users SET work_mode = ? WHERE id = ?", (f.get("work_mode") if f.get("work_mode") in WORK_MODES else "", u["id"]))
         first = not u["profile_done"]
         gives = bool(f.get("company")) and not asker  # a candidate's current company is just part of their profile
         gives = gives or bool(u["gives_referrals"])  # someone who already has a page keeps it

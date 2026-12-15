@@ -384,3 +384,4 @@ input.suggested{border-color:var(--vermilion);box-shadow:0 0 0 3px rgba(255,90,5
 .hub-card.side .eyebrow{color:var(--vermilion)}.hub-card.side h2{color:var(--paper)}.hub-card.side p{color:#D6D4CC;line-height:1.5}
 .hub-card.give .nums div:first-child{background:var(--blush)}
 @media (max-width:860px){.hub-hero{padding:24px 22px}.hub-grid.with-side{grid-template-columns:1fr}.hub-hero-act{min-width:0}}
+[hidden]{display:none!important}
