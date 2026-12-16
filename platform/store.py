@@ -198,6 +198,9 @@ def db():
                                  # What a candidate is looking for: where they want to work, and their notice period.
                                  ("users", "seek_location", "TEXT DEFAULT ''"), ("users", "notice_period", "TEXT DEFAULT ''"),
                                  ("users", "work_mode", "TEXT DEFAULT ''"),
+                                 # The named link (?via=...) a visitor opened, and what brought each new account.
+                                 ("events", "link", "TEXT DEFAULT ''"), ("users", "signup_link", "TEXT DEFAULT ''"),
+                                 ("users", "signup_source", "TEXT DEFAULT ''"),
                                  # Chat: whether candidates may message a referrer, and when the unread-message email last went.
                                  ("users", "questions_on", "INTEGER DEFAULT 1"), ("users", "digest_at", "REAL DEFAULT 0"),
                                  # The referrer's own words on what it's like to work at their company, shown on their page.
@@ -395,9 +398,9 @@ def visitor_id(ip, agent):
     return hashlib.sha256(f"{salt}|{ip}|{agent}".encode()).hexdigest()[:16]
 
 
-def log_event(visitor, user_id, kind, screen, obj="", x=None, y=None, device="", source=""):
-    run("INSERT INTO events (t, visitor, user_id, kind, screen, obj, x, y, device, source) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (time.time(), visitor, user_id, kind, screen[:80], (obj or "")[:80], x, y, device, (source or "")[:80]))
+def log_event(visitor, user_id, kind, screen, obj="", x=None, y=None, device="", source="", link=""):
+    run("INSERT INTO events (t, visitor, user_id, kind, screen, obj, x, y, device, source, link) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (time.time(), visitor, user_id, kind, screen[:80], (obj or "")[:80], x, y, device, (source or "")[:80], link))
 
 
 def prune_events(days=90):
