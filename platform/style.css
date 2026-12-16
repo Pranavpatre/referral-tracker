@@ -496,3 +496,24 @@ main:has(.landing){max-width:1120px;padding-top:0}
 @media (max-width:620px){.group>summary,.req,.rest>summary{padding-left:16px;padding-right:16px}.req{gap:12px}
   .stagebar .pills{flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:none}.stagebar .pill{white-space:nowrap}}
 .search+.subtabs{margin-top:16px}
+
+/* an example ask, on the homepage and the page for referrers */
+.demo{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:48px;align-items:center;margin:24px 0 64px}
+.demo-text h2{font-size:clamp(28px,3.4vw,42px);letter-spacing:-.035em;line-height:1.06;margin:0 0 14px}.demo-text p{font-size:17px;color:#3A3C40;margin:0}
+.demo-card{background:#fff;color:var(--carbon);border-radius:var(--r-md);padding:26px 28px;box-shadow:0 2px 4px #16181b14,0 30px 60px -34px #16181b66}
+.demo-tag{font-size:13px;color:var(--muted);margin:0 0 16px}
+.demo-head{display:flex;justify-content:space-between;gap:20px;align-items:flex-end}.demo-head h3{font-size:26px;letter-spacing:-.025em;margin:10px 0 2px}
+.demo-head p{margin:0;color:var(--muted);font-size:15px}
+.demo-score{font-size:64px;font-weight:600;letter-spacing:-.05em;line-height:.85;text-align:right;color:var(--vermilion);flex:none;font-variant-numeric:tabular-nums}
+.demo-score small{display:block;font-size:13px;font-weight:500;letter-spacing:0;color:var(--muted);margin-top:10px;line-height:1.2}
+.demo-card .meter{margin:20px 0}.demo-cols{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.demo-cols h4{margin:0 0 8px;font-size:15px}.demo-cols ul{margin:0;padding-left:18px;font-size:15px;line-height:1.45;display:grid;gap:6px}
+.demo-next{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line);font-size:15px}.demo-next b{margin-right:6px}
+@media (max-width:860px){.demo{grid-template-columns:1fr;gap:22px;margin:8px 0 40px}.demo-card{padding:20px}}
+@media (max-width:480px){.demo-cols{grid-template-columns:1fr;gap:16px}.demo-score{font-size:52px}}
+.link-maker{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:14px 0}.link-maker label{flex:1;min-width:190px;margin:0}.link-maker .btn{min-height:44px}
+#links .copy{margin:0 0 16px;align-items:center}#links .copy input{background:var(--surface)}
+
+/* the "Taking referral requests" switch in Home's colour band */
+.hub-hero .toggle-form{margin-top:16px}.hub-hero .toggle{color:#fff}.hub-hero .toggle b{color:#fff}
+.hub-hero .toggle .knob{background:rgba(0,0,0,.28)}.hub-hero .toggle.on .knob{background:#34C759}

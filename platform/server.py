@@ -300,6 +300,11 @@ def notify_toggle(u, back):
             f'<span class="knob"></span>Email me about new asks <b>{"On" if on else "Off"}</b></button></form>')
 
 
+def clean_tag(v):
+    """A shared link's name, safe in a URL: lower case letters, digits and dashes."""
+    return re.sub(r"[^a-z0-9]+", "-", (v or "").lower()).strip("-")[:40].strip("-")
+
+
 def first_name(name):
     return (name or "").split()[0] if (name or "").split() else "there"
 
@@ -345,6 +350,21 @@ class App(BaseHTTPRequestHandler):
         """An admin's heatmap preview: this page may sit in a frame on /admin/heatmap and isn't counted."""
         return "heatmap_frame=1" in (urllib.parse.urlsplit(self.path).query or "") and is_admin(self.user())
 
+    def link_tag(self):
+        """The name on a link we shared, e.g. refsort.com/refer?via=linkedin-post-1 (utm_campaign works too)."""
+        qy = self.query()
+        return clean_tag(qy.get("via") or qy.get("utm_campaign"))
+
+    def note_source(self, email):
+        """Remember what brought a new account: the first shared link this visitor opened today, else the first other site."""
+        try:
+            seen = store.q("SELECT link, source FROM events WHERE visitor = ? AND kind = 'view' AND (link != '' OR source != '') ORDER BY t",
+                           (store.visitor_id(self.client_ip(), self.headers.get("User-Agent", "")),))
+            store.run("UPDATE users SET signup_link = ?, signup_source = ? WHERE email = ?",
+                      (next((x["link"] for x in seen if x["link"]), ""), next((x["source"] for x in seen if x["source"]), ""), email))
+        except Exception:
+            pass  # counting must never break a sign-up
+
     def count_view(self, body):
         """Count a page view and tag the page with its screen name, for the click recorder. Admins and bots aren't counted."""
         if self.command != "GET" or not isinstance(body, str) or self.framed():
@@ -359,7 +379,7 @@ class App(BaseHTTPRequestHandler):
         source = "" if not ref or ref == own or ref.endswith("." + own) or ref in ("127.0.0.1", "localhost") else ref.removeprefix("www.")
         try:
             store.log_event(store.visitor_id(self.client_ip(), agent), u["id"] if u else None, "view", screen, handle,
-                            device="mobile" if re.search(r"Mobi|Android|iPhone", agent) else "desktop", source=source)
+                            device="mobile" if re.search(r"Mobi|Android|iPhone", agent) else "desktop", source=source, link=self.link_tag())
         except Exception:
             pass  # counting must never break a page
         return body.replace("<body>", f'<body data-screen="{e(screen)}">', 1)
@@ -659,12 +679,23 @@ class App(BaseHTTPRequestHandler):
         return r
 
     # ---------- public pages ----------
+    EXAMPLE = """<section class="demo" aria-labelledby="demo-h"><div class="demo-text"><span class="eyebrow">What you see</span>
+<h2 id="demo-h">Every ask, checked and explained.</h2>
+<p>Not just a score. You see what fits, what doesn't and what to ask next, so deciding takes a minute. It's still your call who you refer.</p></div>
+<div class="demo-card"><p class="demo-tag">Example with a made-up candidate</p>
+<div class="demo-head"><div><span class="verdict strong">Strong fit</span><h3>Asha N.</h3>
+<p>Asking about Senior Backend Engineer, Payments</p></div><div class="demo-score">86<small>out of 100</small></div></div>
+<div class="meter strong"><i style="width:86%"></i></div>
+<div class="demo-cols"><div><h4>Strengths</h4><ul><li>6 years in backend, 3 of them on payment systems</li>
+<li>Uses Go and Postgres, both must-haves for the role</li><li>Already in Bengaluru, where the team is</li></ul></div>
+<div><h4>Gaps</h4><ul><li>No sign of leading a team, which the role prefers</li><li>Kafka isn't on the resume</li></ul></div></div>
+<p class="demo-next"><b>Missing</b> Notice period. Ask before you refer.</p></div></section>"""
     WINS = """<section class="wins"><div class="win"><span class="eyebrow">For candidates</span><h3>Get seen, not buried.</h3>
 <ul><li>Ask on one page: resume, note, expected pay, job link</li><li>Checked against the real opening</li>
 <li>If you fit, you're at the top of the list</li></ul></div>
-<div class="win"><span class="eyebrow">For referrers</span><h3>Refer the best. Get paid for it.</h3>
+<div class="win"><span class="eyebrow">For referrers</span><h3>Refer the best. Earn your company's bonus.</h3>
 <ul><li>Every ask scored against your open roles</li><li>Strengths and gaps written out</li>
-<li>Refer with confidence and earn the bonus</li></ul></div>
+<li>Refer people you can stand behind</li></ul></div>
 <div class="win"><span class="eyebrow">For companies</span><h3>Better hires through referrals.</h3>
 <ul><li>Referrals matched to the role's must-haves</li><li>Vouched for by employees who know them</li>
 <li>Candidates who can do the job</li></ul></div></section>"""
@@ -677,15 +708,15 @@ class App(BaseHTTPRequestHandler):
 <h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
 <p>Every day, referral requests land in LinkedIn DMs and email, and most are never opened. The genuine candidate sits unread
 on page four of an inbox. RefSort puts every ask in one list, checked against the company's real open roles and sorted by fit, so:</p>
-<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns the bonus</li>
+<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns their company's bonus</li>
 <li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
 <section class="choose"><a class="side refer" href="/refer"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I work at a company</span><h2>Refer</h2>
-<p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn the bonus.</p>
+<p>Turn the referral asks in your LinkedIn DMs into one list sorted by fit. Refer the best and earn your company's referral bonus.</p>
 <span class="go">Start referring <span class="arr">→</span></span></a>
 <a class="side seek" href="/get-referred"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
 <p>Ask on a referrer's own page instead of their crowded inbox. Your ask is checked against the real opening, so if you fit, you're seen first.</p>
 <span class="go">Get referred <span class="arr">→</span></span></a></section></div>
-{self.WINS}</div>"""
+{self.EXAMPLE}{self.WINS}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
     def refer_page(self):
@@ -699,16 +730,17 @@ on page four of an inbox. RefSort puts every ask in one list, checked against th
         else:
             cta = '<a class="btn" href="/profile?as=referrer">Make my referral page</a>'
         body = f"""<section class="hero"><div>
-<h1>Refer the right people. Earn the bonus.</h1>
+<h1>Refer the right people. Earn your company's bonus.</h1>
 <p>RefSort turns the referral asks piling up in your LinkedIn inbox into one list, sorted by fit. The candidates who fit get seen,
 you refer them in minutes and collect your company's referral bonus, and your company hires people already checked against the real role.</p>
 <div class="ctas">{cta}</div></div>
 <figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
+{self.EXAMPLE}
 <section class="steps" id="how"><div><b>Step 1</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
 Asks already in your LinkedIn DMs come in too.</p></div>
 <div><b>Step 2</b><h3>Every ask is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
 <div><b>Step 3</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
-and you get the bonus.</p></div></section>"""
+and you get your company's bonus.</p></div></section>"""
         self.send(page("Refer the right people", body, u, here="/refer", index=True,
                        desc="Get your own referral page. Candidates ask you there with resume, note and job link, and RefSort sorts them against your company's open roles."))
 
@@ -809,7 +841,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             role_html = (f'<div class="empty">No roles match that search.</div>' if qy else
                          f'<div class="empty">{first} hasn\'t loaded {e(r["company"] or "the company")}\'s open roles yet. '
                          f'{"You can still ask with a job link." if r["accepting"] else ""}</div>')
-        hidden = self.work_note(r) if me and me["id"] == r["id"] else ""
+        hidden = self.work_note(me) if me and me["id"] == r["id"] else ""
         body = hidden + f"""<div class="page"><aside class="badge-card"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
 <h1>{e(r["name"])}</h1><p class="role">{e(r["title"])}{" at " if r["title"] and r["company"] else ""}<b>{e(r["company"])}</b>{" · " + e(r["team"]) if r["team"] else ""}</p>
 {self.badge(r)}
@@ -1058,7 +1090,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         unread = self.chat_unread(u)
         if unread:
             line.append(f'<a href="/referrals?tab=messages">{unread} unread {"message" if unread == 1 else "messages"}</a>')
-        body = (f'<section class="hub"><div class="hub-hero"><div><h1>Hi {first}.</h1><p>{". ".join(line)}.</p></div>'
+        body = (f'<section class="hub"><div class="hub-hero"><div><h1>Hi {first}.</h1><p>{". ".join(line)}.</p>{toggle(u, "/") if refer else ""}</div>'
                 f'<div class="hub-hero-act">{top}</div></div>'
                 f'<div class="hub-grid{" with-side" if not (refer and sent) else ""}">{"".join(panels)}</div></section>'
                 f'<script src="/assets/kit.js" defer></script>')
@@ -1147,6 +1179,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             store.run("INSERT INTO users (email, pw_hash, name, created_at, email_verified, signup_next) VALUES (?,?,'',?,0,?)",
                       (email, store.hash_pw(f["password"]), time.time(), nxt))
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
+            self.note_source(email)
             self.send_verify(r)
         token = store.new_session(r["id"])
         if not r["email_verified"]:
@@ -1221,6 +1254,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
                 name = (name or email.split("@")[0])[:200]
                 store.run(f"INSERT INTO users (email, pw_hash, name, created_at, email_verified, {col}, has_password) "
                           "VALUES (?,?,?,?,1,?,0)", (email, store.hash_pw(secrets.token_urlsafe(32)), name, time.time(), sub))
+                self.note_source(email)
             store.confirm_work_emails()  # a company account confirms the work email too
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
         token = store.new_session(r["id"])
@@ -1434,7 +1468,7 @@ note reach them checked against the role, not lost in their LinkedIn inbox.</p>
         contact = (f'<a href="mailto:{e(CONTACT)}">{e(CONTACT)}</a>' if CONTACT else "the Contact link at the foot of every page")
         if kind == "privacy":
             title = "Privacy policy"
-            body = f"""<p class="muted">Last updated 14 December 2026.</p>
+            body = f"""<p class="muted">Last updated 16 December 2026.</p>
 <p>RefSort lets employees take referral requests on a page of their own, and lets candidates ask them there. This page says what
 we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
 show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
@@ -1452,9 +1486,10 @@ details, plus the fit check RefSort writes about it and the referrer's status an
 <li><b>Imported asks:</b> if a referrer uploads their LinkedIn data export, we keep only the conversations that mention a referral.
 The rest of the file is read and discarded, never stored.</li>
 <li><b>Usage counts:</b> which pages are opened, where on a page people click (the position and the link or button
-label, never anything typed), the kind of device, and the site that sent the visitor. RefSort records this itself, without cookies,
+label, never anything typed), the kind of device, and the site or RefSort link that brought the visitor. RefSort records this itself, without cookies,
 under an anonymous ID that changes every day. When you're signed in, it's linked to your account so we can see whether people come
-back. It's kept for 90 days and never shared.</li>
+back. It's kept for 90 days and never shared. If you make an account, we
+keep the site or link that brought you with it.</li>
 <li><b>Ratings:</b> if you answer a one-tap "how was it?" question, your rating and comment.</li>
 <li><b>Server logs:</b> the page address of each request, kept briefly to keep the site running.</li></ul>
 <h2>Who sees it</h2>
@@ -2771,8 +2806,33 @@ RefSort emails them only when you mark them referred. Submit the referral in you
         sources = defaultdict(int)
         for sess in sessions:
             sources[sess[0]["source"] or "Direct or unknown"] += 1
-        source_rows = "".join(f"<tr><td>{e(k)}</td><td>{n:,}</td><td>{pct(n, len(sessions))}</td></tr>"
-                              for k, n in sorted(sources.items(), key=lambda kv: -kv[1])[:10])
+
+        # --- links we shared: visits and what became of the accounts they brought ---
+        tags = defaultdict(lambda: {"visitors": set(), "refs": 0, "cands": 0, "done": 0, "asks": 0})
+        for x in q("SELECT DISTINCT link, visitor FROM events WHERE kind = 'view' AND link != '' AND t > ?", (start,)):
+            tags[x["link"]]["visitors"].add(x["visitor"])
+        from_site = defaultdict(int)
+        for x in q("SELECT signup_link, signup_source, gives_referrals, profile_done, (SELECT COUNT(*) FROM requests r WHERE r.candidate_id = users.id "
+                   f"AND r.source = 'page') asks FROM users WHERE created_at > ? AND {not_admin}", (start,) + admins):
+            from_site[x["signup_source"] or "Direct or unknown"] += 1
+            if x["signup_link"]:
+                g = tags[x["signup_link"]]
+                g["refs" if x["gives_referrals"] else "cands"] += 1
+                g["done"] += bool(x["profile_done"])
+                g["asks"] += x["asks"]
+        link_rows = "".join(
+            f'<tr><td>{e(k)}</td><td>{len(g["visitors"]):,}</td><td>{g["refs"] + g["cands"]:,}</td><td>{g["refs"]:,}</td><td>{g["cands"]:,}</td>'
+            f'<td>{g["done"]:,}</td><td>{g["asks"]:,}</td></tr>'
+            for k, g in sorted(tags.items(), key=lambda kv: (-(kv[1]["refs"] + kv[1]["cands"]), -len(kv[1]["visitors"])))[:50])
+        pages = {"/": "Homepage", "/refer": "For referrers", "/get-referred": "For job seekers", "/broadcasts": "Broadcasts"}
+        to = self.query().get("to") if self.query().get("to") in pages else "/refer"
+        tag = clean_tag(self.query().get("tag"))
+        made = (f'<div class="copy"><input id="made-link" readonly aria-label="Your link" value="{e(self.base_url())}{"" if to == "/" else to}{"/" if to == "/" else ""}?via={e(tag)}">'
+                '<button type="button" class="btn dark small" data-copy="made-link">Copy</button></div>' if tag else "")
+        link_maker = (f'<form method="get" action="/admin/insights#links" class="link-maker"><input type="hidden" name="days" value="{days}">'
+                      f'<label>Sends people to<select name="to">{"".join(f"""<option value="{k}"{" selected" if k == to else ""}>{v}</option>""" for k, v in pages.items())}</select></label>'
+                      f'<label>Name for this link<input name="tag" value="{e(tag)}" required maxlength="40" placeholder="linkedin-post-1"></label>'
+                      f'<button class="btn small">Make link</button></form>{made}')
 
         def path_funnel(steps):
             """Visitors who saw each screen in order on the same day (the anonymous ID changes daily)."""
@@ -2869,6 +2929,8 @@ RefSort emails them only when you mark them referred. Submit the referral in you
 
         def kv(rows):
             return "".join(f'<div class="stat"><b>{e(v)}</b><span>{e(k)}</span></div>' for k, v in rows)
+        source_rows = "".join(f"<tr><td>{e(k)}</td><td>{n:,}</td><td>{pct(n, len(sessions))}</td><td>{from_site[k]:,}</td></tr>"
+                              for k, n in sorted(sources.items(), key=lambda kv: (-from_site[kv[0]], -kv[1]))[:15])
         pick = " · ".join(f'<a href="/admin/insights?days={d}"{" class=here" if d == days else ""}>{d} days</a>' for d in (7, 30, 90))
         body = f"""<section class="admin"><span class="eyebrow"><a href="/admin">Admin</a> · Insights</span><h1>Where people drop off.</h1>
 <p class="muted">Last {days} days: {pick}. Page views and clicks are recorded by RefSort itself, with no cookies and an anonymous ID that
@@ -2880,6 +2942,10 @@ changes every day; admins and bots aren't counted. Times are UTC.</p>
                            ("New accounts", f"{signups:,}")])}</div>
 <div class="admin-tables">{ref_funnel}{cand_funnel}</div>
 <div class="admin-tables">{visit_ref}{visit_ask}</div>
+<section class="admin-group" id="links"><h2>Links you shared</h2><p class="muted small">Make a link for each post or message,
+then see what it brought. Counts people who sign up the same day, on the same device and browser; others show up without a link.</p>
+{link_maker}<table class="admin-table wide"><thead><tr><th>Link</th><th>Visitors</th><th>Signed up</th><th>Referrers</th><th>Job seekers</th>
+<th>Finished profile</th><th>Asks sent</th></tr></thead><tbody>{link_rows or '<tr><td colspan=7 class="muted">No visits from your links yet</td></tr>'}</tbody></table></section>
 <section class="admin-group"><h2>Are referrers answering?</h2><p class="muted small">Asks sent on RefSort in this period.</p>
 <div class="stat-grid">{kv(resp)}</div></section>
 <section class="admin-group"><h2>Do people come back?</h2><div class="stat-grid">{kv(repeat)}</div></section>
@@ -2889,8 +2955,9 @@ changes every day; admins and bots aren't counted. Times are UTC.</p>
 <section class="admin-group"><h2>Screens</h2><p class="muted small">Exit rate: of the visits that reached a screen, how many ended there.
 Open a screen for its click heatmap.</p><table class="admin-table wide"><thead><tr><th>Screen</th><th>Views</th><th>Visitors</th>
 <th>On phones</th><th>Landed here</th><th>Left from here</th><th>Exit rate</th></tr></thead><tbody>{screen_rows or '<tr><td colspan=7 class="muted">No visits yet</td></tr>'}</tbody></table></section>
-<section class="admin-group"><h2>Where visits come from</h2><table class="admin-table"><thead><tr><th>Site</th><th>Visits</th><th>Share</th></tr></thead>
-<tbody>{source_rows or '<tr><td colspan=3 class="muted">No visits yet</td></tr>'}</tbody></table></section></section>"""
+<section class="admin-group"><h2>Where visits come from</h2><table class="admin-table"><thead><tr><th>Site</th><th>Visits</th><th>Share</th><th>Signed up</th></tr></thead>
+<tbody>{source_rows or '<tr><td colspan=4 class="muted">No visits yet</td></tr>'}</tbody></table></section></section>
+<script src="/assets/kit.js" defer></script>"""
         self.send(page("Insights", body, u, here="/admin"))
 
     def heatmap_page(self):
