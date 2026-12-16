@@ -13,8 +13,8 @@ import base64
 import json
 import os
 import re
+import subprocess
 import sys
-import zlib
 from pathlib import Path
 from typing import List, Optional
 
@@ -55,22 +55,23 @@ def resolve_role(referrer_id, role_id, job_url):
     return None, "They did not pick a role or send a job link."
 
 
-# ---------- resume text (best effort, for the offline fallback) ----------
+# ---------- resume text (for the keyword match and for choosing which other roles to compare) ----------
 
-def pdf_text(data: bytes, limit=20000):
-    out = []
-    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", data, re.S):
-        chunk = m.group(1)
-        try:
-            chunk = zlib.decompress(chunk)
-        except zlib.error:
-            pass
-        for t in re.findall(rb"\((.*?)(?<!\\)\)\s*Tj|\[(.*?)\]\s*TJ", chunk, re.S):
-            s = t[0] or b"".join(re.findall(rb"\((.*?)(?<!\\)\)", t[1], re.S))
-            out.append(s.decode("latin-1", "ignore"))
-        if sum(map(len, out)) > limit:
-            break
-    return " ".join(out)[:limit]
+READER = Path(__file__).resolve().parent / "pdf_reader.py"
+
+
+def pdf_text(data: bytes):
+    """The text of a resume PDF, or "" when there is none to read (a scan, a locked or broken file)."""
+    try:
+        p = subprocess.run([sys.executable, str(READER)], input=data, capture_output=True, timeout=20)
+    except (subprocess.TimeoutExpired, OSError) as ex:
+        print(f"resume not read: {type(ex).__name__}", file=sys.stderr, flush=True)
+        return ""
+    if p.returncode:  # only the error's name: its message could quote the resume
+        last = (p.stderr.decode("utf-8", "ignore").strip().splitlines() or ["stopped"])[-1]
+        print(f"resume not read: {last.split(':')[0][:80]}", file=sys.stderr, flush=True)
+        return ""
+    return p.stdout.decode("utf-8", "ignore")
 
 
 def _words(text):
@@ -78,10 +79,8 @@ def _words(text):
     return {w for w in found if w not in STOP and len(w) > 2}
 
 
-def candidate_text(req, resume_bytes):
-    parts = [req["current_title"], req["current_company"], req["cover_letter"]]
-    if resume_bytes:
-        parts.append(pdf_text(resume_bytes))
+def candidate_text(req, resume=""):
+    parts = [req["current_title"], req["current_company"], req["cover_letter"], resume]
     return " ".join(p for p in parts if p)
 
 
@@ -430,13 +429,15 @@ def _basic_match(req, role, cw, text):
     return m
 
 
-def _basic_fit(req, role, others, text, note):
+def _basic_fit(req, role, others, text, note, resume=""):
     cw = _words(text)
     missing = []
     if not req["resume_file"]:
         missing.append("resume")
+    elif len(_words(resume)) < 5:
+        missing.append("a resume we can read: theirs has no readable text (it may be a scan), so open it yourself")
     if len(cw) < 15:
-        missing.append("more detail on their experience (little text in the form, and the resume text could not be read)")
+        missing.append("more detail on their experience")
     if not role:
         missing.append("which open role they want" if not req["job_url"] else "a role that is still open (their link isn't)")
     main = _basic_match(req, role, cw, text) if role else None
@@ -465,16 +466,17 @@ def run(request_id):
         p = store.data_dir() / "resumes" / req["resume_file"]
         if p.exists():
             resume_bytes = p.read_bytes()
-    text = candidate_text(req, resume_bytes)
+    resume = pdf_text(resume_bytes) if resume_bytes else ""
+    text = candidate_text(req, resume)
     others = shortlist(referrer["id"], text, exclude=role["id"] if role else "")
     engine = "basic"
     try:
         if _claude_available():
             result, engine = _claude_fit(referrer, req, role, others, resume_bytes, note), "claude"
         else:
-            result = _basic_fit(req, role, others, text, note)
+            result = _basic_fit(req, role, others, text, note, resume)
     except Exception as e:  # network, auth, refusal: keep the request usable
-        result = _basic_fit(req, role, others, text, note)
+        result = _basic_fit(req, role, others, text, note, resume)
         result["flags"].append(f"AI check failed, showing the basic match instead ({type(e).__name__}).")
     result["role"] = {"id": role["id"], "title": role["title"], "url": role["url"],
                       "team": role["team"], "location": role["location"]} if role else None
