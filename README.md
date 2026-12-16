@@ -127,7 +127,7 @@ The app treats resumes, cover letters and imported messages as data and tells th
 
 **Accounts.** New sign-ups confirm their email before they can send asks or have their page listed; "Forgot your password?" emails a one-hour reset link. Without `SMTP_HOST` set, those emails are printed to the server log instead of sent. Referrers can add a work email (personal providers such as Gmail, Outlook and Yahoo are refused) for a verified badge; it is optional and never holds a page back. If the company they name matches the email's domain, the badge says "Works at Company": a plain match (Acme Corp and acme.com) counts on its own, anything else can be approved or rejected in the "Companies to check" list on `/admin`. Companies already known for a domain are offered as choices during onboarding. Candidates can use any email. Sign in with Google confirms the email, and a company Google account confirms the work email too. `/privacy` and `/terms` are linked from every page. `/admin/insights` shows referrer and candidate funnels, screen-by-screen drop-off, response times, repeat use, one-tap ratings with comments, and where visits come from; each screen opens a click heatmap. RefSort counts page views and clicks itself (`assets/track.js`), with no cookies and an anonymous ID that changes daily, skips admins and bots, and keeps them 90 days. Referrers can block a candidate from an ask's page, and anyone can delete their account and every ask, resume and Gmail link tied to it from the bottom of their profile.
 
-**Limits.** It doesn't send notifications, and there's no LinkedIn sign-in. It runs as one process with one SQLite file, which is plenty for a beta; rate limits are kept in memory, so run a single instance.
+**Limits.** It runs as one process with one SQLite file, which is plenty for a beta; rate limits are kept in memory, so run a single instance.
 
 ## Deploying the website
 
@@ -188,6 +188,15 @@ Test a restore once before launch.
 - Email sending works from the real domain (SPF and DKIM set up with your provider).
 - `/healthz` is watched by an uptime monitor.
 
+## Tests
+
+```bash
+pip install pillow cryptography
+python tests/run.py
+```
+
+Every person in the tests is made up. GitHub runs them on each pull request, except the one that calls real job boards (`--offline`).
+
 ## Layout
 
 ```
@@ -209,6 +218,7 @@ platform/                         referral platform prototype (web app)
   mailer.py                       confirmation and password-reset email (SMTP)
   secretbox.py                    encryption for stored Gmail access (TOKEN_KEY)
   style.css
+tests/                            website tests: python tests/run.py
 Dockerfile, fly.toml              container and Fly.io config for the website
 deploy/                           Caddy, systemd, Litestream and settings examples
 ```
