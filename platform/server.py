@@ -841,7 +841,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
             role_html = (f'<div class="empty">No roles match that search.</div>' if qy else
                          f'<div class="empty">{first} hasn\'t loaded {e(r["company"] or "the company")}\'s open roles yet. '
                          f'{"You can still ask with a job link." if r["accepting"] else ""}</div>')
-        hidden = self.work_note(r) if me and me["id"] == r["id"] else ""
+        hidden = self.work_note(me) if me and me["id"] == r["id"] else ""
         body = hidden + f"""<div class="page"><aside class="badge-card"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
 <h1>{e(r["name"])}</h1><p class="role">{e(r["title"])}{" at " if r["title"] and r["company"] else ""}<b>{e(r["company"])}</b>{" · " + e(r["team"]) if r["team"] else ""}</p>
 {self.badge(r)}
@@ -1090,7 +1090,7 @@ with you directly; if someone you know isn't here yet, invite them.</p>
         unread = self.chat_unread(u)
         if unread:
             line.append(f'<a href="/referrals?tab=messages">{unread} unread {"message" if unread == 1 else "messages"}</a>')
-        body = (f'<section class="hub"><div class="hub-hero"><div><h1>Hi {first}.</h1><p>{". ".join(line)}.</p></div>'
+        body = (f'<section class="hub"><div class="hub-hero"><div><h1>Hi {first}.</h1><p>{". ".join(line)}.</p>{toggle(u, "/") if refer else ""}</div>'
                 f'<div class="hub-hero-act">{top}</div></div>'
                 f'<div class="hub-grid{" with-side" if not (refer and sent) else ""}">{"".join(panels)}</div></section>'
                 f'<script src="/assets/kit.js" defer></script>')

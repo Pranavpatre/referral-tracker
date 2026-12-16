@@ -513,3 +513,7 @@ main:has(.landing){max-width:1120px;padding-top:0}
 @media (max-width:480px){.demo-cols{grid-template-columns:1fr;gap:16px}.demo-score{font-size:52px}}
 .link-maker{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:14px 0}.link-maker label{flex:1;min-width:190px;margin:0}.link-maker .btn{min-height:44px}
 #links .copy{margin:0 0 16px;align-items:center}#links .copy input{background:var(--surface)}
+
+/* the "Taking referral requests" switch in Home's colour band */
+.hub-hero .toggle-form{margin-top:16px}.hub-hero .toggle{color:#fff}.hub-hero .toggle b{color:#fff}
+.hub-hero .toggle .knob{background:rgba(0,0,0,.28)}.hub-hero .toggle.on .knob{background:#34C759}
