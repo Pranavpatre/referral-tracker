@@ -134,6 +134,25 @@ CREATE TABLE IF NOT EXISTS sessions (
   csrf TEXT NOT NULL,
   expires REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS conversations (  -- one per referrer and candidate
+  id INTEGER PRIMARY KEY,
+  referrer_id INTEGER NOT NULL,
+  candidate_id INTEGER NOT NULL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  last_from TEXT DEFAULT '',          -- 'r' or 'c': who wrote last
+  referrer_unread INTEGER DEFAULT 0,
+  candidate_unread INTEGER DEFAULT 0,
+  UNIQUE (referrer_id, candidate_id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY,
+  conversation_id INTEGER NOT NULL,
+  sender_id INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_conv ON messages (conversation_id, created_at);
 """
 
 _lock = threading.Lock()
@@ -175,7 +194,14 @@ def db():
                                  # When the referrer first opened an ask, for response times.
                                  ("requests", "opened_at", "REAL"),
                                  # Subject line or conversation title of an ask imported from LinkedIn or Gmail.
-                                 ("requests", "subject", "TEXT DEFAULT ''")):
+                                 ("requests", "subject", "TEXT DEFAULT ''"),
+                                 # What a candidate is looking for: where they want to work, and their notice period.
+                                 ("users", "seek_location", "TEXT DEFAULT ''"), ("users", "notice_period", "TEXT DEFAULT ''"),
+                                 ("users", "work_mode", "TEXT DEFAULT ''"),
+                                 # Chat: whether candidates may message a referrer, and when the unread-message email last went.
+                                 ("users", "questions_on", "INTEGER DEFAULT 1"), ("users", "digest_at", "REAL DEFAULT 0"),
+                                 # The referrer's own words on what it's like to work at their company, shown on their page.
+                                 ("users", "work_note", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
@@ -426,7 +452,10 @@ def delete_user(user_id):
     files += [r["resume_file"] for r in q("SELECT resume_file FROM users WHERE id = ? AND resume_file != ''", (user_id,))]
     with _lock:
         c = db()
+        c.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE referrer_id = ? OR candidate_id = ?)",
+                  (user_id, user_id))
         for sql in ("DELETE FROM requests WHERE referrer_id = ? OR candidate_id = ?",
+                    "DELETE FROM conversations WHERE referrer_id = ? OR candidate_id = ?",
                     "DELETE FROM blocks WHERE referrer_id = ? OR candidate_id = ?"):
             c.execute(sql, (user_id, user_id))
         for sql in ("DELETE FROM roles WHERE referrer_id = ?", "DELETE FROM sessions WHERE referrer_id = ?",
