@@ -2755,12 +2755,17 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                       if fit.get("evidence_coverage") is not None else "")) if isinstance(fit.get("scores"), dict) else ""
             role_line = (f'<a href="{e(safe_url(role["url"]))}" target="_blank" rel="noopener">{e(role["title"])}</a> · {e(role["team"])} · {e(role["location"])}'
                          if role else f'<span class="error">{e(fit.get("role_note"))}</span>')
+            m = store.q("SELECT title, team, location, url FROM roles WHERE referrer_id = ? AND id = ?",
+                        (u["id"], fit["match"]), one=True) if fit.get("match") else None
+            if m:  # they picked no open role: say which one they were checked against
+                role_line = (f'<a href="{e(safe_url(m["url"]))}" target="_blank" rel="noopener">{e(m["title"])}</a> · {e(m["team"])} · {e(m["location"])}'
+                             f' <span class="muted">(closest open role, {"their link isn’t open" if r["job_url"] else "they didn’t pick one"})</span>')
             cols = "".join(f"<div><h4>{label}</h4>{ul(fit.get(k))}</div>" for label, k in
                            (("What fits", "strengths"), ("What doesn't", "gaps"), ("Worth checking", "flags"), ("We couldn't tell", "missing_info")) if fit.get(k))
             fit_html = f"""<div class="meter {e(vd)}"><i style="width:{sc}%"></i></div>
 <p style="font-size:19px;max-width:760px">{e(fit.get("summary"))}</p><p><b>Role</b> {role_line}</p>
 <div class="three four">{cols}</div>
-{f"<h4>Roles they may fit better</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>{f'<details class="how-scored"><summary>How the score adds up</summary><p class="muted small">{e(rubric)}. Each part is out of 3; ? means nothing on it in the resume.</p></details>' if rubric else ""}"""
+{f"<h4>{"Closest open roles" if m else "Roles they may fit better"}</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>{f'<details class="how-scored"><summary>How the score adds up</summary><p class="muted small">{e(rubric)}. Each part is out of 3; ? means nothing on it in the resume.</p></details>' if rubric else ""}"""
         facts = [("Subject", e(r["subject"] or "")),
                  ("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>' if r["email"] else ""),
                  ("LinkedIn", linkedin_link(r["linkedin_url"], r["linkedin_url"])),
