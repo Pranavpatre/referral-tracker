@@ -9,8 +9,9 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 # anthropic: Claude fit checks (optional; without credentials the basic keyword match is used).
 # pillow: resizes profile photos and strips their hidden details.
+# pypdf: reads resumes.
 # cryptography: encrypts stored Gmail access when TOKEN_KEY is set.
-RUN pip install --no-cache-dir "anthropic>=0.40" "cryptography>=42" "pillow>=11" && useradd --create-home --uid 10001 refsort \
+RUN pip install --no-cache-dir "anthropic>=0.40" "cryptography>=42" "pillow>=11" "pypdf>=6" && useradd --create-home --uid 10001 refsort \
     && mkdir -p /data && chown refsort /data
 
 # The server uses the skill's job-board fetcher, scorer (tracker.py) and fit rubric, so those are copied too.

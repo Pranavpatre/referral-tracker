@@ -1,6 +1,6 @@
 """Run every website test, each against its own empty data folder.
 
-    pip install pillow cryptography
+    pip install pillow pypdf cryptography
     python tests/run.py                 # all
     python tests/run.py chat door       # some
     python tests/run.py --offline       # skip the ones that call real job boards

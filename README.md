@@ -98,7 +98,7 @@ This writes `dist/referral-tracker/` and `dist/referral-tracker-skill.zip`: the 
 - **Referrers work through requests on a dashboard.** Filter by status or verdict, download the resume, mark someone referred or declined, and keep private notes.
 - **Candidates follow their requests under "My requests".** They see only the status (Sent, In review, Referred, Not referred), never the fit check or your notes. The app never messages anyone.
 
-Run it locally (Python 3.10+, no packages needed):
+Run it locally (Python 3.10+; `pip install pypdf pillow` to read resumes and resize photos):
 
 ```bash
 cd platform && python3 server.py
@@ -171,7 +171,7 @@ On Ubuntu with Python 3.10+ and [Caddy](https://caddyserver.com) installed:
 2. Put your settings in `/etc/refsort.env` (`chmod 600`).
 3. Install [deploy/refsort.service](deploy/refsort.service) and start it with `sudo systemctl enable --now refsort`.
 4. Put your domain in [deploy/Caddyfile](deploy/Caddyfile), copy it to `/etc/caddy/Caddyfile` and reload Caddy. It gets the HTTPS certificate itself.
-5. Run `pip install anthropic cryptography` for Claude fit checks and encrypted Gmail access.
+5. Run `pip install pypdf pillow anthropic cryptography` to read resumes, resize photos, run Claude fit checks and encrypt Gmail access.
 
 Or run the same image as Fly does: `docker build -t refsort . && docker run -p 127.0.0.1:8787:8080 -v refsort-data:/data --env-file /etc/refsort.env refsort`.
 
@@ -191,7 +191,7 @@ Test a restore once before launch.
 ## Tests
 
 ```bash
-pip install pillow cryptography
+pip install pillow pypdf cryptography
 python tests/run.py
 ```
 
