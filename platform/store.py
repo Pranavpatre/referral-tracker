@@ -183,7 +183,7 @@ def db():
                                  ("users", "company_ok", "INTEGER DEFAULT 0"),
                                  # Sign in with Google; accounts made through it have no password of their own.
                                  ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1"),
-                                 # Sign in with LinkedIn (name and email only).
+                                 # Sign in with LinkedIn (name, email and photo).
                                  ("users", "linkedin_sub", "TEXT"),
                                  # Where someone was headed when they signed up, kept across the email confirmation.
                                  ("users", "signup_next", "TEXT DEFAULT ''"),
@@ -201,6 +201,8 @@ def db():
                                  # The named link (?via=...) a visitor opened, and what brought each new account.
                                  ("events", "link", "TEXT DEFAULT ''"), ("users", "signup_link", "TEXT DEFAULT ''"),
                                  ("users", "signup_source", "TEXT DEFAULT ''"),
+                                 # A referrer's photo: a file name in photos/.
+                                 ("users", "photo_file", "TEXT DEFAULT ''"),
                                  # Chat: whether candidates may message a referrer, and when the unread-message email last went.
                                  ("users", "questions_on", "INTEGER DEFAULT 1"), ("users", "digest_at", "REAL DEFAULT 0"),
                                  # The referrer's own words on what it's like to work at their company, shown on their page.
@@ -453,6 +455,7 @@ def delete_user(user_id):
     files = [r["resume_file"] for r in q("SELECT resume_file FROM requests WHERE (referrer_id = ? OR candidate_id = ?) "
                                           "AND resume_file != ''", (user_id, user_id))]
     files += [r["resume_file"] for r in q("SELECT resume_file FROM users WHERE id = ? AND resume_file != ''", (user_id,))]
+    photos = [r["photo_file"] for r in q("SELECT photo_file FROM users WHERE id = ? AND photo_file != ''", (user_id,))]
     with _lock:
         c = db()
         c.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE referrer_id = ? OR candidate_id = ?)",
@@ -471,6 +474,8 @@ def delete_user(user_id):
         p = data_dir() / "resumes" / f
         if p.parent == data_dir() / "resumes" and p.exists():
             p.unlink()
+    for f in photos:
+        (data_dir() / "photos" / Path(f).name).unlink(missing_ok=True)
 
 
 # --- roles ---

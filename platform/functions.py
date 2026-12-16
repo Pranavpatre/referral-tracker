@@ -1,7 +1,7 @@
 """Work out a job function from a title (and team), for people and for roles.
 
-Used to show a signed-in person the roles that match their own function on a
-referrer's page. Keyword rules on purpose: fast, predictable, no API key.
+Used to show a signed-in person the roles that fit them first (their function,
+then their location) on a referrer's page. Keyword rules on purpose: fast, predictable, no API key.
 A title can belong to more than one function ("Growth Program Manager" is both
 growth and operations); a person sees a role when any function overlaps.
 """
@@ -72,9 +72,71 @@ def label(keys):
     return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def matching_roles(roles, person_title, person_team=""):
-    """(function keys, roles whose function overlaps the person's). Keys empty: can't tell."""
+INDIA_CITIES = ("Bengaluru", "Mumbai", "Delhi", "Gurugram", "Noida", "Hyderabad", "Pune", "Chennai", "Kolkata", "Ahmedabad",
+                "Jaipur", "Chandigarh", "Kochi", "Thiruvananthapuram", "Coimbatore", "Indore", "Bhubaneswar", "Lucknow",
+                "Nagpur", "Vadodara", "Surat", "Visakhapatnam", "Mysuru", "Mangaluru", "Goa", "Bhopal", "Dehradun",
+                "Vijayawada", "Madurai", "Ranchi", "Patna", "Guwahati", "Nashik", "Rajkot", "Kanpur")
+_INDIA = {c.lower() for c in INDIA_CITIES}
+_SAME = {"bangalore": "bengaluru", "bombay": "mumbai", "gurgaon": "gurugram", "new delhi": "delhi", "madras": "chennai",
+         "calcutta": "kolkata", "trivandrum": "thiruvananthapuram", "cochin": "kochi", "mysore": "mysuru",
+         "nyc": "new york", "new york city": "new york", "sf": "san francisco", "usa": "united states", "us": "united states",
+         "u.s.": "united states", "uk": "united kingdom", "uae": "united arab emirates"}
+_COUNTRY_OF = {"london": "united kingdom", "dubai": "united arab emirates", "new york": "united states", "san francisco": "united states"}
+_STATE = re.compile(r"(a[klrz]|c[aot]|d[ce]|fl|ga|hi|i[adln]|k[sy]|la|m[adeinost]|n[cdehjmvy]|o[hkr]|pa|ri|s[cd]|t[nx]|ut|v[at]|w[aivy])")
+
+
+def _place(text):
+    """(city, country) from "Bengaluru", "Bengaluru, India" or "San Francisco, CA". Either can be empty."""
+    parts = [_SAME.get(p, p) for p in (re.sub(r"\s+", " ", x).strip().lower() for x in (text or "").split(",")) if p]
+    if not parts:
+        return "", ""
+    city, last = parts[0], parts[-1]
+    if city in _INDIA:
+        return city, "india"
+    if city in _COUNTRY_OF:
+        return city, _COUNTRY_OF[city]
+    if len(parts) == 1:  # one unknown word: a country as often as a city, so compare it as both
+        return city, city
+    return city, "united states" if _STATE.fullmatch(last) else last
+
+
+def near(where, role_location):
+    """Is the role in the person's city, open to their whole country, or remote for them?"""
+    city, country = _place(where)
+    if not city:
+        return False
+    for spot in re.split(r"[;/|]", role_location or ""):
+        remote = bool(re.search(r"\b(remote|anywhere|worldwide)\b", spot, re.I))
+        spot = re.sub(r"\b(remote|anywhere|worldwide)\b|[()]", " ", spot, flags=re.I).strip(" ,-\u2013")
+        if not spot:
+            if remote:
+                return True
+            continue
+        r_city, r_country = _place(spot)
+        if r_city == city or r_city == country or (city == country and r_country == country) or (remote and r_country == country):
+            return True
+    return False
+
+
+_PLAIN = {"and", "the", "for", "of", "in", "at", "to", "with", "or", "a", "senior", "staff", "lead", "head", "role", "roles"}
+
+
+def _title_words(text):
+    return {w for w in re.findall(r"[a-z]{3,}", (text or "").lower()) if w not in _PLAIN}
+
+
+def fitting_roles(roles, person_title, person_team="", where=""):
+    """(function keys, roles that fit best first, the other roles). Roles that fit are in the person's function;
+    those in their location come first, then the closest titles. Keys empty: can't tell."""
     mine = functions_of(person_title, person_team)
     if not mine:
-        return set(), roles
-    return mine, [r for r in roles if functions_of(r["title"], r["team"]) & mine]
+        return set(), [], list(roles)
+    fit, other, words = [], [], _title_words(person_title)
+    for r in roles:
+        theirs = functions_of(r["title"], r["team"])
+        if theirs & mine:
+            fit.append((not near(where, r["location"]), len(theirs - mine) - sum(0.5 if w == "manager" else 2 for w in words & _title_words(r["title"])), r["title"].strip(), r))
+        else:
+            other.append(r)
+    fit.sort(key=lambda x: x[:3])
+    return mine, [x[3] for x in fit], other
