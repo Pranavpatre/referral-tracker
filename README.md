@@ -143,7 +143,7 @@ Set these as secrets on the host (`fly secrets set ...` or `/etc/refsort.env`), 
 | `TRUST_PROXY=1` | Set when a proxy (Caddy, Fly) sits in front, so rate limits see the visitor's IP. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | Email for confirmation and password reset, through any SMTP provider (Postmark, Resend, Amazon SES). |
 | `ANTHROPIC_API_KEY` | Claude fit checks. Set a monthly spend limit in the Anthropic Console. |
-| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | Sign in with LinkedIn (OpenID Connect: name and email only). Add `PUBLIC_URL/auth/linkedin/callback` as the redirect URL. |
+| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | Sign in with LinkedIn (OpenID Connect: name, email and photo). Add `PUBLIC_URL/auth/linkedin/callback` as the redirect URL. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sign in with Google (name and email only). Add `PUBLIC_URL/auth/google/callback` as the redirect URI. The same keys run Gmail sync when `GMAIL_IMPORT=1`. |
 | `GMAIL_IMPORT` | Set to `1` to offer Gmail sync. Add `PUBLIC_URL/gmail/callback` as a redirect URI too. Public use needs Google's app verification for the restricted Gmail scope; until then only test users you add can connect. Off by default. |
 | `TOKEN_KEY` | Encrypts stored Gmail access (needs `pip install cryptography`, already in the image). Required for Gmail on a public site; without it Gmail stays off. Make one with `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Rotate with `TOKEN_KEY=new,old`, restart, then remove the old key. |

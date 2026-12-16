@@ -517,3 +517,25 @@ main:has(.landing){max-width:1120px;padding-top:0}
 /* the "Taking referral requests" switch in Home's colour band */
 .hub-hero .toggle-form{margin-top:16px}.hub-hero .toggle{color:#fff}.hub-hero .toggle b{color:#fff}
 .hub-hero .toggle .knob{background:rgba(0,0,0,.28)}.hub-hero .toggle.on .knob{background:#34C759}
+
+/* a referrer's photo: on their page, in lists and on the profile form */
+img.avatar{object-fit:cover}
+.badge-card .face{display:block;width:104px;height:104px;border-radius:50%;object-fit:cover;border:4px solid var(--surface);margin:-78px 0 14px;position:relative}
+.badge-card.has-photo .band{justify-content:flex-end}
+.photo-field{display:flex;gap:20px;align-items:flex-start}.photo-field>div:last-child{flex:1;min-width:0;display:grid;gap:12px;justify-items:start}
+.photo-field .avatar{width:84px;height:84px;font-size:26px}.photo-field label{width:100%;margin:0}.photo-field .btn.google{width:auto}
+@media (max-width:480px){.photo-field{gap:14px}.photo-field .avatar{width:64px;height:64px;font-size:20px}}
+
+/* roles that fit you, then the rest */
+.role-part{font-size:22px;letter-spacing:-.02em;margin:18px 0 4px}
+.roles .near{font-style:normal;font-size:12px;font-weight:600;color:#00564F;background:#E3F2F0;border-radius:980px;padding:2px 8px;margin-left:6px;white-space:nowrap}
+.other-roles{margin:22px 0 8px}.other-roles>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;
+  font-size:22px;font-weight:600;letter-spacing:-.02em;padding:16px 20px;background:var(--surface);border-radius:var(--r-lg)}
+.other-roles>summary::-webkit-details-marker{display:none}
+.other-roles>summary::after{content:"Show";font-size:15px;font-weight:500;letter-spacing:0;color:var(--link)}.other-roles[open]>summary::after{content:"Hide"}
+
+/* a referrer's page before you have a profile */
+.door{max-width:560px;margin:24px auto 56px}.door .badge-card{position:static}
+.door-in{border-top:1px solid var(--line);margin-top:20px;padding-top:20px}.door-in h2{font-size:24px;letter-spacing:-.02em;margin:0 0 8px}
+.door-in p{margin:0}.door-in p.small{margin-top:12px;text-align:center}
+@media (max-width:600px){.roles li{flex-direction:column;align-items:flex-start;gap:10px}.roles .actions{width:100%;display:flex;justify-content:space-between;align-items:center}}
