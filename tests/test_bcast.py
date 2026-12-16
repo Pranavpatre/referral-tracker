@@ -41,7 +41,7 @@ PDF = b"%PDF-1.4 fake resume"
 cid, cs, cc = user("cand@example.com")
 b = txt(send("/profile?as=candidate", sid=cs))
 ok("Delete my account" not in b, "no delete on profile creation")
-ok("Role you want next" in b and 'name="resume"' in b and "GitHub or portfolio" in b and "A short brief" in b and 'enctype="multipart/form-data"' in b,
+ok("Role you want next" in b and 'name="resume"' in b and "GitHub or portfolio" in b and "A short intro" in b and 'enctype="multipart/form-data"' in b,
    "candidate form asks role, resume, portfolio, brief")
 base = dict(csrf=cc, name="Cand Person", linkedin_url="https://www.linkedin.com/in/cand", **{"as": "candidate"})
 ok("Add your resume" in txt(send("/profile", dict(base, seeking="Backend Engineer"), cs, files={})), "resume required at creation")
@@ -74,15 +74,15 @@ s = send("/broadcasts", dict(csrf=rc, title="Senior Backend Engineer", job_url="
 ok(s[0] == 303, "broadcast posted")
 ok(send("/broadcasts", dict(csrf=cc, title="X", job_url="https://a.b"), cs)[0] == 303 and store.q("SELECT COUNT(*) FROM broadcasts", one=True)[0] == 1,
    "candidate can't broadcast (sent to make a page)")
-b = txt(send("/broadcasts"))
-ok("Senior Backend Engineer" in b and "Acme" in b and "Ask Ref for a referral" in b and "&lt;b&gt;Payments" in b, "public list shows it, escaped")
+b = txt(send("/broadcasts", sid=cs))
+ok("Senior Backend Engineer" in b and "Acme" in b and "Ask Ref for a referral" in b and "&lt;b&gt;Payments" in b, "list shows it, escaped")
 ok("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123" in b, "ask link carries the job")
-ok("Senior Backend" in txt(send("/broadcasts?q=bangalore")) and "Senior Backend" not in txt(send("/broadcasts?q=zzz")), "search")
-ok('href="/broadcasts"' in txt(send("/")), "nav link")
+ok("Senior Backend" in txt(send("/broadcasts?q=bangalore", sid=cs)) and "Senior Backend" not in txt(send("/broadcasts?q=zzz", sid=cs)), "search")
+ok('href="/broadcasts"' in txt(send("/", sid=cs)) and 'href="/broadcasts"' not in txt(send("/")), "nav link only once signed in")
 # ask from broadcast: job prefilled, profile resume used, portfolio + brief prefilled
 b = txt(send("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123", sid=cs))
-print([x in b for x in ('value="https://jobs.example/123"', "Your profile resume (new.pdf) is attached", "https://github.com/cand", "I build payment systems.")])
-ok('value="https://jobs.example/123"' in b and "Your profile resume (new.pdf) is attached" in b and "https://github.com/cand" in b
+print([x in b for x in ('value="https://jobs.example/123"', "Your profile resume (new.pdf) goes with this", "https://github.com/cand", "I build payment systems.")])
+ok('value="https://jobs.example/123"' in b and "Your profile resume (new.pdf) goes with this" in b and "https://github.com/cand" in b
    and "I build payment systems." in b, "ask form prefilled from broadcast and profile")
 s = send("/@ref-person/ask", dict(csrf=cc, job_url="https://jobs.example/123", portfolio_url="https://github.com/cand", consent="1"), cs, files={})
 req = store.q("SELECT * FROM requests ORDER BY id DESC LIMIT 1", one=True)
@@ -93,11 +93,11 @@ ok("GitHub / portfolio" in txt(send(f"/dashboard/r/{req['id']}", sid=rs)), "refe
 # close
 bid = store.q("SELECT id FROM broadcasts", one=True)[0]
 send(f"/broadcasts/{bid}/close", dict(csrf=rc), rs)
-ok("Senior Backend Engineer" not in txt(send("/broadcasts")), "closed broadcast hidden")
+ok("Senior Backend Engineer" not in txt(send("/broadcasts", sid=cs)), "closed broadcast hidden")
 # delete account removes broadcasts + profile resume
 pf = store.data_dir() / "resumes" / store.q("SELECT resume_file FROM users WHERE id=?", (cid,), one=True)[0]
 send("/account/delete", dict(csrf=cc, password="password123"), cs)
 ok(not pf.exists(), "deleting account removes profile resume")
 send("/account/delete", dict(csrf=rc, password="password123"), rs)
 ok(store.q("SELECT COUNT(*) FROM broadcasts", one=True)[0] == 0, "deleting account removes broadcasts")
-ok("Broadcasts:" in txt(send("/privacy")), "privacy mentions broadcasts")
+ok("Posted roles:" in txt(send("/privacy")), "privacy mentions broadcasts")

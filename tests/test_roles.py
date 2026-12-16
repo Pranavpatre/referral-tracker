@@ -22,7 +22,8 @@ def signup(email, nxt):
     sid = re.search(r"sid=([^;]+)", h["Set-Cookie"]).group(1)
     link = re.search(r"/verify\?t=\S+", mails[-1]).group(0)
     s, b, h = req(link, sid=sid)
-    cont = re.search(r'class="btn" href="([^"]+)"', b).group(1)
+    ok(s == 303 and h["Location"].endswith("confirmed=1"), "confirming the email goes straight to the next step")
+    cont = re.sub(r"[?&]confirmed=1$", "", h["Location"])
     return sid, cont
 def csrf(sid): return store.session(sid)["csrf"]
 
