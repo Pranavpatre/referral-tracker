@@ -2,7 +2,7 @@ exec(open("test_insights.py").read().split("cand, scand, ccand = user(")[0].repl
 import re
 R=[("1","Growth Lead","Marketing","San Francisco, CA"),("2","Marketing Manager","Marketing","Bengaluru, India"),("3","Software Engineer","Eng","India"),("4","Accountant","Fin","London, UK")]
 store.save_roles(ref,[dict(id=i,title=t,team=m,location=l,url="https://x.com/"+i,description="") for i,t,m,l in R])
-s,b,_=req("/@ref-acme"); ok(s==200 and "Sign up to ask" in b and "/signup?next=/%40ref-acme" in b and "/login?next=" in b,"signed out: sign up first")
+s,b,_=req("/@ref-acme"); ok(s==200 and "Sign up to ask" in b and 'name="next" value="/@ref-acme"' in b and 'name="password"' in b and "/login?next=" in b,"signed out: the sign-up form, naming whose page it is")
 ok("4 open roles" in b and "Growth Lead" not in b and "/ask?role" not in b,"roles stay behind sign-up")
 ok('property="og:' in b or "name=\"description\"" in b,"link previews still work")
 s,_,h=req("/signup",data=dict(email="n@gmail.com",password="password123",next="/@ref-acme")); sid=re.search("sid=([^;]+)",h["Set-Cookie"]).group(1)
@@ -20,4 +20,4 @@ ok('<details class="other-roles" open>' in req("/@ref-acme?q=e",sid=sid)[1],"oth
 store.run("UPDATE users SET seek_location='Paris' WHERE email='n@gmail.com'"); ok("None of these are in Paris" in req("/@ref-acme",sid=sid)[1],"says when none are near")
 store.run("UPDATE users SET seeking='Chef' WHERE email='n@gmail.com'"); b=req("/@ref-acme",sid=sid)[1]; ok("Best fit" not in b and "Accountant" in b,"unknown job: all roles shown")
 store.run("UPDATE users SET seeking='Lawyer' WHERE email='n@gmail.com'"); b=req("/@ref-acme",sid=sid)[1]; ok("No legal" in b and "Accountant" in b,"no fitting role: says so, shows all")
-b=req("/@ref-acme",sid=sref)[1]; ok("Growth Lead" in b and "Job seekers sign up first" in b,"owner sees the whole page")
+b=req("/@ref-acme",sid=sref)[1]; ok("Growth Lead" in b and "This is your page" in b and "for a referral</a>" not in b,"owner sees the whole page")
