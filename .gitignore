@@ -8,3 +8,4 @@ platform/.demo-account
 .env
 *.env
 !deploy/refsort.env.example
+evals/fit/out/

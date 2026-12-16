@@ -37,6 +37,7 @@ SCALAR_FIELDS = ["name", "linkedin_url", "email", "headline", "current_company",
 # Fit rubric weights (references/fit-rubric.md). Each dimension is scored 0-3; fit is out of 100.
 WEIGHTS = {"function": 35, "must_haves": 30, "level": 20, "domain": 10, "location": 5}
 KNOCKOUT_CAP = 40
+STRETCH_CAP = 74  # a level short, or from a neighbouring job: possible, never strong
 
 
 # ---------- storage helpers ----------
@@ -188,6 +189,8 @@ def score_match(m):
             got += w * v / 3
             known += w
     fit = round(got)
+    if any(v is not None and v <= 2 for v in (_score(s.get("level")), _score(s.get("function")))):
+        fit = min(fit, STRETCH_CAP)
     if m.get("knockout"):
         fit = min(fit, KNOCKOUT_CAP)
     return fit, known

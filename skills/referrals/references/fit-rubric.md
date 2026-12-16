@@ -67,7 +67,8 @@ For each matched role:
 
 ## Verdicts (set by `tracker.py` from the best match)
 
-- `strong`: fit 75 or more.
+- `strong`: fit 75 or more. Someone scored 2 or lower on `level` or `function` is capped at 74: a
+  level short, or coming from a neighbouring job, is a stretch whatever else matches.
 - `possible`: fit 50 to 74.
 - `needs_info`: less than half the weight has evidence (for example, a message with no role, no
   headline and no resume), or there's no match because you couldn't tell what they do.
