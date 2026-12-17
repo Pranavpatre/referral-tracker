@@ -55,9 +55,54 @@ for kind, n, deg, want in (("management", "MDI Gurgaon", "PGDM", 1), ("managemen
                            ("engineering", "NIT Patna", "", 1), ("engineering", "VNIT Nagpur", "", 1), ("software", "MNNIT Allahabad", "", 1), ("software", "Dr. B R Ambedkar National Institute of Technology, Jalandhar", "", 1),
                            ("software", "Delhi Technological University", "", 1), ("software", "DTU, Lyngby, Denmark", "", 0), ("software", "VIT Vellore", "", 1), ("software", "VIT Pune", "", 0),
                            ("engineering", "Institute of Chemical Technology, Mumbai", "", 1), ("engineering", "ICT", "", 1), ("engineering", "ICT Academy of Kerala", "", 0),
-                           ("engineering", "Thapar Institute of Engineering and Technology", "", 1), ("engineering", "Veermata Jijabai Technological Institute", "", 1), ("engineering", "College of Engineering, Pune", "", 1),
-                           ("engineering", "Manipal Institute of Technology", "", 1), ("engineering", "MIT, Cambridge", "", 0), ("software", "SRM Institute of Science and Technology", "", 1), ("management", "SRM University", "MBA", 0)):
+                           ("engineering", "Thapar Institute of Engineering and Technology", "", 1), ("engineering", "Veermata Jijabai Technological Institute", "", 1), ("engineering", "College of Engineering, Pune", "", 1), ("engineering", "Government College of Engineering, Pune", "", 1), ("engineering", "Modern College of Engineering, Pune", "", 0),
+                           ("engineering", "Manipal Institute of Technology", "", 1), ("engineering", "MIT, Manipal", "", 1), ("engineering", "MIT Pune", "", 0), ("software", "SRM Institute of Science and Technology", "", 1), ("management", "SRM University", "MBA", 0)):
     ok(E.find(kind, [dict(name=n, degree=deg, full_degree=True)], [])[0] == want, f"college tiers: {n} {deg} for {kind}: {want}")
+for kind, want, names in (
+        ("software", 3, "Massachusetts Institute of Technology|MIT, Cambridge, MA|Stanford University|Carnegie Mellon University|University of California, Berkeley|UC Berkeley|Caltech|University of Oxford|"
+                        "Cambridge University|Imperial College London|ETH Zürich|National University of Singapore"),
+        ("engineering", 1, "Purdue University, Indianapolis|Georgia Institute of Technology|University of Illinois at Urbana-Champaign|UIUC|University of Michigan, Ann Arbor|The University of Texas at Austin|"
+                           "University of Waterloo|University of Toronto|Nanyang Technological University"),
+        ("software", 0, "MIT|MIT World Peace University, Pune|Madras Institute of Technology|Berkeley College, New York|University of California, Davis|Oxford Brookes University|The Oxford College of Engineering|"
+                        "Cambridge Institute of Technology, Ranchi|Cambridge International Examinations|Imperial College of Engineering, Pune|EPFL, Swiss Federal Institute of Technology, Lausanne|Purdue University Global|"
+                        "Georgia State University|University of Illinois at Chicago|Michigan State University|University of Michigan-Dearborn|University of Texas at Dallas|Toronto Metropolitan University|National Taiwan University (NTU)|"
+                        "Millikin University|Harvard Business School"),
+        ("management", 3, "Harvard Business School|Stanford Graduate School of Business|The Wharton School|University of Chicago Booth School of Business|Kellogg School of Management|MIT Sloan|Columbia Business School|INSEAD|London Business School"),
+        ("management", 1, "Ross School of Business|Fuqua School of Business|Darden School of Business|UC Berkeley, Haas|NYU Stern|Yale School of Management|Tuck School of Business at Dartmouth|HEC Paris"),
+        ("management", 0, "Stanford University|Columbia University|Yale University|University of Michigan|Ross University|Kellogg Community College|HEC Montreal|LBS Institute, Delhi|Harvard Business School Online|University of British Columbia")):
+    for n in names.split("|"):
+        ok(E.find(kind, sc(n), [])[0] == want, f"colleges elsewhere: {n} for {kind}: {want}")
+for n, deg, want in (("Stanford University", "MBA", 3), ("University of Pennsylvania", "MBA", 3), ("Indiana University of Pennsylvania", "MBA", 0), ("Harvard University", "AB, Economics", 0), ("Harvard Extension School", "Master of Management", 0),
+                     ("Columbia University", "M.B.A.", 3), ("University of British Columbia", "MBA", 0), ("University of Michigan", "MBA", 1), ("Yale University", "BA, History", 0), ("University of Massachusetts Dartmouth", "MBA", 0), ("Duke University", "MBA", 1)):
+    ok(E.find("management", [dict(name=n, degree=deg, full_degree=True)], [])[0] == want, f"MBA colleges elsewhere: {n} {deg}: {want}")
+for want, names in ((3, "Google India Pvt Ltd|Microsoft Corporation|Amazon.com, Inc.|Amazon Web Services|Meta (Facebook)|Uber Technologies Inc|NVIDIA Corp.|The Goldman Sachs Group, Inc.|J.P. Morgan|JPMorgan Chase & Co.|Morgan Stanley"),
+                    (0, "Applebee's|Metadata Labs|Morgan & Sons|Amazon Reseller Hub|Google Ads agency|Stripes Cafe")):
+    for n in names.split("|"):
+        ok(E.find("other", [], [job("", "", co=n)])[0] == want, f"employers elsewhere: {n}: {want}")
+for kind, want, names in (
+        ("design", 3, "National Institute of Design, Ahmedabad|NID|IDC School of Design, IIT Bombay|IIT Guwahati/B.Des|Royal College of Art|Central Saint Martins|Parsons School of Design|RISD|Pratt Institute|MIT, Cambridge/MS, Media Arts and Design"),
+        ("design", 1, "National Institute of Design, Haryana|NIFT Delhi|National Institute of Fashion Technology, Mumbai|ArtCenter College of Design|TU Delft/MSc, Interaction Design"),
+        ("design", 0, "IIT Bombay/B.Tech, Computer Science|IIT Delhi/M.Tech, VLSI Design|MIT International Institute of Design, Pune|NIFT Patna|Pearl Academy, Delhi|SRCC/B.Com|University of Delhi/B.Com"),
+        ("finance", 3, "Shri Ram College of Commerce|Hindu College, University of Delhi/B.Com (Hons)|ICAI/Chartered Accountant|Institute of Chartered Accountants of India|/CA|IIM Ahmedabad/PGDM|London School of Economics/MSc Finance|"
+                       "University of Oxford/BA, Economics and Management|The Wharton School|Harvard University/MBA"),
+        ("finance", 1, "Lady Shri Ram College for Women/B.Com|New York University/BS, Accounting|Bocconi University/MSc Finance|MDI Gurgaon/PGDM|NM College, Mumbai/B.Com"),
+        ("finance", 0, "ICAI/CA Inter|ICAI/CA Final, Group 1 cleared|ICAI/CA (pursuing)|Institute of Cost Accountants of India/CMA|Hindu College/BA, History|Hindu College, Moradabad/B.Com|Stanford University/BS, Biology|Millikin University/BS, Accounting|IIT Bombay/B.Tech"),
+        ("software", 0, "ICAI/Chartered Accountant|SRCC/B.Com|NID Ahmedabad/B.Des"),
+        ("law", 3, "NLSIU Bangalore|National Law School of India University|National Law University, Delhi|NLU Delhi|NALSAR, Hyderabad|Harvard Law School/JD|Yale University/J.D.|NYU School of Law/LLM|University of Cambridge/LL.M"),
+        ("law", 1, "WBNUJS, The West Bengal National University of Juridical Sciences|Gujarat National Law University|Symbiosis Law School, Pune|Georgetown University/LLM|University of Chicago Law School"),
+        ("law", 0, "National Law University, Odisha|National Law University, Jodhpur|Yale University/BA, History|Symbiosis Law School, Noida|University of Delhi/LLB"),
+        ("media", 3, "Indian Institute of Mass Communication, New Delhi|Columbia Journalism School|Stanford University/MA, Journalism|University of Southern California/MA, Public Relations"),
+        ("media", 1, "Symbiosis Institute of Media & Communication|Xavier Institute of Communications|Savitribai Phule Pune University/MA, Media Studies"),
+        ("media", 0, "Savitribai Phule Pune University/B.E.|Symbiosis Institute of Business Management|Harvard University/BS, Physics"),
+        ("medical", 3, "AIIMS, New Delhi|All India Institute of Medical Sciences|PGIMER, Chandigarh|Christian Medical College, Vellore|Johns Hopkins University|Harvard Medical School/MD"),
+        ("medical", 1, "JIPMER, Puducherry|Armed Forces Medical College, Pune|UCLA/MD"),
+        ("medical", 0, "AIIMS Patna|Christian Medical College, Ludhiana|Yale University/BA, Economics|Harvard University/BA, Government"),
+        ("other", 0, "NID Ahmedabad|Harvard University/PhD")):
+    for n, deg in ((x.split("/", 1) if "/" in x else (x, "")) for x in names.split("|")):
+        got = E.find(kind, [dict(name=n, degree=deg, full_degree=True)], [])
+        ok(got[0] == want, f"other fields: {n} {deg} for {kind}: {want}, got {got}")
+ok(E.find("finance", [dict(name="ICAI", degree="Chartered Accountant", full_degree=False)], [])[0] == 0, "a CA still under way doesn't count")
+ok(E.find("software", sc("Stanford University") + sc("IIT Bombay"), [job("", "", co="Google")])[0] == 5, "two listed colleges and an employer still stop at 5")
 ok(E.find("software", sc("VIT Vellore") + sc("IIT Madras"), [])[0] == 3, "the better college counts, whichever is listed first")
 ok(E.find("software", sc("VIT Vellore"), [job("", "", co="Swiggy")]) == (4, ["VIT", "Swiggy"]), "a second-tier college with a listed employer stays below a first-tier one")
 ok(E.find("management", sc("ISB", False), [])[0] == 0, "a short course doesn't count")
