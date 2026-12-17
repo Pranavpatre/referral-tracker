@@ -13,6 +13,7 @@ ok((row("a@x.com")["signup_link"], row("a@x.com")["signup_source"]) == ("linkedi
 land("/get-referred?utm_campaign=reddit", ua=C); signup("c@x.com", C); ok(row("c@x.com")["signup_link"] == "reddit", "utm_campaign works")
 signup("d@x.com", D); ok(row("d@x.com")["signup_link"] == "" , "no link, none recorded")
 req("/?via=%3Cscript%3Ealert(1)%3C/script%3E", ua="Mozilla/5.0 EEE")
+for ua in (A, "Mozilla/5.0 EEE"): req("/t", ua=ua, raw=json.dumps({"s": "/", "here": 1}).encode())  # they moved the mouse: people, not bots
 s, b, _ = req("/admin/insights?days=30&to=/refer&tag=Blind+DM", sid=sadm)
 ok(s == 200 and "/refer?via=blind-dm" in b, "link maker"); ok("<td>linkedin-post-1</td><td>1</td><td>1</td>" in b, "report row")
 ok("<script>alert" not in b and "script-alert-1-script" in b, "tag is safe"); ok("/?via=x" in req("/admin/insights?to=/&tag=x", sid=sadm)[1], "homepage link")

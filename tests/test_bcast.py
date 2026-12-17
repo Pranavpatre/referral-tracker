@@ -46,7 +46,7 @@ ok("Role you want next" in b and 'name="resume"' in b and "GitHub or portfolio" 
 base = dict(csrf=cc, name="Cand Person", linkedin_url="https://www.linkedin.com/in/cand", **{"as": "candidate"})
 ok("Add your resume" in txt(send("/profile", dict(base, seeking="Backend Engineer"), cs, files={})), "resume required at creation")
 ok("must be a PDF" in txt(send("/profile", dict(base, seeking="Backend Engineer"), cs, files={"resume": ("cv.doc", b"PK nope")})), "non-PDF refused")
-ok("Add the role" in txt(send("/profile", dict(base), cs, files={"resume": ("cv.pdf", PDF)})), "role required")
+ok("Pick the role" in txt(send("/profile", dict(base), cs, files={"resume": ("cv.pdf", PDF)})), "role required")
 ok("must start with https" in txt(send("/profile", dict(base, seeking="BE", portfolio_url="javascript:alert(1)"), cs, files={"resume": ("cv.pdf", PDF)})), "bad portfolio link refused")
 s = send("/profile", dict(base, seeking="Backend Engineer", years_exp="5", portfolio_url="https://github.com/cand", brief="I build payment systems."),
          cs, files={"resume": ("My CV.pdf", PDF)})
@@ -78,7 +78,7 @@ b = txt(send("/broadcasts", sid=cs))
 ok("Senior Backend Engineer" in b and "Acme" in b and "Ask Ref for a referral" in b and "&lt;b&gt;Payments" in b, "list shows it, escaped")
 ok("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123" in b, "ask link carries the job")
 ok("Senior Backend" in txt(send("/broadcasts?q=bangalore", sid=cs)) and "Senior Backend" not in txt(send("/broadcasts?q=zzz", sid=cs)), "search")
-ok('href="/broadcasts"' in txt(send("/", sid=cs)) and 'href="/broadcasts"' not in txt(send("/")), "nav link only once signed in")
+ok('href="/broadcasts"' in txt(send("/find", sid=cs)) and 'href="/broadcasts"' not in txt(send("/")), "nav link only once signed in")
 # ask from broadcast: job prefilled, profile resume used, portfolio + brief prefilled
 b = txt(send("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123", sid=cs))
 print([x in b for x in ('value="https://jobs.example/123"', "Your profile resume (new.pdf) goes with this", "https://github.com/cand", "I build payment systems.")])

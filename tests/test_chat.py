@@ -62,8 +62,8 @@ ok("Wait for Ravi to reply" in html and 'name="body"' not in html, "thread tells
 s, html = req(f"/messages/{conv['id']}", nck)
 ok(s == 404, "someone else gets 404 on the thread")
 # referrer sees it
-s, html = req("/", rck)
-ok("1 unread message" in html, "Home shows unread count")
+s, html = req("/referrals", rck)
+ok("Messages <i>1</i>" in html, "menu shows unread count")
 s, html = req("/referrals?tab=messages", rck)
 ok("Cam Lee" in html and "what is the team like" in html and "Messages <i>1</i>" in html, "Messages tab lists the conversation with count")
 s, html = req(f"/messages/{conv['id']}", rck)
