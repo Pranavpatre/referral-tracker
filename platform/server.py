@@ -143,7 +143,7 @@ CSS = (HERE / "style.css").read_text()
 ASSETS = {  # brand files from refsort-brand/, served from this origin so the CSP stays 'self'
     name: ((HERE / "assets" / name).read_bytes(), ctype)
     for name, ctype in [("favicon.svg", "image/svg+xml"), ("favicon.ico", "image/x-icon"), ("favicon-96.png", "image/png"),
-                        ("favicon-180.png", "image/png"), ("bell.js", "text/javascript; charset=utf-8"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
+                        ("favicon-180.png", "image/png"), ("bell.js", "text/javascript; charset=utf-8"), ("party.js", "text/javascript; charset=utf-8"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
                         ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
                         ("kit.js", "text/javascript; charset=utf-8"), ("careers.js", "text/javascript; charset=utf-8"), ("profile.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
@@ -2370,15 +2370,16 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         careers_changed = not asker and (f.get("careers_url", "") or "") != (u["careers_url"] or "")
         u = self.reload_user()
         nxt = safe_next(f.get("next", ""))
-        if first and nxt and not nxt.startswith(("/dashboard", "/referrals")):
+        if first and asker and nxt and not nxt.startswith(("/dashboard", "/referrals")):
             return self.redirect(nxt)
-        if gives and not first and careers_changed and u["careers_url"] and fetch_jobs.detect(u["careers_url"])[0]:
-            return self.roles_refresh({"csrf": u["csrf"]}, saved=True)
-        if first and gives and u["careers_url"]:
-            return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
-        if gives and not was:  # a page of their own from now on, so show them that side
+        self.new_page = bool(gives and not was)  # Requests opens with the share pop-up, this once
+        if self.new_page:  # a page of their own from now on, so show them that side
             store.run("UPDATE users SET side = 'refer' WHERE id = ?", (u["id"],))
-            return self.redirect("/referrals")
+            if u["careers_url"]:
+                return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
+            return self.redirect("/referrals?new=1")
+        if gives and careers_changed and u["careers_url"] and fetch_jobs.detect(u["careers_url"])[0]:
+            return self.roles_refresh({"csrf": u["csrf"]}, saved=True)
         if first:
             return self.redirect("/find")
         side = "candidate" if asker else "referrer"
@@ -2578,7 +2579,10 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 {flash(msg, err)}{start}{self.work_note(u)}{load}{filters}{lists}</section>{self.requests_rail(u, everyone, roles_n)}</div><script src="/assets/kit.js" defer></script>"""
         if store.q("SELECT COUNT(*) FROM requests WHERE referrer_id = ? AND opened_at IS NOT NULL", (u["id"],), one=True)[0] >= 3:
             body += self.feedback_box(u, "queue", "Is this list saving you time compared with your LinkedIn inbox?", "/referrals?tab=requests")
-        self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err) else None, here="/referrals"))
+        party = getattr(self, "new_page", False) or self.query().get("new") == "1"
+        if party:
+            body += self.share_popup(u)
+        self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err or party) else None, here="/referrals"))
 
     def other_request(self, r, role):
         """One line for another request from the same person."""
@@ -2620,6 +2624,18 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return '<a class="btn" href="/account#careers_url">Change my careers page link</a>'
         return (f'<form method="post" action="/profile/roles"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
                 '<input type="hidden" name="back" value="requests"><button class="btn">Load my company\'s roles</button></form>')
+
+    def share_popup(self, u):
+        """Right after someone makes their page: party poppers, and the line to put on their LinkedIn. party.js opens it."""
+        text = f'Share referral requests here - {self.base_url()}/@{u["handle"]}'
+        post = "https://www.linkedin.com/feed/?" + urllib.parse.urlencode({"shareActive": "true", "text": text}, quote_via=urllib.parse.quote)
+        return (f'<dialog class="party" id="party" aria-labelledby="party-title"><div class="party-card"><h2 id="party-title">Your referral page is live</h2>'
+                '<p>Add it to your LinkedIn, so people ask you there and not in your DMs.</p>'
+                f'<textarea id="share-text" rows="2" aria-label="Text to share">{e(text)}</textarea>'
+                f'<a class="btn" id="party-post" autofocus href="{e(post)}" target="_blank" rel="noopener">Post on LinkedIn</a>'
+                '<button type="button" class="btn ghost" data-copy="share-text">Copy text</button>'
+                '<small>You can also paste it into your LinkedIn About section.</small>'
+                '<form method="dialog"><button class="link">Not now</button></form></div></dialog><script src="/assets/party.js" defer></script>')
 
     def setup_steps(self, u):
         """What a new referrer does, in order, until the first request arrives."""
