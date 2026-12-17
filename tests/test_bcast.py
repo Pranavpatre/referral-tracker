@@ -40,7 +40,7 @@ PDF = b"%PDF-1.4 fake resume"
 # 1. delete account not on first profile
 cid, cs, cc = user("cand@example.com")
 b = txt(send("/profile?as=candidate", sid=cs))
-ok("Delete my account" not in b, "no delete on profile creation")
+ok('danger-zone" id="delete"' not in b and 'quiet-delete" id="delete"' in b and "<details open" not in b, "delete stays small and closed during profile creation")
 ok("Role you want next" in b and 'name="resume"' in b and "GitHub or portfolio" in b and "A short intro" in b and 'enctype="multipart/form-data"' in b,
    "candidate form asks role, resume, portfolio, brief")
 base = dict(csrf=cc, name="Cand Person", linkedin_url="https://www.linkedin.com/in/cand", **{"as": "candidate"})

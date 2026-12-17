@@ -621,3 +621,4 @@ img.avatar{object-fit:cover}
 .card .ctas{display:flex;flex-wrap:wrap;gap:10px}
 /* While signing up the header holds only "Log out", so it stays one line and the progress bar can sit right under it. */
 @media (max-width:620px){body:not(.app) header.top.signed{flex-wrap:nowrap;height:56px;padding:0 18px}body:not(.app) header.top.signed nav{width:auto}}
+.quiet-delete{margin:18px auto 40px;padding:0 24px}.quiet-delete summary{color:var(--muted);cursor:pointer;font-size:14px}.quiet-delete details[open] summary{margin-bottom:10px}
