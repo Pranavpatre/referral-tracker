@@ -244,9 +244,10 @@ def _fit_models():
         relevant: bool = Field(description="True if the work counts towards the years the requested role asks for")
 
     class School(BaseModel):
-        name: str = Field(description="The college as written, with its city if given")
-        degree: str = Field(description="The degree as written, e.g. 'MBA' or 'B.Tech, Computer Science'; empty if not given")
-        full_degree: bool = Field(description="True for a full degree or full-time postgraduate programme; false for short, online or executive courses")
+        name: str = Field(description="The college as written, with its city if given. For a CA, the institute")
+        degree: str = Field(description="The degree as written, e.g. 'MBA', 'B.Tech, Computer Science' or 'Chartered Accountant'; empty if not given")
+        full_degree: bool = Field(description="True for a full degree or full-time postgraduate programme; false for short, online or executive courses. "
+                                             "A completed CA is true; CA Inter, articleship or exams still to pass are false")
 
     class Alt(BaseModel):
         role_id: str
@@ -257,12 +258,13 @@ def _fit_models():
 
     class Fit(BaseModel):
         summary: str = Field(description="One line: who they are and what they want")
-        role_type: Literal["software", "engineering", "management", "other"] = Field(
+        role_type: Literal["software", "engineering", "management", "design", "finance", "law", "media", "medical", "other"] = Field(
             description="The requested role: software (writes software or works with data), engineering (other engineering), management "
-                        "(product, business, strategy, operations or people management), or other")
+                        "(product, business, strategy, marketing, sales, operations, HR or people management), design (product, visual, fashion or other design), "
+                        "finance (accounting, finance, audit or tax), law, media (journalism, writing, PR or communications), medical, or other")
         years_needed: Optional[float] = Field(description="The least years of experience the requested role asks for, or null")
         jobs: List[Job] = Field(description="Every job in the resume, copied as written")
-        schools: List[School] = Field(description="Every college in the resume")
+        schools: List[School] = Field(description="Every college in the resume, and a CA if they have or are working towards one")
         scores: Scores = Field(description="Rubric scores for the requested role. Leave years of experience out of its must_haves: "
                                            "code works those out from jobs and years_needed. Alternatives do include them")
         knockout: str = Field(description="Short reason if a knockout applies to the requested role, else empty")
