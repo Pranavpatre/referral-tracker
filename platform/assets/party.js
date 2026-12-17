@@ -7,11 +7,19 @@
   if (/[?&]new=1/.test(location.search)) history.replaceState(null, "", location.pathname);
   box.addEventListener("click", function (ev) { if (ev.target === box) box.close(); });
 
-  // LinkedIn opens with the text filled in, as edited here. It's copied too, in case LinkedIn leaves the box empty.
-  var text = document.getElementById("share-text"), post = document.getElementById("party-post");
-  post.addEventListener("click", function () {
-    post.href = "https://www.linkedin.com/feed/?shareActive=true&text=" + encodeURIComponent(text.value);
-    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text.value).catch(function () {});
+  // Both buttons copy their text, as edited here, and open LinkedIn: the profile to paste it into, or a new post with it filled in.
+  box.querySelectorAll("a[data-share]").forEach(function (a) {
+    var text = document.getElementById(a.getAttribute("data-share")), label = a.textContent;
+    a.addEventListener("click", function () {
+      if (a.id === "party-post") a.href = "https://www.linkedin.com/feed/?shareActive=true&text=" + encodeURIComponent(text.value);
+      // Copied at once, not in the background: the new tab takes the focus, and a late copy would be refused.
+      text.select();
+      var ok = document.execCommand("copy");
+      if (!ok && navigator.clipboard) navigator.clipboard.writeText(text.value).catch(function () {});
+      if (!ok) return;
+      a.textContent = "Copied. Opening LinkedIn";
+      setTimeout(function () { a.textContent = label; }, 2500);
+    });
   });
 
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
