@@ -172,6 +172,21 @@ def _score(v):
         return None
 
 
+def _must_have_cap(musts, function):
+    """The highest fit the must-haves allow, so one that's missing can't be averaged away by the rest."""
+    if function == 0:
+        return KNOCKOUT_CAP  # a different line of work
+    cap = 100
+    for r in musts if isinstance(musts, list) else []:
+        v = _score(r)
+        dealbreaker = isinstance(r, dict) and r.get("dealbreaker")
+        if v == 0 and (dealbreaker or (function is not None and function <= 1)):
+            return KNOCKOUT_CAP
+        if v == 0 or (dealbreaker and (v is None or v < 3)):
+            cap = STRETCH_CAP
+    return cap
+
+
 def score_match(m):
     """Fit from the rubric scores (see references/fit-rubric.md). Returns (fit, coverage) or None."""
     s = m.get("scores")
@@ -189,11 +204,22 @@ def score_match(m):
             got += w * v / 3
             known += w
     fit = round(got)
-    if any(v is not None and v <= 2 for v in (_score(s.get("level")), _score(s.get("function")))):
+    function = _score(s.get("function"))
+    if any(v is not None and v <= 2 for v in (_score(s.get("level")), function)):
         fit = min(fit, STRETCH_CAP)
+    if not m.get("rough"):  # a keyword guess can't tell that something is missing, so only evidence read properly is capped
+        fit = min(fit, _must_have_cap(s.get("must_haves"), function))
     if m.get("knockout"):
         fit = min(fit, KNOCKOUT_CAP)
     return fit, known
+
+
+def _must_haves_unknown(m):
+    """The right kind of work, a low score, and not one must-have known: that's too little to say no."""
+    s = m.get("scores") or {}
+    musts, function = s.get("must_haves"), _score(s.get("function"))
+    return (not m.get("rough") and m["fit"] < 50 and function is not None and function >= 2
+            and isinstance(musts, list) and bool(musts) and all(_score(r) is None for r in musts))
 
 
 def apply_rubric(c):
@@ -213,7 +239,7 @@ def apply_rubric(c):
     best = ms[0]
     if best.get("knockout"):
         c["verdict"] = "no_match"
-    elif best.get("evidence_coverage", 100) < 50:
+    elif best.get("evidence_coverage", 100) < 50 or _must_haves_unknown(best):
         c["verdict"] = "needs_info"
     elif best["fit"] >= 75:
         c["verdict"] = "strong"
