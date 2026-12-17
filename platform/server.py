@@ -140,6 +140,12 @@ FOOTER = ('<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
           + (' · <a href="/contact">Contact</a>' if CONTACT else ""))
 
 
+def fit_count(referrer_id):
+    """How many of everyone who asked this referrer fit a role, decided or not. Home and Requests both show this number."""
+    return store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND fit_state = 'done' "
+                   "AND verdict IN ('strong', 'possible')", (referrer_id,), one=True)["n"]
+
+
 def sides(u):
     """(refers, looks for referrals, has sent asks). Someone who doesn't refer is a candidate; a referrer becomes one
     too once they send an ask."""
@@ -1051,7 +1057,7 @@ and you get your company's bonus.</p></div></section>"""
             rows = store.q("SELECT * FROM requests WHERE referrer_id = ? AND status IN ('new', 'reviewing', 'waiting') "
                            "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
             new = sum(1 for r in rows if r["status"] == "new")
-            fits = sum(1 for r in rows if r["verdict"] in ("strong", "possible") and r["fit_state"] == "done")
+            fits = fit_count(u["id"])
             done = store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND status = 'referred'", (u["id"],), one=True)["n"]
             ever = store.q("SELECT 1 FROM requests WHERE referrer_id = ? LIMIT 1", (u["id"],), one=True)
             items = "".join(
@@ -2157,7 +2163,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                            "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
         total = len(everyone)
         counts = {k: sum(1 for r in everyone if r["status"] in sts) for k, (_, sts) in STAGES.items()}
-        fits = sum(1 for r in everyone if r["verdict"] in ("strong", "possible") and r["fit_state"] == "done")
+        fits = fit_count(u["id"])
         pending = any(r["fit_state"] == "pending" for r in everyone)
         stage = qy.get("stage")
         if stage not in STAGES:  # links from before the stages existed carry ?status=
