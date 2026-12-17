@@ -46,7 +46,7 @@ ok("Role you want next" in b and 'name="resume"' in b and "GitHub or portfolio" 
 base = dict(csrf=cc, name="Cand Person", linkedin_url="https://www.linkedin.com/in/cand", **{"as": "candidate"})
 ok("Add your resume" in txt(send("/profile", dict(base, seeking="Backend Engineer"), cs, files={})), "resume required at creation")
 ok("must be a PDF" in txt(send("/profile", dict(base, seeking="Backend Engineer"), cs, files={"resume": ("cv.doc", b"PK nope")})), "non-PDF refused")
-ok("Add the role" in txt(send("/profile", dict(base), cs, files={"resume": ("cv.pdf", PDF)})), "role required")
+ok("Pick the role" in txt(send("/profile", dict(base), cs, files={"resume": ("cv.pdf", PDF)})), "role required")
 ok("must start with https" in txt(send("/profile", dict(base, seeking="BE", portfolio_url="javascript:alert(1)"), cs, files={"resume": ("cv.pdf", PDF)})), "bad portfolio link refused")
 s = send("/profile", dict(base, seeking="Backend Engineer", years_exp="5", portfolio_url="https://github.com/cand", brief="I build payment systems."),
          cs, files={"resume": ("My CV.pdf", PDF)})

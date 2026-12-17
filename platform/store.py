@@ -186,6 +186,8 @@ def db():
                                  ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1"),
                                  # Sign in with LinkedIn (name, email and photo).
                                  ("users", "linkedin_sub", "TEXT"),
+                                 # The LinkedIn account that confirmed someone's name, and the name it gave: the tick on their photo.
+                                 ("users", "li_proof", "TEXT DEFAULT ''"), ("users", "li_name", "TEXT DEFAULT ''"),
                                  # Where someone was headed when they signed up, kept across the email confirmation.
                                  ("users", "signup_next", "TEXT DEFAULT ''"),
                                  # Candidate profile: a resume kept for every ask, a portfolio, a short brief, the role wanted.
