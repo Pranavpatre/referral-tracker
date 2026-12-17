@@ -3,29 +3,31 @@
     {
       "key": "lockup",
       "kind": "made",
-      "flat": 0.743,
-      "grain": 0.59,
-      "light": 48,
-      "palette": 1,
+      "flat": 0.985,
+      "grain": 0.05,
+      "light": 102.6,
+      "palette": null,
       "mean": [
-        227,
-        78,
-        37
+        237,
+        235,
+        230
       ],
       "file": "board/lockup.png",
-      "verdict": []
+      "verdict": [
+        "flat"
+      ]
     },
     {
       "key": "symbol",
       "kind": "made",
-      "flat": 0.691,
-      "grain": 0.73,
-      "light": 42.6,
+      "flat": 0.565,
+      "grain": 0.79,
+      "light": 57.1,
       "palette": 1,
       "mean": [
-        230,
-        79,
-        37
+        25,
+        100,
+        88
       ],
       "file": "board/symbol.png",
       "verdict": []
@@ -33,14 +35,14 @@
     {
       "key": "symbol3d",
       "kind": "made",
-      "flat": 0.457,
+      "flat": 0.459,
       "grain": 0.41,
-      "light": 57.6,
+      "light": 57.4,
       "palette": 1,
       "mean": [
-        43,
-        34,
-        32
+        29,
+        37,
+        38
       ],
       "file": "board/symbol3d.png",
       "verdict": []
@@ -48,14 +50,14 @@
     {
       "key": "silhouette",
       "kind": "made",
-      "flat": 0.945,
-      "grain": 0.54,
-      "light": 28.1,
+      "flat": 0.943,
+      "grain": 0.39,
+      "light": 32.1,
       "palette": null,
       "mean": [
-        239,
-        239,
-        235
+        245,
+        244,
+        240
       ],
       "file": "board/silhouette.png",
       "verdict": []
@@ -63,14 +65,14 @@
     {
       "key": "crop",
       "kind": "made",
-      "flat": 0.587,
-      "grain": 1.12,
-      "light": 138.7,
+      "flat": 0.611,
+      "grain": 1.09,
+      "light": 107.8,
       "palette": 1,
       "mean": [
-        110,
-        55,
-        41
+        32,
+        58,
+        50
       ],
       "file": "board/crop.png",
       "verdict": []
@@ -78,14 +80,14 @@
     {
       "key": "palette",
       "kind": "made",
-      "flat": 0.876,
-      "grain": 0.25,
-      "light": 217.9,
+      "flat": 0.786,
+      "grain": 0.05,
+      "light": 224.9,
       "palette": 1,
       "mean": [
-        164,
-        145,
-        133
+        143,
+        158,
+        151
       ],
       "file": "board/palette.png",
       "verdict": []
@@ -93,14 +95,14 @@
     {
       "key": "gradients",
       "kind": "made",
-      "flat": 0.435,
-      "grain": 0.89,
-      "light": 209.4,
+      "flat": 0.476,
+      "grain": 0.96,
+      "light": 211.1,
       "palette": 1,
       "mean": [
-        88,
-        62,
-        56
+        54,
+        67,
+        61
       ],
       "file": "board/gradients.png",
       "verdict": []
@@ -108,14 +110,14 @@
     {
       "key": "type",
       "kind": "made",
-      "flat": 0.963,
+      "flat": 0.961,
       "grain": 0,
-      "light": 110.2,
+      "light": 113.8,
       "palette": null,
       "mean": [
-        226,
-        227,
-        223
+        234,
+        232,
+        228
       ],
       "file": "board/type.png",
       "verdict": []
@@ -123,27 +125,42 @@
     {
       "key": "visual0",
       "kind": "tile",
-      "flat": 0.246,
-      "grain": 1.84,
-      "light": 73.7,
-      "palette": null,
+      "flat": 0.431,
+      "grain": 1.34,
+      "light": 109.2,
+      "palette": 1,
       "mean": [
-        191,
-        187,
-        181
+        60,
+        105,
+        97
       ],
-      "file": "tiles/key.png",
+      "file": "tiles/cover.png",
       "verdict": []
     },
     {
       "key": "visual1",
       "kind": "tile",
-      "flat": 0.269,
-      "grain": 1.11,
-      "light": 76,
+      "flat": 0.246,
+      "grain": 1.84,
+      "light": 77.8,
       "palette": null,
       "mean": [
+        189,
         187,
+        182
+      ],
+      "file": "tiles/key.png",
+      "verdict": []
+    },
+    {
+      "key": "visual2",
+      "kind": "tile",
+      "flat": 0.27,
+      "grain": 1.11,
+      "light": 76.7,
+      "palette": null,
+      "mean": [
+        186,
         186,
         181
       ],
@@ -151,16 +168,16 @@
       "verdict": []
     },
     {
-      "key": "visual2",
+      "key": "visual3",
       "kind": "tile",
-      "flat": 0.101,
+      "flat": 0.102,
       "grain": 2.03,
       "light": 71.6,
-      "palette": 0.997,
+      "palette": 0.064,
       "mean": [
-        112,
+        110,
         98,
-        84
+        85
       ],
       "file": "tiles/rack.png",
       "verdict": []
@@ -168,14 +185,14 @@
     {
       "key": "app0",
       "kind": "tile",
-      "flat": 0.648,
-      "grain": 0.46,
-      "light": 200,
-      "palette": 1,
+      "flat": 0.676,
+      "grain": 0.47,
+      "light": 205.9,
+      "palette": null,
       "mean": [
-        157,
-        151,
-        148
+        153,
+        155,
+        151
       ],
       "file": "tiles/site.png",
       "verdict": []
@@ -184,13 +201,13 @@
       "key": "app1",
       "kind": "tile",
       "flat": 0.192,
-      "grain": 0.91,
-      "light": 143,
-      "palette": 0.907,
+      "grain": 0.79,
+      "light": 171,
+      "palette": 0.629,
       "mean": [
-        182,
-        136,
-        115
+        138,
+        145,
+        128
       ],
       "file": "tiles/phone.png",
       "verdict": []
@@ -198,14 +215,14 @@
     {
       "key": "app2",
       "kind": "tile",
-      "flat": 0.159,
+      "flat": 0.165,
       "grain": 0.77,
       "light": 151.6,
       "palette": 1,
       "mean": [
-        123,
-        103,
-        91
+        101,
+        107,
+        97
       ],
       "file": "tiles/wall.png",
       "verdict": []
@@ -213,14 +230,14 @@
     {
       "key": "app3",
       "kind": "tile",
-      "flat": 0.635,
-      "grain": 0.54,
-      "light": 119.7,
+      "flat": 0.667,
+      "grain": 0.55,
+      "light": 129.5,
       "palette": 1,
       "mean": [
-        228,
-        215,
-        207
+        212,
+        218,
+        213
       ],
       "file": "tiles/badge.png",
       "verdict": []
@@ -243,14 +260,14 @@
     {
       "key": "symbol3d",
       "kind": "picture",
-      "flat": 0.457,
+      "flat": 0.459,
       "grain": 0.41,
-      "light": 57.6,
+      "light": 57.4,
       "palette": 1,
       "mean": [
-        43,
-        34,
-        32
+        29,
+        37,
+        38
       ],
       "file": "board/symbol3d.png",
       "verdict": []
@@ -260,10 +277,10 @@
       "kind": "picture",
       "flat": 0.246,
       "grain": 1.48,
-      "light": 71,
+      "light": 78.8,
       "palette": null,
       "mean": [
-        192,
+        189,
         187,
         181
       ],
@@ -274,22 +291,24 @@
       "key": "rack",
       "kind": "picture",
       "flat": 0.107,
-      "grain": 1.55,
-      "light": 69.9,
-      "palette": 0.998,
+      "grain": 1.54,
+      "light": 69.8,
+      "palette": 0.076,
       "mean": [
-        108,
-        93,
-        81
+        105,
+        94,
+        82
       ],
       "file": "imagery/rack.png",
-      "verdict": []
+      "verdict": [
+        "off palette"
+      ]
     },
     {
       "key": "corridor",
       "kind": "picture",
       "flat": 0.258,
-      "grain": 0.64,
+      "grain": 0.63,
       "light": 73.2,
       "palette": null,
       "mean": [
@@ -305,12 +324,12 @@
       "kind": "picture",
       "flat": 0.389,
       "grain": 0.59,
-      "light": 55.2,
+      "light": 59.9,
       "palette": null,
       "mean": [
-        214,
-        212,
-        208
+        210,
+        213,
+        209
       ],
       "file": "imagery/hands.png",
       "verdict": []
@@ -320,12 +339,12 @@
       "kind": "picture",
       "flat": 0.799,
       "grain": 0.25,
-      "light": 54.6,
+      "light": 54.9,
       "palette": null,
       "mean": [
-        228,
-        224,
-        219
+        223,
+        225,
+        220
       ],
       "file": "imagery/badge.png",
       "verdict": []
@@ -334,26 +353,28 @@
       "key": "phone",
       "kind": "picture",
       "flat": 0.223,
-      "grain": 0.59,
-      "light": 167.4,
-      "palette": 0.932,
+      "grain": 0.57,
+      "light": 178.3,
+      "palette": 0.593,
       "mean": [
-        182,
-        138,
-        118
+        140,
+        144,
+        127
       ],
       "file": "imagery/phone.png",
-      "verdict": []
+      "verdict": [
+        "off palette"
+      ]
     },
     {
       "key": "wall",
       "kind": "picture",
       "flat": 0.137,
       "grain": 0.57,
-      "light": 170.8,
+      "light": 171.7,
       "palette": null,
       "mean": [
-        137,
+        136,
         134,
         125
       ],
@@ -377,12 +398,13 @@
     }
   ],
   "shape": {
-    "iou": 0.213,
+    "iou": 0.038,
     "ratioSymbol": 0.89,
-    "ratioObject": 0.83
+    "ratioObject": 0.66
   },
   "notes": [
-    "app2 and visual2 sit one above the other on almost the same ground.",
+    "lockup and silhouette sit one above the other on almost the same ground.",
+    "app2 and visual3 sit one above the other on almost the same ground.",
     "app0 and palette sit one above the other on almost the same ground."
   ]
 }

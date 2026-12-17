@@ -71,85 +71,85 @@
       "close the cuts",
       "add a third cut",
       "set the name in another face",
-      "put it in vermilion on vermilion",
+      "put it in green or black on green",
       "tilt or outline it"
     ],
-    "favicon_note": "Redrawn for 16 px: heavier stem, larger counter, one cut instead of two, on a square Vermilion plate.",
+    "favicon_note": "Redrawn for 16 px: heavier stem, larger counter, one cut instead of two, on a square Green plate.",
     "lockup_note": "The primary lockup is the wordmark alone: its cut R is the symbol, so the symbol is not set beside it. The symbol stands alone as avatar, favicon and stamp."
   },
   "colour": {
     "palette": [
       {
-        "name": "Vermilion",
-        "hex": "#F04E23",
+        "name": "Green",
+        "hex": "#0E5A4E",
         "role": "brand",
         "share": 22,
-        "use": "the top of every pile: the first ask, the main button, the plate behind the symbol"
+        "use": "the top of every pile: the first ask, a strong fit, the main button, the plate behind the symbol"
       },
       {
         "name": "Carbon",
-        "hex": "#16181B",
+        "hex": "#1A1712",
         "role": "ink",
         "share": 28,
-        "use": "text, the symbol, dark plates"
+        "use": "text, the symbol, the side menu, dark plates"
       },
       {
         "name": "Paper",
-        "hex": "#F2F2EE",
+        "hex": "#FAF8F4",
         "role": "ground",
-        "share": 40,
-        "use": "pages and light grounds; cool on purpose, never cream"
+        "share": 38,
+        "use": "pages and light grounds; text and the logo on Green"
       },
       {
-        "name": "Blush",
-        "hex": "#FFC9BB",
+        "name": "Mint",
+        "hex": "#E2EFE9",
         "role": "support",
         "share": 6,
-        "use": "the second row of a pile, quiet plates, selected rows"
+        "use": "a possible fit, quiet plates, selected rows"
       },
       {
-        "name": "Fit",
-        "hex": "#00A497",
-        "role": "accent",
-        "share": 4,
-        "use": "one meaning only: a strong fit (the fit score, the 'strong fit' tag)"
+        "name": "Beige",
+        "hex": "#F1ECE2",
+        "role": "support",
+        "share": 6,
+        "use": "second buttons, tags, the ground behind an empty photo"
       }
     ],
     "pairs": [
       {
-        "fg": "#16181B",
-        "bg": "#F2F2EE",
+        "fg": "#1A1712",
+        "bg": "#FAF8F4",
         "use": "text"
       },
       {
-        "fg": "#16181B",
-        "bg": "#F04E23",
+        "fg": "#FAF8F4",
+        "bg": "#0E5A4E",
         "use": "text"
       },
       {
-        "fg": "#F2F2EE",
-        "bg": "#16181B",
+        "fg": "#FAF8F4",
+        "bg": "#1A1712",
         "use": "text"
       },
       {
-        "fg": "#16181B",
-        "bg": "#FFC9BB",
+        "fg": "#1A1712",
+        "bg": "#E2EFE9",
         "use": "text"
       },
       {
-        "fg": "#F04E23",
-        "bg": "#16181B",
-        "use": "large"
+        "fg": "#0E5A4E",
+        "bg": "#FAF8F4",
+        "use": "text"
       },
       {
-        "fg": "#F2F2EE",
-        "bg": "#F04E23",
-        "use": "large"
+        "fg": "#0E5A4E",
+        "bg": "#E2EFE9",
+        "use": "text"
       },
       {
-        "fg": "#16181B",
-        "bg": "#00A497",
-        "use": "ui"
+        "fg": "#1A1712",
+        "bg": "#F1ECE2",
+        "use": "text"
       }
     ]
   },
@@ -191,15 +191,15 @@
       "angle": 180,
       "stops": [
         {
-          "hex": "#FFA28A",
+          "hex": "#5FA592",
           "at": 0
         },
         {
-          "hex": "#F04E23",
+          "hex": "#0E5A4E",
           "at": 45
         },
         {
-          "hex": "#BF2F00",
+          "hex": "#06392F",
           "at": 100
         }
       ],
@@ -207,7 +207,7 @@
       "use": "the cover, the site hero, posters"
     },
     {
-      "name": "Ember",
+      "name": "Night",
       "type": "radial",
       "centre": [
         28,
@@ -215,11 +215,11 @@
       ],
       "stops": [
         {
-          "hex": "#6D1600",
+          "hex": "#0E5A4E",
           "at": 0
         },
         {
-          "hex": "#16181B",
+          "hex": "#1A1712",
           "at": 72
         }
       ],
@@ -229,16 +229,16 @@
     {
       "name": "Shortlist",
       "type": "mesh",
-      "base": "#F2F2EE",
+      "base": "#FAF8F4",
       "points": [
         {
-          "hex": "#FFC9BB",
+          "hex": "#BFDDD1",
           "x": 20,
           "y": 28,
           "size": 55
         },
         {
-          "hex": "#F04E23",
+          "hex": "#0E5A4E",
           "x": 88,
           "y": 82,
           "size": 38
@@ -250,7 +250,7 @@
   ],
   "element": {
     "name": "The cut",
-    "what": "Any list or pile is drawn as bars cut by the symbol's slot, longest first, the top bar in Vermilion and the rest in Carbon or Blush.",
+    "what": "Any list or pile is drawn as bars cut by the symbol's slot, longest first, the top bar in Green and the rest in Carbon or Mint.",
     "rule": "One cut pile per surface, always in order of fit and always holding real items, never decorative stripes. Slots keep the symbol's proportion: a third of a bar's height.",
     "file": "element/cut.svg"
   },
@@ -300,30 +300,30 @@
     }
   },
   "imagery": {
-    "idea": "Real desks, walls and hands in daylight: piles of paper with one vermilion card on top, the one ask that fits.",
-    "rule": "Paper, Carbon and soft daylight; exactly one Vermilion thing per picture, always the ask or the person that matters. The 3D symbol is the only object in full Vermilion.",
+    "idea": "Real desks, walls and hands in daylight: piles of paper with one green card on top, the one ask that fits.",
+    "rule": "Paper, Carbon and soft daylight; exactly one Green thing per picture, always the ask or the person that matters. The 3D symbol is the only object in full Green.",
     "model": "manual:gemini",
     "style": "Photograph lit by one soft daylight source from the upper left, soft long shadows falling to the lower right, matte surfaces, fine film grain, muted natural colour with clean deep blacks, quiet, orderly and exact.",
     "shots": [
       {
         "id": "symbol3d",
         "kind": "symbol3d",
-        "subject": "The attached shape as one thick solid object of matte vermilion-glazed ceramic, about the size of a hand, standing upright on its lower edge, front-on, its two horizontal slots cut cleanly through",
-        "ground": "carbon black #16181B",
+        "subject": "The attached shape as one thick solid object of matte green-glazed ceramic, about the size of a hand, standing upright on its lower edge, front-on, its two horizontal slots cut cleanly through",
+        "ground": "carbon black #1A1712",
         "ratio": "16:9",
         "ref": "logo/png/symbol.png"
       },
       {
         "id": "pile",
         "kind": "world",
-        "subject": "A tall uneven stack of unopened white envelopes and folded letters on a pale desk, seen from the side at desk height, one single vermilion card lying flat on the very top, a large empty pale wall filling the upper half of the frame",
+        "subject": "A tall uneven stack of unopened white envelopes and folded letters on a pale desk, seen from the side at desk height, one single green card lying flat on the very top, a large empty pale wall filling the upper half of the frame",
         "ratio": "16:9",
         "straight": true
       },
       {
         "id": "rack",
         "kind": "scene",
-        "subject": "A wooden wall rack of square pigeonholes, front-on and level, most slots stuffed with crumpled paper, one slot near the top left holding a single clean vermilion card",
+        "subject": "A wooden wall rack of square pigeonholes, front-on and level, most slots stuffed with crumpled paper, one slot near the top left holding a single clean green card",
         "ratio": "16:9"
       },
       {
@@ -342,8 +342,8 @@
       {
         "id": "badge",
         "kind": "object",
-        "subject": "One blank white employee ID badge in a clear holder hanging straight from a vermilion lanyard, seen exactly front-on, centred, with room around it",
-        "ground": "paper grey #F2F2EE",
+        "subject": "One blank white employee ID badge in a clear holder hanging straight from a green lanyard, seen exactly front-on, centred, with room around it",
+        "ground": "paper grey #FAF8F4",
         "ratio": "4:5"
       },
       {
@@ -362,7 +362,7 @@
         "id": "tote",
         "kind": "object",
         "subject": "One blank undyed canvas tote bag hanging flat from a single hook on a pale wall, seen exactly front-on, centred",
-        "ground": "paper grey #F2F2EE",
+        "ground": "paper grey #FAF8F4",
         "ratio": "4:5"
       }
     ],
@@ -441,34 +441,35 @@
         "model": "none",
         "made": "2026-12-11"
       }
-    ]
+    ],
+    "recoloured": "17 December 2026: the vermilion things in these pictures were recoloured to Green. The prompts are the ones the originals were made with."
   },
   "assumed": [
     "The name RefSort was chosen by the founder; only obvious collisions were checked (Knuth's CWEB refsort utility, a HapHiC subcommand). No trademark search.",
-    "Teal is kept to 4% and to one meaning (strong fit) so the palette does not read as the teal-and-orange cliché."
+    "On 17 December 2026 the founder moved the brand from vermilion to green, as the colour of trust. The logo's shapes did not change."
   ],
   "board": {
     "layout": "bento",
-    "mat": "#E7E6E1",
+    "mat": "#EDE7DB",
     "silhouetteFill": "imagery/hands.png",
     "tiles": [
-      "visual0",
+      "visual1",
       "lockup",
       "app3",
       "symbol3d",
       "silhouette",
-      "visual1",
+      "visual2",
       "app4",
       "app2",
       "app1",
       "app0",
-      "visual2",
+      "visual3",
       "type",
       "palette"
     ],
     "rows": [
       [
-        "visual0",
+        "visual1",
         "lockup"
       ],
       [
@@ -477,7 +478,7 @@
         "silhouette"
       ],
       [
-        "visual1",
+        "visual2",
         "app4"
       ],
       [
@@ -486,13 +487,16 @@
       ],
       [
         "app0",
-        "visual2",
+        "visual3",
         "type"
       ]
-    ],
-    "lockupOn": "brand"
+    ]
   },
   "visuals": [
+    {
+      "name": "Cover",
+      "file": "tiles/cover.html"
+    },
     {
       "name": "Key visual",
       "file": "tiles/key.html"
@@ -613,7 +617,11 @@
     "accepted": [
       "The striped t stays: it is the wordmark's one hand-drawn move and ties it to the symbol (judge round 1 disagreed)",
       "FAIL symbol3d shape 21%: a measuring artefact. The check takes the background from the picture's corners, and this photograph's corners are darker than the lit wall around the object, so the wall is counted as object. Measured on the vermilion pixels alone, the object agrees with logo/symbol.svg at 93% (width to height 0.91 against 0.89). Picture kept.",
-      "WARN app0 printed matter floating: app0 is the website in a browser window, not print."
+      "WARN app0 printed matter floating: app0 is the website in a browser window, not print.",
+      "FAIL Mint, Beige and Paper close together (17 December 2026): these are the live site's own quiet grounds, always used with text or a border, never next to each other to tell two things apart.",
+      "FAIL lockup flat: the logo stands alone on Paper on purpose.",
+      "FAIL rack and phone colours: the wood and the skin are outside the palette. Nothing branded in them is.",
+      "FAIL symbol3d shape (green version): the same measuring artefact as before, stronger because dark green is closer to the black wall. The shape in the picture was not touched, only its colour."
     ],
     "afterJudge": [
       {
@@ -626,6 +634,13 @@
           "Silhouette window: fill cropped to the top of the hands picture, no thumb"
         ],
         "notJudged": "Three judge rounds is the limit; these fixes were not re-scored."
+      },
+      {
+        "date": "2026-12-17",
+        "fixed": [
+          "Palette moved from vermilion to green across the logo plates, gradients, pictures and tiles"
+        ],
+        "notJudged": "The blind test and the judge rounds above saw the vermilion version."
       }
     ]
   }

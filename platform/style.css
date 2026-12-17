@@ -427,7 +427,7 @@ body.app{display:grid;grid-template-columns:232px minmax(0,1fr)}
 .req-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:20px;align-items:center;margin-bottom:20px}
 .req-head .avatar{width:84px;height:84px;font-size:26px}.req-head p{margin:0}.req-head .src{vertical-align:middle}
 .rail .decide{padding:22px;margin:0}.rail .decide h2{font-size:20px;margin:0}.decide .btn:not(.small){justify-self:stretch;width:100%}
-.convo>div:not(.avatar):not(.meta){flex:1;min-width:0;display:grid}
+.convo>div:not(.avatar):not(.av):not(.meta){flex:1;min-width:0;display:grid}
 
 @media (max-width:1180px){.with-rail{grid-template-columns:minmax(0,1fr)}.rail{position:static;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start}}
 @media (max-width:860px){
@@ -557,9 +557,24 @@ main:has(.landing){max-width:1120px;padding-top:0}
 img.avatar{object-fit:cover}
 .badge-card .face{display:block;width:104px;height:104px;border-radius:50%;object-fit:cover;border:4px solid var(--surface);margin:-78px 0 14px;position:relative}
 .badge-card.has-photo .band{justify-content:flex-end}
-.photo-field{display:flex;gap:20px;align-items:flex-start}.photo-field>div:last-child{flex:1;min-width:0;display:grid;gap:12px;justify-items:start}
-.photo-field .avatar{width:84px;height:84px;font-size:26px}.photo-field label{width:100%;margin:0}.photo-field .btn.google{width:auto}
-@media (max-width:480px){.photo-field{gap:14px}.photo-field .avatar{width:64px;height:64px;font-size:20px}}
+.av{position:relative;flex:none;width:max-content;height:max-content}
+.tick{position:absolute;right:-3px;bottom:-3px;width:18px;height:18px;border-radius:50%;background:var(--brand);color:#fff;box-shadow:0 0 0 2px var(--surface);display:grid;place-items:center;font-style:normal}
+.tick svg{width:11px;height:11px}h1 .tick,h2 .tick{position:static;display:inline-grid;width:22px;height:22px;margin-left:8px;vertical-align:middle;box-shadow:none}h1 .tick svg,h2 .tick svg{width:14px;height:14px}
+.me-top .tick,.req-head .tick,.face-av .tick{width:28px;height:28px;right:2px;bottom:2px;box-shadow:0 0 0 3px var(--surface)}.me-top .tick svg,.req-head .tick svg,.face-av .tick svg{width:16px;height:16px}
+.sidebar .tick{box-shadow:0 0 0 2px var(--carbon)}
+.badge-card .face-av{margin:-78px 0 14px}.badge-card .face-av .face{margin:0}.door-who .face-av{margin-bottom:10px}.door-who .face-av .face{margin:0}
+.me-top{display:flex;gap:22px;align-items:center}.me-top .avatar{width:104px;height:104px;font-size:34px}
+.me-who{flex:1;min-width:0;display:grid;gap:6px;justify-items:start}.me-who h1{font-size:32px;margin:0;overflow-wrap:anywhere}.me-who p{margin:0;color:var(--muted)}.me-who>b{font-size:20px}.me-who small{color:var(--muted);font-size:13px}
+.me-photo{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:4px}.me-photo .btn{margin:0;width:auto;position:relative}.me-photo label.check{margin:0;font-size:14px}
+.me-photo input[type=file]{position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0;cursor:pointer}.me-photo .btn:focus-within{box-shadow:0 0 0 4px rgba(14,90,78,.22)}
+.app .complete{top:0}.complete{position:sticky;top:var(--under,56px);z-index:5;background:var(--surface);padding:12px 0 10px;border-bottom:1px solid var(--line)}
+.complete .progress{height:10px;margin:0 0 8px}.complete .progress i{transition:width .6s var(--ease)}
+.complete p{margin:0;font-size:15px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 10px}.complete b{color:var(--carbon)}.complete.full b{color:var(--brand)}
+.complete button{all:unset;cursor:pointer;color:var(--link);text-decoration:underline;text-underline-offset:3px}.complete button:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+.complete.pop .progress{animation:pop .5s var(--ease)}@keyframes pop{40%{transform:scaleY(1.9)}}
+.sparks{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:60}
+@media (max-width:480px){.me-top{gap:16px;align-items:flex-start}.me-top .avatar{width:76px;height:76px;font-size:24px}.me-who h1{font-size:26px}}
+@media (prefers-reduced-motion:reduce){.complete .progress i{transition:none}.complete.pop .progress{animation:none}}
 
 /* roles that fit you, then the rest */
 .role-part{font-size:22px;letter-spacing:-.02em;margin:18px 0 4px}
@@ -604,3 +619,5 @@ img.avatar{object-fit:cover}
 @media (max-width:760px){.three.four{grid-template-columns:1fr}.own-bar .copy,.setup-steps .copy{flex-direction:row}.own-bar .copy .btn,.setup-steps .copy .btn{width:auto;min-width:0}}
 .decide{display:grid;gap:14px;align-content:start}.decide>.btn{justify-self:start}.decide .eyebrow{margin:0}.decide form{margin:0!important}
 .card .ctas{display:flex;flex-wrap:wrap;gap:10px}
+/* While signing up the header holds only "Log out", so it stays one line and the progress bar can sit right under it. */
+@media (max-width:620px){body:not(.app) header.top.signed{flex-wrap:nowrap;height:56px;padding:0 18px}body:not(.app) header.top.signed nav{width:auto}}

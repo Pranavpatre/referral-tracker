@@ -1,0 +1,52 @@
+src = open("test_photo.py").read().split("# button on account")[0].replace("8799", "8794")
+src = src.split('OK="https://media')[0] + 'OK="https://media.licdn.com/dms/a.jpg"; PICS[OK]=pic()\n'
+exec(src)
+import functions, titles, fitcheck, pathlib
+from server import same_name
+CV = (pathlib.Path("resumes") / "chrome.pdf").read_bytes(); TICK = "Name confirmed with LinkedIn\" title"
+# --- sign-up as a job seeker: no title asked, read from the resume, role picked from the list
+sid = signin("l1", "ana@gmail.com", OK); me = lambda: row("ana@gmail.com"); tok = store.session(sid)["csrf"]
+b = get("/profile?as=candidate", f"sid={sid}")[1]
+ok('name="title"' not in b and '<select name="seeking"' in b and "<optgroup" in b and 'value="other"' in b, "sign-up: no job title question, a list of roles")
+ok('id="complete"' in b and "22% complete" in b and "Next: add your LinkedIn link" in b, "progress shows while signing up")
+ok(b.index('id="photo"') < b.index('name="name"') and "Change photo" in b, "photo comes first")
+F = dict(csrf=tok, name="Lin Kedin", linkedin_url="https://www.linkedin.com/in/ana", years_exp="7", **{"as": "candidate"})
+s, b, _ = post("/profile", sid, {**F, "seeking": "other", "seeking_other": ""}, {"resume": ("a.pdf", CV)}); ok(s == 400 and "Type the role you want next" in b, "Other needs a role typed in")
+ok("Pick the role you want next" in post("/profile", sid, {**F, "seeking": ""}, {"resume": ("a.pdf", CV)})[1], "a role is required")
+s, _, h = post("/profile", sid, {**F, "seeking": "other", "seeking_other": "Glaciologist"}, {"resume": ("a.pdf", CV)})
+ok(s == 303 and me()["seeking"] == "Glaciologist" and me()["title"] == "Senior Backend Engineer", f"typed role kept, title read from the resume ({me()['title']!r})")
+b = get("/account", f"sid={sid}")[1]; ok('value="Glaciologist"' in b and 'value="other" selected' in b and 'name="title" value="Senior Backend Engineer"' in b, "both can be changed on the account page")
+ok("<h1>Lin Kedin</h1>" in b and "77% complete" in b, "account: name at the top, further along")
+post("/profile", sid, {**F, "title": "Senior Backend Engineer", "seeking": "other", "seeking_other": "backend engineer"}); ok(me()["seeking"] == "Backend Engineer", "a typed role that is on the list becomes that one")
+ok("<option selected>Backend Engineer" in get("/account", f"sid={sid}")[1], "and is selected next time")
+post("/profile", sid, {**F, "title": "Lead Engineer", "seeking": "Backend Engineer"}); post("/profile", sid, {**F, "title": "Lead Engineer", "seeking": "Backend Engineer"}, {"resume": ("b.pdf", CV)})
+ok(me()["title"] == "Lead Engineer", "a corrected title survives a new resume")
+real = fitcheck.pdf_text; fitcheck.pdf_text = lambda d: "" if d != CV else real(d)
+post("/profile", sid, {**F, "title": "Lead Engineer", "seeking": "Backend Engineer"}, {"resume": ("c.pdf", b"%PDF-1.4 scan")}); ok(me()["title"] == "Lead Engineer", "an unreadable resume doesn't blank it")
+fitcheck.pdf_text = real
+full = {**F, "title": "Lead Engineer", "seeking": "Backend Engineer", "notice_period": "30 days", "brief": "I build ledgers."}
+b = post("/profile", sid, full)[1]; ok("100% complete" in b and "data-party" in b, "the save that completes it celebrates")
+ok("data-party" not in post("/profile", sid, full)[1] and "data-party" not in get("/account", f"sid={sid}")[1], "only once")
+ok("% complete" not in get("/find", f"sid={sid}")[1], "Find stops asking once it's full")
+b = post("/profile", sid, {**full, "name": '<b>"x', "brief": ""})[1]; ok('<b>"x' not in b and "write a short intro" in b, "names are escaped; the gap is named")
+# --- the tick
+post("/profile", sid, full); ok(TICK in get("/account", f"sid={sid}")[1], "LinkedIn sign-in puts a tick on the photo")
+post("/profile", sid, {**full, "name": "Famous Person"}); ok(TICK not in get("/account", f"sid={sid}")[1], "another name loses it"); post("/profile", sid, full)
+def person(em, name):
+    uid = store.run("INSERT INTO users (email,pw_hash,name,created_at,email_verified) VALUES (?,?,?,?,1)", (em, store.hash_pw("password123"), name, time.time())); return store.new_session(uid)
+def verify(sid_, sub, name, **kw):
+    s, _, h = post("/profile/photo/linkedin", sid_, {"csrf": store.session(sid_)["csrf"], "verify": "1", **kw}); ck = h["Set-Cookie"].split(";")[0]
+    st = urllib.parse.parse_qs(urllib.parse.urlparse(h["Location"]).query)["state"][0]; INFO.clear(); INFO.update(sub=sub, email="z@else.com", email_verified=True, name=name, picture=OK)
+    return get(f"/auth/linkedin/callback?code=a&state={st}", ck + f"; sid={sid_}")[2]["Location"]
+s2 = person("bo@x.com", "Bo Stone"); b = get("/profile?as=referrer", f"sid={s2}")[1]; ok("Verify with LinkedIn" in b and TICK not in b, "others are offered it")
+ok(verify(s2, "l9", "Someone Else").endswith("photo=other-name") and not row("bo@x.com")["li_name"] and not row("bo@x.com")["photo_file"], "a different name is refused")
+ok("isn&#x27;t the one on your profile" in get("/profile?as=referrer&photo=other-name", f"sid={s2}")[1], "and says why")
+ok(verify(s2, "l1", "Bo Stone").endswith("photo=taken"), "one LinkedIn account can't verify two people")
+ok(verify(s2, "l2", "Bo Q. Stone", **{"as": "candidate"}) == "/profile?as=candidate&photo=verified" and row("bo@x.com")["photo_file"], "the right one verifies and brings the photo")
+post("/profile", s2, dict(csrf=store.session(s2)["csrf"], name="Bo Stone", linkedin_url="https://www.linkedin.com/in/bo", company="Acme", **{"as": "referrer"}))
+b = get("/@bo", f"sid={sid}")[1]; ok(TICK in b and TICK in get("/find?type=people", f"sid={sid}")[1], "tick on their page and in the list")
+store.run("UPDATE users SET photo_file='' WHERE email='bo@x.com'"); ok(TICK in get("/@bo", f"sid={sid}")[1], "beside the name when there's no photo")
+s3 = person("new@x.com", ""); verify(s3, "l3", "New Comer"); ok(row("new@x.com")["name"] == "New Comer" and row("new@x.com")["li_name"], "an empty profile starts from LinkedIn's name")
+for a, b_, want in [("José Díaz", "jose diaz", 1), ("Shah Robin", "Robin Shah", 1), ("Robin", "Robin Shah", 0), ("Robin Shah", "Robin Shaw", 0), ("", "", 0), ("प्रिया शाह", "प्रिया शाह", 1), ("Cher", "Cher", 1)]:
+    ok(same_name(a, b_) == bool(want), f"names {a!r} / {b_!r}")
+ok("name confirmed with LinkedIn" in get("/privacy")[1] and "read your current job title" in get("/privacy")[1], "privacy says so")
