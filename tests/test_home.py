@@ -1,18 +1,23 @@
 exec(open("test_insights.py").read().split("adm, sadm, cadm = user(")[0].replace("8792","8798"))
-"""There is no signed-in Home: each side opens on its own page, with a switch between the two."""
+"""There is no signed-in Home: each side opens on its own page, and Account switches between the two."""
 for sid_, to in ((sref, "/referrals?tab=requests"), (scand, "/find")):
     s,_,h=req("/",sid=sid_); ok(s==303 and h["Location"]==to, "opens on "+to)
 b=req("/referrals",sid=sref)[1]; ok("Taking referral requests <b>On</b>" in b, "switch on Requests for referrers, on")
 ok("toggle-form\"" not in req("/find",sid=scand)[1], "not for people who only ask")
 top=lambda p,s: req(p,sid=s)[1].split("<main>")[0].split("</style>")[1]
-on=lambda t: re.search(r'class=active[^>]*>([^<]+)<',t).group(1)
 import re
-t=top("/referrals",sref); ok(on(t)=="Refer people" and "<span>Requests" in t and "My page" in t and "<span>Roles" not in t, "referrer side: its own menu")
-t=top("/find",sref); ok(on(t)=="Get referred" and "<span>Roles" in t and "My requests" in t and "My page" not in t, "a referrer can switch to the job seeker side")
-ok(on(top("/account",sref))=="Get referred" and req("/",sid=sref)[2]["Location"]=="/find", "shared pages and the logo keep the side they switched to")
-top("/referrals",sref); ok(req("/",sid=sref)[2]["Location"].startswith("/referrals"), "and back")
-t=top("/find",scand); ok(on(t)=="Get referred" and 'href="/profile?as=referrer">Refer people' in t, "job seeker: the other side offers a referral page")
-ok(on(top("/profile?as=referrer",scand))=="Refer people", "and shows as picked while they make it")
+t=top("/referrals",sref); ok("<span>Requests" in t and "My page" in t and "<span>Roles" not in t and "Get referred" not in t, "referrer side: its own menu, no switch on the page")
+t=top("/find",scand); ok("<span>Roles" in t and "My requests" in t and "Refer people" not in t, "job seeker side: its own menu, no switch on the page")
+b=req("/account",sid=sref)[1]; ok("<h2>Refer people</h2>" in b and 'href="/profile?as=candidate">Switch to Get referred' in b, "the switch is in Account")
+b=req("/profile?as=candidate",sid=sref)[1]; ok("<h1" in b and 'href="/profile?as=referrer">Switch to Refer people' in b and "<span>Roles" in b and "My page" not in b.split("<main>")[0] and "Taking referral requests" not in b, "switching stays on Account and changes the menu")
+ok("<span>Roles" in top("/account",sref) and req("/",sid=sref)[2]["Location"]=="/find" and "<h2>Get referred</h2>" in req("/account",sid=sref)[1], "and it sticks")
+req("/profile?as=referrer",sid=sref); ok(req("/",sid=sref)[2]["Location"].startswith("/referrals"), "and back")
+b=req("/profile?as=referrer",sid=scand)[1]; ok("Set up my page" in b and "Back to Get referred" in b and 'name="company"' in b, "no page yet: the switch opens the form that makes one")
+ok("<span>Roles" in top("/account",scand) and req("/",sid=scand)[2]["Location"]=="/find", "and leaving it half way changes nothing")
+html=lambda s: re.search("<html[^>]*>",req("/account",sid=s)[1]).group(0)
+for t_, want in (("dark",'data-theme="dark"'),("auto",'data-theme="auto"'),('x" onload="',""),("light","")):
+    req("/profile/theme",sid=sref,data={"csrf":cref,"theme":t_}); ok((want in html(sref)) if want else "data-theme" not in html(sref), "look: "+t_)
+ok(req("/profile/theme",sid=sref,data={"csrf":"no","theme":"dark"})[0]==403, "look needs the token")
 s,_,h=req("/profile/accepting",sid=sref,data={"csrf":cref,"back":"/referrals"}); ok(s==303 and h["Location"]=="/referrals", "returns to Requests: "+str(h["Location"]))
 ok("Taking referral requests <b>Off</b>" in req("/referrals",sid=sref)[1], "shows Off")
 ok("Not taking new referral requests" in req("/@ref-acme")[1], "public page closed")

@@ -28,15 +28,15 @@ FUNCTIONS = [
         r"\bdata scien", r"\banalyst\b", r"\banalytics\b", r"\bdata engineer", r"\bbusiness intelligence\b"]),
     ("research", "research", [r"\bresearch", r"\bscientist\b"]),
     ("sales", "sales & partnerships", [
-        r"\bsales\b", r"\baccount (executive|manager)\b", r"\bbusiness development\b", r"\bbd\b",
+        r"\bsales\b", r"\baccount (executive|manager|management|lead)\b", r"\bbusiness development\b", r"\bbd\b",
         r"\bpartnerships?\b", r"\bengagement manager\b", r"\bsolutions (architect|engineer)",
         r"\bcustomer success\b", r"\brevenue\b", r"\breal estate agent\b", r"\brelationship manager\b", r"\bgtm\b", r"\bgo[- ]to[- ]market\b"]),
     ("support", "customer support", [
         r"\bcustomer (support|service|success|experience|care)\b", r"\b(technical|it|product) support\b", r"\bhelp ?desk\b", r"\bcall cent(er|re)\b",
         r"\bsupport (specialist|engineer|agent|associate|team|manager|lead)\b"]),
     ("operations", "strategy & operations", [
-        r"\boperations\b", r"\bops\b", r"\bstrateg(y|ic|ist)\b", r"\bprogram (manager|lead)\b",
-        r"\bchief of staff\b", r"\bconsult(ant|ing)\b", r"\bprojects? (lead|manager)\b", r"\bbizops\b", r"\bgeneral manager\b", r"\bfounder", r"\bc[eo]o\b",
+        r"\boperations\b", r"\bops\b", r"\bstrateg(y|ic|ist)\b", r"\bprogram (manager|management|lead)\b",
+        r"\bchief of staff\b", r"\bconsult(ant|ing)\b", r"\bprojects? (lead|manager|management)\b", r"\bbizops\b", r"\bgeneral manager\b", r"\bfounder", r"\bc[eo]o\b",
         r"\bscrum master\b", r"\bagile coach\b", r"\bsustainability\b"]),
     ("finance", "finance", [
         r"\bfinance\b", r"\bfinancial\b", r"\baccounting\b", r"\baccountant\b", r"\bpayroll\b",
@@ -154,7 +154,7 @@ def near(where, role_location):
 _PLAIN = {"and", "the", "for", "of", "in", "at", "to", "with", "or", "a", "senior", "staff", "lead", "head", "role", "roles"}
 
 
-def _title_words(text):
+def title_words(text):
     return {w for w in re.findall(r"[a-z]{3,}", (text or "").lower()) if w not in _PLAIN}
 
 
@@ -164,11 +164,11 @@ def fitting_roles(roles, person_title, person_team="", where=""):
     mine = functions_of(person_title, person_team)
     if not mine:
         return set(), [], list(roles)
-    fit, other, words = [], [], _title_words(person_title)
+    fit, other, words = [], [], title_words(person_title)
     for r in roles:
         theirs = functions_of(r["title"], r["team"])
         if theirs & mine:
-            fit.append((not near(where, r["location"]), len(theirs - mine) - sum(0.5 if w == "manager" else 2 for w in words & _title_words(r["title"])), r["title"].strip(), r))
+            fit.append((not near(where, r["location"]), len(theirs - mine) - sum(0.5 if w == "manager" else 2 for w in words & title_words(r["title"])), r["title"].strip(), r))
         else:
             other.append(r)
     fit.sort(key=lambda x: x[:3])

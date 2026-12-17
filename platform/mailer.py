@@ -16,15 +16,18 @@ def configured():
     return bool(os.environ.get("SMTP_HOST"))
 
 
-def _send(to, subject, text):
+def _send(to, subject, text, reply_to=""):
+    """True if the mail server took it (or there's none set and it went to the log)."""
     msg = EmailMessage()
     msg["From"] = os.environ.get("MAIL_FROM", "RefSort <no-reply@localhost>")
     msg["To"] = to
     msg["Subject"] = subject
+    if reply_to:
+        msg["Reply-To"] = reply_to
     msg.set_content(text)
     if not configured():
         sys.stderr.write(f"\n--- email (SMTP_HOST not set, not sent) ---\nTo: {to}\nSubject: {subject}\n\n{text}\n---\n")
-        return
+        return True
     port = int(os.environ.get("SMTP_PORT", "587"))
     try:
         if port == 465:
@@ -36,10 +39,17 @@ def _send(to, subject, text):
             if os.environ.get("SMTP_USER"):
                 server.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
             server.send_message(msg)
+        return True
     except Exception as ex:  # never break a page because mail is down; the log shows it
         sys.stderr.write(f"email to {to.split('@')[-1]} failed: {ex}\n")
+        return False
 
 
 def send(to, subject, text):
     """Send in the background so a slow mail server never holds up the page."""
     threading.Thread(target=_send, args=(to, subject, text), daemon=True).start()
+
+
+def send_now(to, subject, text, reply_to=""):
+    """Send while the person waits, so they can be told if it didn't go."""
+    return _send(to, subject, text, reply_to)

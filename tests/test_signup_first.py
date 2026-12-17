@@ -34,10 +34,20 @@ h = req("/find", sid=sid)[1]; ok("<h1>Find a referrer</h1>" in h and "Your reque
 h = req("/find", sid=sid)[1]; ok('class=active>All</a>' in h and "Ravi Kumar" in h, "Find opens on All, not People")
 store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status) VALUES (?,?,?,'Cara','c@x.com','new')", (ref, store.session(sid)["id"], time.time()))
 h = req("/find", sid=sid)[1]; ok("<h2>Your requests</h2>" in h and "See all 1" in h and "Ravi Kumar" in h, "once they've asked: where each ask stands")
-b = req("/broadcasts", sid=sid)[1]; ok("post a role" not in b.lower() and "Post a role" in req("/broadcasts", sid=sref)[1], "only referrers see Post a role")
+b = req("/broadcasts", sid=sid)[1]; ok("post a role" not in (b + req("/broadcasts", sid=sref)[1]).lower(), "posting a role is on the refer side only")
 # contact
 import server; server.CONTACT = "hello@example.test"
-s, b, _ = req("/contact"); ok(s == 200 and 'value="hello@example.test"' in b and "mail.google.com" in b and 'data-copy="contact-email"' in b, "contact page shows the address, signed out too")
+sent = []; mailer.send_now = lambda *a, **k: sent.append((a, k)) or True
+s, b, _ = req("/contact"); ok(s == 200 and "<textarea" in b and "mail.google.com" not in b and "mailto:" not in b and "hello@example.test" not in b, "contact is a form, signed out too")
+M = dict(email="v@x.com", message="Hello there,\nit broke.")
+s, b, _ = req("/contact", data=M); ok(s == 200 and "Message sent" in b and sent[0][0][0] == "hello@example.test" and "it broke." in sent[0][0][2] and sent[0][1]["reply_to"] == "v@x.com", "it sends from the site, with their address to reply to")
+for bad in ({"email": "v@x.com\nBcc: a@b.c"}, {"email": "nope"}, {"message": ""}):
+    s, b, _ = req("/contact", data={**M, **bad}); ok(s == 400 and len(sent) == 1, f"refused: {bad}")
+req("/contact", data={**M, "website": "spam"}); ok(len(sent) == 1, "a filled hidden box sends nothing")
+ok(req("/contact", sid=sid, data=M)[0] == 403 and len(sent) == 1, "signed in: needs the form's token")
+mailer.send_now = lambda *a, **k: False; s, b, _ = req("/contact", data={**M, "message": "Keep <this>"}); ok(s == 400 and "didn&#x27;t send" in b and "Keep &lt;this&gt;" in b, "a failure says so and keeps the text")
+server._hits.clear(); mailer.send_now = lambda *a, **k: True; ok([req("/contact", data=M)[0] for _ in range(6)] == [200] * 5 + [400], "five an hour")
+ok("<footer>" in req("/")[1] and not any("<footer>" in req(p_, sid=x)[1] for p_, x in (("/login", None), ("/signup", None), ("/privacy", None), ("/contact", None), ("/@ref-acme", None), ("/find", sid), ("/account", sid), ("/referrals", sref))), "the footer is on the homepage only")
 server.CONTACT = ""; ok(req("/contact")[0] == 404, "no address set, no contact page")
 # first-time screens: no menu before the profile is done, plain next steps after it
 req("/signup", data=dict(email="new@x.com", password="password123", next="/dashboard")); store.run("UPDATE users SET email_verified=1 WHERE email='new@x.com'")

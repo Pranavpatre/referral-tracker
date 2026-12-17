@@ -211,7 +211,9 @@ def db():
                                  # The referrer's own words on what it's like to work at their company, shown on their page.
                                  ("users", "work_note", "TEXT DEFAULT ''"),
                                  # Which side they last had open: refer or seek.
-                                 ("users", "side", "TEXT DEFAULT ''")):
+                                 ("users", "side", "TEXT DEFAULT ''"),
+                                 # How the signed-in pages look: '' (light), dark, or auto (follows the device).
+                                 ("users", "theme", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
