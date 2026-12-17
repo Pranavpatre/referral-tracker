@@ -27,8 +27,8 @@ ok("Ask Ravi Kumar, Engineer at Acme, for a referral" in body and 'og:title' in 
 s, _, body = get("/login")
 ok('content="noindex"' in body, "login is noindex")
 ck = f"sid={store.new_session(r)}"
-s, _, body = get("/", ck)
-ok('content="noindex"' in body and 'rel="canonical"' not in body, "signed-in Home is noindex")
+s, _, body = get("/referrals", ck)
+ok('content="noindex"' in body and 'rel="canonical"' not in body, "signed in: noindex")
 s, _, body = get("/terms")
 ok('rel="canonical"' in body and "noindex" not in body, "terms indexable")
 srv.shutdown()

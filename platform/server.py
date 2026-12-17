@@ -71,10 +71,11 @@ CANDIDATE_STATUS = {"new": "Sent", "reviewing": "In review", "waiting": "Needs m
                     "referred": "Referred", "declined": "Not referred"}
 VERDICTS = {"strong": "Strong fit", "possible": "Possible fit", "needs_info": "Needs info", "no_match": "No match"}
 # The referrer's requests, in the order they move through them.
-STAGES = {"review": ("To review", ("new", "reviewing")), "waiting": ("Waiting on candidate", ("waiting",)),
+STAGES = {"review": ("To review", ("new", "reviewing")), "waiting": ("Waiting", ("waiting",)),
           "referred": ("Referred", ("referred",)), "declined": ("Declined", ("declined",))}
 STAGE_EMPTY = {"review": "You're all caught up. Nothing to review.", "waiting": "You're not waiting on anyone.",
                "referred": "You haven't referred anyone yet.", "declined": "You haven't declined anyone."}
+LIST_SHOW = 10  # requests the plain list shows before "Show more"
 GROUP_SHOW = 5  # rows a group shows before "Show more"
 HANDLE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,29}$")
 LINKEDIN_RE = re.compile(r"^https?://([a-z]{2,3}\.)?linkedin\.com/in/[^/?#\s]+/?(\?.*)?$", re.I)
@@ -141,36 +142,78 @@ FOOTER = ('<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
 
 
 def fit_count(referrer_id):
-    """How many of everyone who asked this referrer fit a role, decided or not. Home and Requests both show this number."""
+    """How many of everyone who asked this referrer fit a role, decided or not."""
     return store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND fit_state = 'done' "
                    "AND verdict IN ('strong', 'possible')", (referrer_id,), one=True)["n"]
-
-
-def sides(u):
-    """(refers, looks for referrals, has sent asks). Someone who doesn't refer is a candidate; a referrer becomes one
-    too once they send an ask."""
-    refer = bool(u["gives_referrals"] and u["profile_done"])
-    sent = bool(u["profile_done"]) and bool(store.q("SELECT 1 FROM requests WHERE candidate_id = ? LIMIT 1", (u["id"],), one=True))
-    return refer, sent or not refer, sent
 
 
 SITE_DESC = ("Ask for a job referral on the referrer's own RefSort page, not in their LinkedIn DMs. Referrers see every ask "
              "checked against their company's open roles, best fit first.")
 
 
-def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, index=False):
+def chat_unread(u):
+    n = store.q("SELECT COALESCE(SUM(CASE WHEN referrer_id = ? THEN referrer_unread ELSE candidate_unread END), 0) n "
+                "FROM conversations WHERE referrer_id = ? OR candidate_id = ?", (u["id"], u["id"], u["id"]), one=True)
+    return n["n"] if n else 0
+
+
+# Pages that belong to one side. Messages and Account serve both, so they keep whichever side was open last.
+SIDE_OF = {"/referrals": "refer", "/referrals?tab=posts": "refer", "/find": "seek", "/broadcasts": "seek", "/referrals?tab=sent": "seek"}
+
+
+def side_of(u):
+    """The side a signed-in person is on: the one they last opened, or the one they signed up for."""
+    refer = bool(u["gives_referrals"])
+    return (u["side"] or "refer") if refer else "seek"
+
+
+ICONS = {name: f'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" '
+               f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>' for name, d in {
+    "inbox": '<path d="M4 13l2.5-8h11L20 13v6H4z"/><path d="M4 13h5l1.2 2.5h3.6L15 13h5"/>',
+    "page": '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 12.5h8M8 16h4"/>',
+    "chat": '<path d="M4 5h16v11H11l-4.5 3.5V16H4z"/>',
+    "person": '<circle cx="12" cy="8.5" r="3.7"/><path d="M4.8 20c.8-3.8 3.6-5.6 7.2-5.6s6.4 1.8 7.2 5.6"/>',
+    "search": '<circle cx="11" cy="11" r="6.3"/><path d="M15.7 15.7L20 20"/>',
+    "case": '<rect x="3.5" y="7.5" width="17" height="12" rx="2"/><path d="M9 7.5V5h6v2.5M3.5 12.5h17"/>',
+    "sent": '<path d="M20.5 3.5L10 14M20.5 3.5L14 20.5 10 14 3.5 10z"/>',
+    "chart": '<path d="M5 20V11M12 20V4M19 20v-6"/>'}.items()}
+
+
+def shell(user, body, here, side=""):
+    """Everything around a signed-in page: the menu down the side (along the bottom on phones) and, above the page,
+    the switch between the two sides."""
+    side = side or SIDE_OF.get(here)
+    if side and side != user["side"]:
+        store.run("UPDATE users SET side = ? WHERE id = ?", (side, user["id"]))
+    side = side or side_of(user)
+    count = lambda sql: store.q("SELECT COUNT(*) n FROM requests WHERE " + sql, (user["id"],), one=True)["n"]
+    if side == "refer":
+        links = [("/referrals", "Requests", "inbox", count("referrer_id = ? AND status = 'new'")),
+                 ("/referrals?tab=posts", "My page", "page", 0)]
+    else:
+        links = [("/find", "<b>Find<em> a referrer</em></b>", "search", 0), ("/broadcasts", "Roles", "case", 0),
+                 ("/referrals?tab=sent", "My requests", "sent", count("candidate_id = ? AND status = 'waiting'"))]
+    links += [("/referrals?tab=messages", "Messages", "chat", chat_unread(user)), ("/account", "Account", "person", 0)]
+    if is_admin(user):
+        links.append(("/admin", "Admin", "chart", 0))
+    nav = "".join(f'<a href="{href}"{" class=here aria-current=page" if href == here else ""}>{ICONS[icon]}<span>{text}{f" <i>{n}</i>" if n else ""}</span></a>'
+                  for href, text, icon, n in links)
+    at = " at ".join(x for x in (user["title"], user["company"]) if x) if user["gives_referrals"] else user["title"] or user["seeking"] or ""
+    # Someone who has no referral page yet is taken to make one.
+    on = "refer" if here == "/profile?as=referrer" else side
+    switch = "".join(f'<a href="{href}"{" class=active aria-current=true" if k == on else ""}>{label}</a>' for k, href, label in (
+        ("refer", "/referrals?tab=requests" if user["gives_referrals"] else "/profile?as=referrer", "Refer people"), ("seek", "/find", "Get referred")))
+    return f"""<header class="sidebar"><a class="logo" href="/"><img src="/assets/reversed.svg" alt="RefSort"></a><nav aria-label="Main">{nav}</nav>
+<a class="me" href="/account">{avatar(user["name"], user["photo_file"])}<span><b>{e(user["name"])}</b><small>{e(at)}</small></span></a></header>
+<div class="stage"><div class="topbar"><nav class="switch" aria-label="Which side">{switch}</nav></div><main>{body}</main>
+<footer><div class="in"><span>{FOOTER}</span></div></footer></div>"""
+
+
+def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, index=False, side=""):
     """index=True: a public page search engines may list, with a description and canonical link. Others are noindex."""
-    def a(href, text):
-        return f'<a href="{href}"{" class=here" if href == here else ""}>{text}</a>'
-    if user and not user["profile_done"]:  # still setting up: no menu to wander into, only a way out
+    if user:  # still setting up: no menu to wander into, only a way out
         nav = (f'<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
                '<button class="link">Log out</button></form>')
-    elif user:
-        links = [a("/", "Home"), a("/referrals", "Requests"), a("/broadcasts", "Roles")]
-        if is_admin(user):
-            links.append(a("/admin", "Admin"))
-        links.append(a("/account", "Account"))
-        nav = "".join(links)
     else:
         nav = '<a href="/login">Log in</a><a class="btn small" href="/signup">Sign up</a>'
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
@@ -190,12 +233,13 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
                     f'<form method="post" action="/verify/resend" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
                     f'<button class="link">Send it again</button></form></div>')
         body = nav_note + body
+    inner = shell(user, body, here, side) if user and user["profile_done"] else f"""<header class="top{" signed" if user else ""}"><a class="logo" href="/"><img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
+<main>{body}</main>
+<footer><div class="in"><img src="/assets/primary.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>"""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
-<title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body>
-<header class="top{" signed" if user else ""}"><a class="logo" href="/"><img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
-<main>{body}</main>
-<footer><div class="in"><img src="/assets/primary.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>
+<title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body{" class=app" if user and user["profile_done"] else ""}>
+{inner}
 <script src="/assets/track.js" defer></script></body></html>"""
 
 
@@ -423,7 +467,7 @@ class App(BaseHTTPRequestHandler):
         self.end_headers()
 
     def not_found(self):
-        self.send(page("Not found", '<section class="card"><h1>Not found</h1><p><a href="/">Home</a></p></section>',
+        self.send(page("Not found", '<section class="card"><h1>Not found</h1><p><a href="/">Back to RefSort</a></p></section>',
                        self.user()), 404)
 
     def cookie_token(self):
@@ -505,7 +549,7 @@ class App(BaseHTTPRequestHandler):
                 return self.refer_page()
             if path == "/get-referred":
                 q = (self.query().get("q") or "").strip()[:80]
-                return self.redirect("/find?q=" + urllib.parse.quote(q) if q else "/")  # signed in, Home is where job seekers start
+                return self.redirect("/find?q=" + urllib.parse.quote(q) if q else "/find")
             if path == "/broadcasts":
                 return self.broadcasts_page()
             if path == "/find":
@@ -621,7 +665,7 @@ class App(BaseHTTPRequestHandler):
             return self.profile_submit(f, files)
         if path == "/profile/photo/linkedin":
             u = self.need_user(f, profile=False)
-            return self.linkedin_start(photo=True) if u else None
+            return self.linkedin_start(photo="photo-ask" if f.get("as") == "candidate" else "photo") if u else None
         if path == "/broadcasts":
             return self.broadcast_submit(f)
         m = re.match(r"^/broadcasts/(\d+)/close$", path)
@@ -719,8 +763,10 @@ class App(BaseHTTPRequestHandler):
 
     def home(self):
         u = self.user()
+        if self.framed():  # the click map shows the homepage visitors clicked on
+            u = None
         if u and u["profile_done"]:
-            return self.home_summary(u)
+            return self.redirect("/referrals?tab=requests" if side_of(u) == "refer" else "/find")
         refer, seek = (("/profile?as=referrer", "/profile?as=candidate&amp;next=/get-referred") if u else
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
         body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
@@ -753,14 +799,14 @@ where most are never opened. RefSort puts every request in one list, checked aga
 <p>RefSort turns the referral asks piling up in your LinkedIn inbox into one list, sorted by fit. The candidates who fit get seen,
 you refer them in minutes and collect your company's referral bonus, and your company hires people already checked against the real role.</p>
 <div class="ctas">{cta}</div></div>
-<figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one vermilion card on top"></figure></section>
+<figure><img src="/assets/pile.jpg" alt="A stack of envelopes with one green card on top"></figure></section>
 {self.EXAMPLE}
 <section class="steps" id="how"><div><b>Step 1</b><h3>Share one page</h3><p>Your company, your team and the roles you can refer for, at an address made from your LinkedIn.
 Asks already in your LinkedIn DMs come in too.</p></div>
 <div><b>Step 2</b><h3>Every request is checked</h3><p>Resume, note and job link are scored on the role's must-haves, seniority and location, with the evidence shown.</p></div>
 <div><b>Step 3</b><h3>Refer the best first</h3><p>A short list sorted by fit. The genuine candidate is at the top, so the right person gets the job
 and you get your company's bonus.</p></div></section>"""
-        self.send(page("Refer the right people", body, u, here="/refer"))
+        self.send(page("Refer the right people", body, u, here="/refer", side="refer" if u["gives_referrals"] else ""))
 
     def public_page(self, handle):
         r = self.referrer(handle)
@@ -938,7 +984,7 @@ and you get your company's bonus.</p></div></section>"""
                     '<label>Resume (PDF, max 5 MB) *<input type="file" name="resume" accept="application/pdf,.pdf" required></label>')
         yrs = (u["years_exp"] or "").strip()
         sends = [e(u["name"]), e(u["title"]), e(f"{yrs} years" if yrs.isdigit() else yrs), e(u["email"]), linkedin_link(u["linkedin_url"]),
-                 e(u["resume_name"] or "resume.pdf") if have_cv else ""]
+                 e(u["resume_name"] or "resume.pdf") if have_cv else "", "your photo" if u["photo_file"] else ""]
         body = f"""<a class="back" href="/@{e(handle)}">← {e(r["name"])}</a><section class="card narrow"><span class="eyebrow">Referral request</span>
 <h1>Ask {e(r["name"])} for a referral</h1>
 <p class="muted">to {e(r["company"])}. {e(r["name"].split()[0])} sees your answers, your resume and your LinkedIn profile, plus an automatic check of how well you match the role.</p>{err}
@@ -1048,96 +1094,6 @@ and you get your company's bonus.</p></div></section>"""
                        + self.feedback_box(self.user(), "ask_sent", "How easy was it to ask for a referral here?", f"/@{handle}/thanks"),
                        self.user()))
 
-    def home_summary(self, u):
-        """Signed-in home: what needs you on each side, written so the direction can't be misread."""
-        refer, seek, sent = sides(u)
-        first = e((u["name"] or "").split()[0]) if u["name"] else ""
-        top, panels = "", []
-        if refer:
-            rows = store.q("SELECT * FROM requests WHERE referrer_id = ? AND status IN ('new', 'reviewing', 'waiting') "
-                           "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
-            new = sum(1 for r in rows if r["status"] == "new")
-            fits = fit_count(u["id"])
-            done = store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND status = 'referred'", (u["id"],), one=True)["n"]
-            ever = store.q("SELECT 1 FROM requests WHERE referrer_id = ? LIMIT 1", (u["id"],), one=True)
-            items = "".join(
-                f'<li><a href="/dashboard/r/{r["id"]}"><b>{e(r["name"])} <i class="v">asked you</i></b>'
-                f'<span>{e(" · ".join(x for x in (r["current_title"], r["current_company"]) if x) or "No title given")}</span></a>'
-                f'<em class="{"good" if r["verdict"] in ("strong", "possible") and r["fit_state"] == "done" else ""}">'
-                f'{"Checking…" if r["fit_state"] == "pending" else VERDICTS.get(r["verdict"], "")}</em></li>'
-                for r in rows[:3])
-            share = f'{e(self.base_url())}/@{e(u["handle"])}'
-            top = (f'<div class="pagestrip"><span>Your page</span><div class="copy"><input id="page-link" value="{share}" readonly>'
-                   f'<button type="button" class="btn dark small" data-copy="page-link">Copy link</button></div>'
-                   f'<a href="/dashboard/reply-kit">Ready-made replies</a></div>')
-            empty = '<p class="none">You\'re all caught up. New requests show up here, best fit first.</p>'
-            if not ever:
-                top = ""
-                panels.append(f'<section class="hub-card give"><span class="eyebrow">Your next step</span><h2>Get your first request</h2>{self.setup_steps(u, home=True)}</section>')
-            else:
-                panels.append(
-                    f'<section class="hub-card give"><span class="eyebrow">You refer</span><h2>People asking you</h2>'
-                    f'<p class="muted small">Candidates who want a referral at {e(u["company"] or "your company")}, best fit first.</p>'
-                    f'<div class="nums"><div><b>{new}</b>new</div><div><b>{fits}</b>fit a role</div><div><b>{done}</b>referred</div></div>'
-                    f'{"<ul>" + items + "</ul>" if items else empty}'
-                    f'<div class="hub-links"><a class="btn dark small" href="/referrals?tab=requests">Open requests ({len(rows)})</a></div></section>')
-        if seek:
-            mine = store.q("SELECT q.*, r.name AS ref_name, r.company FROM requests q JOIN users r ON r.id = q.referrer_id "
-                           "WHERE q.candidate_id = ? ORDER BY q.created_at DESC", (u["id"],))
-            need = sum(1 for q in mine if q["status"] == "waiting")
-            review = sum(1 for q in mine if q["status"] in ("new", "reviewing"))
-            ref_n = sum(1 for q in mine if q["status"] == "referred")
-            items = "".join(
-                f'<li><a href="/referrals?tab=sent"><b><i>You asked</i> {e(q["ref_name"])}</b><span>{e(q["company"])} · {ago(q["created_at"])}</span></a>'
-                f'<em class="{"good" if q["status"] == "referred" else "warn" if q["status"] == "waiting" else ""}">'
-                f'{e(CANDIDATE_STATUS.get(q["status"], q["status"]))}</em></li>'
-                for q in mine[:3])
-            find = ('<form class="search hub-search" method="get" action="/find"><input name="q" aria-label="Company or role" placeholder="Search a company or role">'
-                    '<button class="btn small">Find a referrer</button></form>')
-            match = self.referrers_for(u) if not mine and not refer else []
-            people = "".join(
-                f'<li><a href="/@{e(p["handle"])}"><b>{e(p["name"])}</b><span>{e(" at ".join(x for x in (p["title"], p["company"]) if x))}</span></a>'
-                f'<em class="good">{n} open {"role" if n == 1 else "roles"}</em></li>' for n, p in match)
-            people = (f'<p class="match-h"><b>Their companies are hiring in your field</b></p><ul>{people}</ul>'
-                      f'<p class="match-h">Or look for a company you want to work at:</p>') if people else ""
-            panels.append(
-                f'<section class="hub-card seek"><span class="eyebrow">Your next step</span><h2>Find a referrer</h2>'
-                f'<p>Your profile is ready. Pick someone who works at a company you like and ask them to refer you. '
-                f'Your resume goes with your request.</p>{people}{find}<div class="hub-links"><a href="/find">See everyone who can refer you</a></div></section>'
-                if not mine and not refer else
-                f'<section class="hub-card seek"><span class="eyebrow">You get referred</span><h2>People you asked</h2>'
-                f'<p class="muted small">Your requests, and where each one stands.</p>'
-                f'<div class="nums"><div><b>{need}</b>need more from you</div><div><b>{review}</b>sent or in review</div><div><b>{ref_n}</b>referred</div></div>'
-                f'<ul>{items}</ul>'
-                f'<div class="hub-links">{f"<a class=\"btn dark small\" href=\"/referrals?tab=sent\">See all my requests ({len(mine)})</a>" if mine else ""}'
-                f'<a class="btn small" href="/find">Find a referrer</a></div></section>')
-            if mine and not refer:
-                top = find
-        # The other side, in the space a one-sided person would otherwise leave empty.
-        if not refer:
-            panels.append('<section class="hub-card side"><span class="eyebrow">Work somewhere now?</span><h2>You can refer people too</h2>'
-                          '<p>If people ask you for referrals, get one page to send them to. Requests come in as a list, best fit first.</p>'
-                          '<div class="hub-links"><a class="btn ghost" href="/profile?as=referrer">Set up your referrer page</a></div></section>')
-        elif not sent:
-            panels.append('<section class="hub-card side"><span class="eyebrow">Get referred</span><h2>Looking for your next job?</h2>'
-                          '<p>Find someone who works at the company you want and ask them for a referral.</p>'
-                          '<div class="hub-links"><a class="btn" href="/find">Find a referrer</a></div></section>')
-        line = []
-        if refer:
-            line.append(f"{new} new {'request' if new == 1 else 'requests'} waiting for you" if new else
-                        "No new requests right now" if ever else "Your page is live. Let's get your first request")
-        if seek:
-            line.append(f"{need} of your requests {'needs' if need == 1 else 'need'} more from you" if need else
-                        f"{len(mine)} {'request' if len(mine) == 1 else 'requests'} sent" if mine else "Let's find someone to refer you")
-        unread = self.chat_unread(u)
-        if unread:
-            line.append(f'<a href="/referrals?tab=messages">{unread} unread {"message" if unread == 1 else "messages"}</a>')
-        body = (f'<section class="hub"><div class="hub-hero"><div><h1>Hi {first}.</h1><p>{". ".join(line)}.</p>{toggle(u, "/") if refer else ""}</div>'
-                f'<div class="hub-hero-act">{top}</div></div>'
-                f'<div class="hub-grid{" with-side" if not (refer and sent) else ""}">{"".join(panels)}</div></section>'
-                f'<script src="/assets/kit.js" defer></script>')
-        self.send(page("Home", body, u, here="/"))
-
     def my_requests(self):
         u = self.need_user()
         if not u:
@@ -1161,12 +1117,12 @@ and you get your company's bonus.</p></div></section>"""
                          f'<span>Sent {ago(q["created_at"])}</span></div></div>')
         empty = ('<div class="empty"><b>You haven\'t asked for a referral yet.</b><br>Search by company, or browse roles referrers have posted.'
                  '<div class="ctas" style="justify-content:center;margin-top:12px"><a class="btn small" href="/find">Find a referrer</a></div></div>')
-        body = (f'{self.subnav(u, "sent")}<section><h1>Referrals you\'ve asked for</h1>'
+        body = (f'<section><h1>My requests</h1>'
                 f'<p class="muted">Where each one stands. If a referrer needs more from you, they\'ll email you.</p><div class="bars">'
                 f'{"".join(items) or empty}</div></section>')
         if any(q["status"] == "referred" for q in rows):
             body += self.feedback_box(u, "referred", "You were referred. How did RefSort help?", "/referrals?tab=sent")
-        self.send(page("Sent", body, u, here="/referrals"))
+        self.send(page("My requests", body, u, here="/referrals?tab=sent"))
 
     # ---------- accounts ----------
     def auth_page(self, kind, err="", f=None, door=None):
@@ -1327,8 +1283,8 @@ and you get your company's bonus.</p></div></section>"""
         self.end_headers()
 
     # ---------- Sign in with LinkedIn (OpenID Connect: name, email and photo; nothing else from LinkedIn) ----------
-    def linkedin_start(self, photo=False):
-        """Sign in, or (photo=True) someone already signed in fetching only their LinkedIn photo."""
+    def linkedin_start(self, photo=""):
+        """Sign in, or (photo) someone already signed in fetching only their LinkedIn photo; photo-ask returns to the job seeker's form."""
         if not linkedin_signin():
             return self.redirect("/login")
         state = secrets.token_urlsafe(24)
@@ -1336,7 +1292,7 @@ and you get your company's bonus.</p></div></section>"""
         url = "https://www.linkedin.com/oauth/v2/authorization?" + urllib.parse.urlencode({
             "response_type": "code", "client_id": os.environ["LINKEDIN_CLIENT_ID"],
             "redirect_uri": self.base_url() + "/auth/linkedin/callback", "scope": "openid profile email", "state": state})
-        val = state + "." + ("photo" if photo else base64.urlsafe_b64encode(nxt.encode()).decode().rstrip("=") or "-")
+        val = state + "." + (photo or base64.urlsafe_b64encode(nxt.encode()).decode().rstrip("=") or "-")
         self.redirect(url, f'lsi={val}; Path=/auth/linkedin; Max-Age=600; HttpOnly; SameSite=Lax{"; Secure" if SECURE else ""}')
 
     def linkedin_callback(self):
@@ -1345,14 +1301,14 @@ and you get your company's bonus.</p></div></section>"""
         parts = c["lsi"].value.split(".") if "lsi" in c else []
         if len(parts) != 2 or not secrets.compare_digest(qy.get("state", ""), parts[0]):
             return self.auth_page("login", "That LinkedIn sign-in expired. Try again.")
-        me = None
-        if parts[1] == "photo":
+        me, side = None, "candidate" if parts[1] == "photo-ask" else "referrer"
+        if parts[1] in ("photo", "photo-ask"):
             me = self.need_user(profile=False)
             if not me:
                 return
             if "code" not in qy:
-                return self.photo_done(me, "cancelled")
-        nxt = "" if parts[1] in ("photo", "-") else safe_next(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)).decode())
+                return self.photo_done(me, "cancelled", side)
+        nxt = "" if parts[1] in ("photo", "photo-ask", "-") else safe_next(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)).decode())
         if "code" not in qy:
             return self.auth_page("login", "LinkedIn sign-in was cancelled.")
         try:
@@ -1371,24 +1327,26 @@ and you get your company's bonus.</p></div></section>"""
                 info = json.load(r)
         except Exception:
             if me:
-                return self.photo_done(me, "failed")
+                return self.photo_done(me, "failed", side)
             return self.auth_page("login", "Couldn't finish signing in with LinkedIn. Try again.")
         if me:  # only the photo: the rest of what LinkedIn sent is dropped, and who is signed in doesn't change
             return self.photo_done(me, "none" if not info.get("picture") else
-                                   "saved" if photos.from_linkedin(me["id"], info["picture"]) else "failed")
+                                   "saved" if photos.from_linkedin(me["id"], info["picture"]) else "failed", side)
         email, sub = (info.get("email") or "").lower(), str(info.get("sub", ""))
         if not email or not sub or info.get("email_verified") not in (True, "true"):
             return self.auth_page("login", "Your LinkedIn account has no confirmed email. Sign up with email and a password instead.")
         self.sign_in_with("linkedin", sub, email, info.get("name"), nxt, info.get("picture"))
 
-    def photo_done(self, u, how):
-        self.redirect(("/account?" if u["profile_done"] else "/profile?as=referrer&") + "photo=" + how)
+    def photo_done(self, u, how, side="referrer"):
+        self.redirect(f"/profile?as={side}&photo={how}" if side == "candidate" or not u["profile_done"] else f"/account?photo={how}")
 
     def photo(self, name):
-        """A referrer's photo, once their page is live; before that only they can see it."""
+        """A photo, for its owner, anyone who can open their live page, and the people they asked for a referral or wrote to."""
         r = store.q("SELECT * FROM users WHERE photo_file = ?", (name,), one=True) if photos.NAME_RE.fullmatch(name) else None
         me = self.user()
-        if not r or not ((r["gives_referrals"] and r["profile_done"] and page_live(r)) or (me and me["id"] == r["id"])):
+        if not r or not ((r["gives_referrals"] and r["profile_done"] and page_live(r)) or (me and (me["id"] == r["id"] or store.q(
+                "SELECT 1 FROM requests WHERE referrer_id = ? AND candidate_id = ? UNION SELECT 1 FROM conversations WHERE referrer_id = ? AND candidate_id = ?",
+                (me["id"], r["id"]) * 2, one=True)))):
             return self.not_found()
         p = photos.folder() / name
         if not p.exists():
@@ -1475,13 +1433,45 @@ and candidates ask you for it through your page, checked against the role.</p>
                          f'<div class="people">{people}</div></section>')
         post = ('<a class="btn ghost small" href="/referrals?tab=posts#broadcast">Post a role</a>'
                 if u["gives_referrals"] else "")
-        body = f"""<section><div class="row"><h1>Find a referrer</h1>{post}</div>
+        body = f"""<div class="with-rail"><div><section><div class="row"><h1>Find a referrer</h1>{post}</div>
 <p class="muted">Search for a company or a role, pick a person who works there, and ask them for a referral.</p>
 <form class="search" method="get" action="/find"><input type="hidden" name="type" value="{kind}">
 <input name="q" value="{e(q)}" placeholder="Company, role or name"><button class="btn dark small">Search</button></form>
 <nav class="subtabs">{link("all", "All")}{link("roles", "Roles")}{link("people", "People")}</nav></section>
-{"".join(parts)}"""
-        self.send(page("Find a referrer", body, u, here="/"))
+{"" if q or kind != "all" else self.suggested(u)}{"".join(parts)}</div>{self.find_rail(u)}</div>"""
+        self.send(page("Find a referrer", body, u, here="/find"))
+
+    def suggested(self, u):
+        """People whose companies are hiring in this person's field."""
+        match = self.referrers_for(u)
+        return "" if not match else (
+            '<section class="find-part"><h2>Hiring in your field</h2><p class="muted small">Their companies have open roles like the one you want.</p><div class="people">'
+            + "".join(f'<a class="person" href="/@{e(p["handle"])}">{avatar(p["name"], p["photo_file"])}<div><b>{e(p["name"])}</b>'
+                      f'<span>{e(" at ".join(x for x in (p["title"], p["company"]) if x))}</span><span class="hits">{n} open {"role" if n == 1 else "roles"}</span></div></a>'
+                      for n, p in match) + '</div></section>')
+
+    def find_rail(self, u):
+        """Beside the search: where their requests stand, what goes with each one, and the other side."""
+        mine = store.q("SELECT q.*, r.name AS ref_name, r.company FROM requests q JOIN users r ON r.id = q.referrer_id "
+                       "WHERE q.candidate_id = ? ORDER BY (q.status = 'waiting') DESC, q.created_at DESC", (u["id"],))
+        cards = ""
+        if mine:
+            items = "".join(f'<li><a href="/referrals?tab=sent"><b>{e(q["ref_name"])}</b><span>{e(q["company"])} · {ago(q["created_at"])}</span></a>'
+                            f'<em class="st {e(q["status"])}">{e(CANDIDATE_STATUS.get(q["status"], q["status"]))}</em></li>' for q in mine[:4])
+            cards += f'<section class="rcard"><h2>Your requests</h2><ul class="mini">{items}</ul><p><a href="/referrals?tab=sent">See all {len(mine)}</a></p></section>'
+        has_cv = u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists()
+        edit = "/profile?as=candidate"
+        todo = [(bool(has_cv), "Add your resume", edit), (bool(u["seeking"]), "Say what role you want", edit),
+                (bool(u["photo_file"]), "Add a photo (optional)", edit + "#photo"), (bool(u["brief"]), "Write a short intro (optional)", edit)]
+        done = sum(1 for x in todo if x[0])
+        if done < len(todo):
+            cards += (f'<section class="rcard"><h2>Your profile <i>{done} of {len(todo)}</i></h2><div class="progress"><i style="width:{100 * done // len(todo)}%"></i></div>'
+                      '<p>It goes with every request you send.</p><ul class="todo">'
+                      + "".join(f'<li{" class=done" if ok else ""}>{text if ok else f"<a href={chr(34)}{to}{chr(34)}>{text}</a>"}</li>' for ok, text, to in todo) + '</ul></section>')
+        if not u["gives_referrals"]:
+            cards += ('<section class="rcard green"><h2>Work somewhere now?</h2><p>If people ask you for referrals, get one page to send them to. Requests come in as a list, best fit first.</p>'
+                      '<a class="btn small" href="/profile?as=referrer">Make my referral page</a></section>')
+        return f'<aside class="rail">{cards}</aside>' if cards else ""
 
     LIVE = "gives_referrals = 1 AND accepting = 1 AND profile_done = 1 AND email_verified = 1"  # whose page candidates can ask on
 
@@ -1586,7 +1576,7 @@ Read the job post, then ask them. Your resume goes with your request.</p>
         contact = (f'<a href="mailto:{e(CONTACT)}">{e(CONTACT)}</a>' if CONTACT else "the Contact link at the foot of every page")
         if kind == "privacy":
             title = "Privacy policy"
-            body = f"""<p class="muted">Last updated 16 December 2026.</p>
+            body = f"""<p class="muted">Last updated 17 December 2026.</p>
 <p>RefSort lets employees take referral requests on a page of their own, and lets candidates ask them there. This page says what
 we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
 show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
@@ -1598,9 +1588,9 @@ on your profile. They are sent only with the asks you choose to send, never show
 <li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
 your name, email and Google account ID, and nothing from your Gmail, Drive or contacts. If you sign in with LinkedIn, we receive
 your name, email, LinkedIn account ID and profile photo, and nothing else from LinkedIn: not your connections or messages.</li>
-<li><b>Your photo:</b> only if you refer people. It comes from your LinkedIn sign-in or your own upload, it's public on your page, and
-you can change or remove it under Account. We keep a small copy without the location or camera details a photo file can carry.
-If you only ask for referrals, we don't keep a photo.</li>
+<li><b>Your photo:</b> optional. It comes from your LinkedIn sign-in or your own upload, and you can change or remove it under
+Account. If you refer people, it's public on your page. If you ask for referrals, only the people you ask or write to see it. It's never
+part of the fit check. We keep a small copy without the location or camera details a photo file can carry.</li>
 <li><b>Your profile:</b> LinkedIn link, title, company, team and location. Referrers can add a work email, which we use once
 to confirm where they work.</li>
 <li><b>Referral asks:</b> what a candidate sends with an ask: resume, note, expected pay, notice period, job link and contact
@@ -1617,7 +1607,7 @@ keep the site or link that brought you with it.</li>
 <h2>Who sees it</h2>
 <ul><li><b>A referrer's page is public:</b> name, photo, title, company, team, the text they write and their company's open roles. The
 work email itself is never shown, only its domain, like @acme.com.</li>
-<li><b>An ask is private:</b> only the referrer you sent it to, and you, can see it and its resume.</li>
+<li><b>An ask is private:</b> only the referrer you sent it to, and you, can see it, its resume and your photo.</li>
 <li><b>RefSort's operator</b> can reach the database to run and fix the service, and sees overall counts. We look at individual
 records only to fix a problem, stop abuse or answer you.</li>
 <li><b>Services we use to run RefSort,</b> each only for its job:
@@ -1884,7 +1874,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if nxt.startswith(("/dashboard", "/referrals")):
             return "referrer"
         if u["profile_done"]:
-            return "referrer" if u["gives_referrals"] else "candidate"
+            return "referrer" if side_of(u) == "refer" else "candidate"
         return ""
 
     def profile_page(self, msg="", err="", f=None):
@@ -1957,14 +1947,17 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         questions = (f'<label class="check"><input type="checkbox" name="questions_on" value="1"{" checked" if (f.get("questions_on") if f else u["questions_on"]) else ""}>'
                      ' Let candidates message me with questions (one message each until I reply)</label>')
         # The LinkedIn button belongs to its own small form, so pressing Enter in the profile form never leaves the page.
-        photo_field = "" if asker else (
+        photo_hint = ("Optional. Only the people you ask for a referral or write to see it, and it's never part of the fit check."
+                      + (" It's also on your referral page." if has_page else "") if asker else
+                      "Optional. Shown on your page, so candidates know who they're asking.")
+        photo_field = (
             f'<div class="photo-field" id="photo">{avatar(v("name") or "?", u["photo_file"])}<div><label>Photo'
             '<input type="file" name="photo" accept="image/jpeg,image/png,image/webp">'
-            '<small>Optional. Shown on your page, so candidates know who they\'re asking. JPG, PNG or WebP, up to 5 MB.</small></label>'
+            f'<small>{photo_hint} JPG, PNG or WebP, up to 5 MB.</small></label>'
             + ('<label class="check"><input type="checkbox" name="photo_remove" value="1"> Remove my photo</label>' if u["photo_file"] else "")
             + (f'<button class="btn google small" form="li-photo">{LINKEDIN_LOGO}Use my LinkedIn photo</button>' if linkedin_signin() else "")
             + '</div></div>')
-        li_form = "" if asker or not linkedin_signin() else f'<form method="post" action="/profile/photo/linkedin" id="li-photo">{csrf}</form>'
+        li_form = "" if not linkedin_signin() else f'<form method="post" action="/profile/photo/linkedin" id="li-photo">{csrf}<input type="hidden" name="as" value="{mode}"></form>'
         page_fields = "" if asker else f"""<fieldset>
 {more("Add more (optional): photo, who you can refer, what it's like there",
       photo_field
@@ -1986,15 +1979,15 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 {"" if asker else field("Careers page", "careers_url", v("careers_url"), "url", attrs='id="careers_url"',
         hint="Your company's public jobs page, so requests can be checked against real roles. We look it up when you fill in your company; check it's right.")}
 {work_field}
-{field("Years of experience", "years_exp", v("years_exp")) if asker else ""}
+{field("Years of experience", "years_exp", v("years_exp")) + photo_field if asker else ""}
 </fieldset>
 {seek_fields}{page_fields}
 <div><button class="btn">{"Make my referral page" if first and not asker else "Create profile" if first else "Save profile"}</button></div></form></section>"""
-        if asker and not first:
+        if asker and not first and not has_page:
             body += ('<section class="card narrow"><span class="eyebrow">Work somewhere?</span><h2>Refer people at your company</h2>'
                      '<p class="muted">Get your own page where candidates ask you properly, sorted by fit.</p>'
                      '<p><a class="btn ghost" href="/profile?as=referrer">Make my referral page</a></p></section>')
-        if has_page:
+        if has_page and not asker:
             body += f'<section class="card narrow">{self.import_card(u, wide=True)}</section>'
             n = len(store.roles(u["id"]))
             fetched = f'{n} roles, updated {ago(u["roles_fetched_at"])}' if u["roles_fetched_at"] else "No roles loaded yet."
@@ -2013,7 +2006,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                     field("Type your email to confirm", "confirm_email", "", "email", req=True, hint=u["email"]))
                  + '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
         body += '<script src="/assets/careers.js" defer></script><script src="/assets/profile.js" defer></script>'
-        self.send(page("Account", body, u, here="/account"), 400 if err else 200)
+        self.send(page("Account", body, u, here="/profile?as=referrer" if mode == "referrer" and not u["gives_referrals"] else "/account"), 400 if err else 200)
 
     def profile_submit(self, f, files=None):
         files = files or {}
@@ -2038,14 +2031,14 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                                              "you@yourcompany.com, or leave the field empty.", f=f)
         if f.get("careers_url") and not safe_url(f["careers_url"]):
             return self.profile_page(err="The careers page link must start with https://.", f=f)
-        if not asker and files.get("photo"):
+        if files.get("photo"):
             try:
                 photos.save(u["id"], files["photo"][1])
                 self.reload_user()
             except ValueError as ex:
                 return self.profile_page(err=str(ex), f=f)
-        elif (not asker and f.get("photo_remove")) or (asker and not u["gives_referrals"] and u["photo_file"]):
-            photos.remove(u["id"])  # people who only ask have no page to show a photo on, so none is kept
+        elif f.get("photo_remove"):
+            photos.remove(u["id"])
             self.reload_user()
         cv = files.get("resume")
         if asker:
@@ -2071,7 +2064,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                        f.get("brief", "")[:2000], f.get("seek_location", "")[:120] if f.get("work_mode") in ("onsite", "hybrid") else "",
                        f.get("notice_period", "")[:60], u["id"]))
             store.run("UPDATE users SET work_mode = ? WHERE id = ?", (f.get("work_mode") if f.get("work_mode") in WORK_MODES else "", u["id"]))
-        first = not u["profile_done"]
+        first, was = not u["profile_done"], u["gives_referrals"]
         gives = bool(f.get("company")) and not asker  # a candidate's current company is just part of their profile
         gives = gives or bool(u["gives_referrals"])  # someone who already has a page keeps it
         handle = u["handle"] or (make_handle(li, f["name"], u["id"]) if gives else None)
@@ -2100,8 +2093,11 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return self.roles_refresh({"csrf": u["csrf"]}, saved=True)
         if first and gives and u["careers_url"]:
             return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
+        if gives and not was:  # a page of their own from now on, so show them that side
+            store.run("UPDATE users SET side = 'refer' WHERE id = ?", (u["id"],))
+            return self.redirect("/referrals")
         if first:
-            return self.redirect("/referrals" if gives else "/")
+            return self.redirect("/find")
         self.profile_page(msg="Saved.")
 
     def careers_suggest(self):
@@ -2169,81 +2165,129 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if stage not in STAGES:  # links from before the stages existed carry ?status=
             stage = next((k for k, (_, sts) in STAGES.items() if qy.get("status") in sts), "review")
         by = "role" if qy.get("by") == "role" else "fit"
-        rows = [r for r in everyone if r["status"] in STAGES[stage][1]]
-        link = lambda **k: e("/referrals?" + urllib.parse.urlencode({"tab": "requests", "stage": stage, "by": by, **k}))
-        filters = ('<div class="stagebar"><nav class="pills" aria-label="Stage">' + "".join(
-            f'<a class="pill{" active" if k == stage else ""}" href="{link(stage=k)}">{label} <i>{counts[k]}</i></a>'
-            for k, (label, _) in STAGES.items()) + '</nav><nav class="subtabs by" aria-label="Group by">'
-            + "".join(f'<a href="{link(by=k)}"{" class=active" if k == by else ""}>{label}</a>'
-                      for k, label in (("fit", "By fit"), ("role", "By role"))) + '</nav></div>') if total else ""
+        fit_only = qy.get("fits") == "1"
+        find = (qy.get("q") or "").strip()[:80]
+        good = lambda r: r["fit_state"] == "done" and r["verdict"] in ("strong", "possible")
+        photo = {r["id"]: r["photo_file"] for r in store.q(
+            "SELECT id, photo_file FROM users WHERE photo_file != '' AND id IN (SELECT candidate_id FROM requests WHERE referrer_id = ?)", (u["id"],))}
 
-        groups = {}  # key -> [label, rows]; rows arrive best fit first, so role groups do too
-        if by == "fit":
-            groups = {k: [label, []] for k, label in [*VERDICTS.items(), ("pending", "Checking fit")]}
-        for r in rows:
+        def about(r):
+            """(the open role they asked for, else the closest one, else '', and what to say when there is none)."""
             fit = json.loads(r["fit_json"]) if r["fit_json"] else {}
-            role = (fit.get("role") or {}).get("title")
             alts = fit.get("alternatives") or []
-            maybe = "" if role or not alts else alts[0]["title"]
-            unnamed = "Job link not among open roles" if r["job_url"] else "No role named"
+            return ((fit.get("role") or {}).get("title") or "", alts[0]["title"] if alts else "",
+                    "Their job link isn't among the open roles" if r["job_url"] else "No role named")
+
+        # A search looks through everyone, whatever was decided about them.
+        rows = [r for r in everyone if find.lower() in " ".join(
+            [r["name"] or "", r["current_title"] or "", r["current_company"] or "", r["subject"] or "", *about(r)[:2]]).lower()] \
+            if find else [r for r in everyone if r["status"] in STAGES[stage][1]]
+        n_fit = sum(1 for r in rows if good(r))
+        if fit_only:
+            rows = [r for r in rows if good(r)]
+        here = {"tab": "requests", "stage": stage, **({"by": by} if by == "role" else {}), **({"fits": 1} if fit_only else {}), **({"q": find} if find else {})}
+
+        def link(**k):
+            return e("/referrals?" + urllib.parse.urlencode({x: v for x, v in {**here, **k}.items() if v}))
+        filters = ('<div class="stagebar"><nav class="pills" aria-label="Filter">' + "".join(
+            f'<a class="pill{" active" if k == stage and not find else ""}" href="{link(stage=k, q="")}">{label} <i>{counts[k]}</i></a>'
+            for k, (label, _) in STAGES.items())
+            + f'<a class="pill fits{" active" if fit_only else ""}" href="{link(fits="" if fit_only else 1)}" aria-pressed="{"true" if fit_only else "false"}">Only fits</a>'
+            + f'<a class="pill{" active" if by == "role" else ""}" href="{link(by="" if by == "role" else "role")}">By role</a></nav>'
+            + f'<form class="search" method="get" action="/referrals" role="search"><input type="hidden" name="tab" value="requests"><input type="hidden" name="stage" value="{stage}">'
+            f'<input type="search" name="q" value="{e(find)}" placeholder="Search name or role" aria-label="Search name or role"></form></div>') if total else ""
+        if find:
+            filters += f'<p class="found">{len(rows)} {"person matches" if len(rows) == 1 else "people match"} “{e(find)}”. <a href="{link(q="")}">Clear search</a></p>'
+        elif n_fit and not fit_only and len(rows) > n_fit:
+            filters += (f'<div class="startbar"><span><b>{n_fit} {"person here fits" if n_fit == 1 else "people here fit"} an open role.</b> Start there.</span>'
+                        f'<a href="{link(fits=1)}">Show only fits →</a></div>')
+
+        def card(r):
+            role, near, none = about(r)
             who = " · ".join(x for x in (r["current_title"], r["current_company"]) if x)
             src = f'<span class="src">{SOURCES[r["source"]]}</span>' if r["source"] in SOURCES else ""
             wait = r["fit_state"] == "pending"
             verdict = "pending" if wait else r["verdict"] if r["verdict"] in VERDICTS else "needs_info"
             sc = int(r["fit_score"] or 0)
             score = "…" if wait else sc if sc or verdict != "needs_info" else "–"
-            said = ""
+            wants = f"Asked for <b>{e(role)}</b>" if role else f"{none} · closest is <b>{e(near)}</b>" if near else none
             if r["source"] in SOURCES:
                 line = r["subject"] or imports.preview(r["cover_letter"])
-                said = f'<span class="said">“{e(line)}”</span>' if line else ""
-            # Say only what the group's heading doesn't.
-            named = role or (f"Maybe {maybe}" if maybe else unnamed)
-            sub = " · ".join(x for x in ((named if by == "fit" else "Maybe this role" if maybe else ""), who) if x)
-            state = "" if len(STAGES[stage][1]) == 1 else f'<span class="st {e(r["status"])}">{e(REFERRER_STATUS[r["status"]])}</span>'
-            html = (f'<a class="req" href="/dashboard/r/{r["id"]}"><span class="pts {verdict}">{score}</span>'
-                    f'<div class="who"><b>{e(r["name"])}{src}</b>{f"<span>{e(sub)}</span>" if sub else ""}{said}</div>'
-                    f'<div class="meta">{state}<span>{ago(r["created_at"])}</span></div></a>')
-            key, label = (verdict, "") if by == "fit" else (role or maybe or unnamed,) * 2
-            groups.setdefault(key, [label, []])[1].append((verdict, html))
-        groups = {k: g for k, g in groups.items() if g[1]}
-        if by == "role":  # real roles first, the unnamed ones last
-            groups = dict(sorted(groups.items(), key=lambda kv: kv[0] in ("Job link not among open roles", "No role named")))
-        # Open where there's someone to refer; the rest stay one line each until wanted.
-        good = [k for k, g in groups.items() if any(v in ("strong", "possible") for v, _ in g[1])]
-        opened = set(good[:3] or list(groups)[:1])
-        lists = []
-        for k, (label, members) in groups.items():
-            n_good = sum(1 for v, _ in members if v in ("strong", "possible"))
-            note = f'<em>{n_good} fit</em>' if by == "role" and n_good else ""
-            html = [h for _, h in members]
-            rest = (f'<details class="rest" data-keep="{e(stage)}:{e(k)}:rest"><summary>Show {len(html) - GROUP_SHOW} more</summary>{"".join(html[GROUP_SHOW:])}</details>'
-                    if len(html) > GROUP_SHOW else "")
-            lists.append(f'<details class="group" data-keep="{e(stage)}:{e(k)}"{" open" if k in opened else ""}><summary><h2>{e(label)}</h2>'
-                         f'<span class="n">{len(html)}</span>{note}</summary>{"".join(html[:GROUP_SHOW])}{rest}</details>')
-        share = f'{e(self.base_url())}/@{e(u["handle"])}'
-        empty = (f'<div class="empty">{STAGE_EMPTY[stage]}</div>' if total else "")
+            else:
+                line = " ".join((r["cover_letter"] or "").split())
+            said = f'<p class="said">“{e(line[:240])}{"…" if len(line) > 240 else ""}”</p>' if line else ""
+            show = find or len(STAGES[stage][1]) > 1 and r["status"] != "new"
+            state = (f'<span class="st {e(r["status"])}">{e(REFERRER_STATUS[r["status"]])}</span>' if show else
+                     '<span class="st new">New</span>' if r["status"] == "new" and not r["opened_at"] else "")
+            open_ = r["status"] in ("referred", "declined")
+            acts = (f'<a class="btn small{" ghost" if open_ else ""}" href="/dashboard/r/{r["id"]}">{"Open" if open_ else "Review"}</a>'
+                    + (f'<a class="btn ghost small" href="/dashboard/r/{r["id"]}/resume">Resume</a>' if r["resume_file"] else ""))
+            return (f'<article class="req">{avatar(r["name"], photo.get(r["candidate_id"], ""))}<div class="who"><h3><a href="/dashboard/r/{r["id"]}">{e(r["name"])}</a>{src}{state}'
+                    f'<time>{ago(r["created_at"])}</time></h3>{f"<p>{e(who)}</p>" if who else ""}<p class="wants">{wants}</p>{said}<div class="acts">{acts}</div></div>'
+                    f'<a class="pts {verdict}" href="/dashboard/r/{r["id"]}" tabindex="-1"><b>{score}</b><span>{"Checking" if wait else VERDICTS[verdict]}</span></a></article>')
+
+        def fold(cards, n, key):
+            rest = (f'<details class="rest" data-keep="{e(stage)}:{e(key)}:rest"><summary>Show {len(cards) - n} more</summary>{"".join(cards[n:])}</details>'
+                    if len(cards) > n else "")
+            return "".join(cards[:n]) + rest
+        if by == "role" and rows:
+            groups = {}  # rows arrive best fit first, so each role's do too
+            for r in rows:
+                role, near, none = about(r)
+                groups.setdefault(role or near or none, []).append(r)
+            last = ("Their job link isn't among the open roles", "No role named")  # real roles first
+            groups = dict(sorted(groups.items(), key=lambda kv: kv[0] in last))
+            # Open where there's someone to refer; the rest stay one line each until wanted.
+            opened = set([k for k, g in groups.items() if any(map(good, g))][:3] or list(groups)[:1])
+            lists = ""
+            for k, g in groups.items():
+                n_good = sum(map(good, g))
+                lists += (f'<details class="group" data-keep="{e(stage)}:{e(k)}"{" open" if k in opened else ""}><summary><h2>{e(k)}</h2><span class="n">{len(g)}</span>'
+                          f'{f"<em>{n_good} fit</em>" if n_good else ""}</summary>{fold([card(r) for r in g], GROUP_SHOW, k)}</details>')
+            lists = f'<div class="groups">{lists}</div>'
+        elif rows:
+            lists = f'<div class="reqs">{fold([card(r) for r in rows], LIST_SHOW, "all")}</div>'
+        elif total:
+            lists = f'<div class="empty">{"No one here." if find else "No one here fits an open role yet." if fit_only and counts[stage] else STAGE_EMPTY[stage]}</div>'
+        else:
+            lists = ""
         if total == 0:
             tally = "No one has asked you yet."
         else:
             tally = (f'{total} {"people" if total != 1 else "person"} asked you. '
-                     f'{str(fits) + " fit a role." if fits else "None fit a role yet." if not pending else "Checking fit…"}')
+                     f'{str(fits) + (" fits" if fits == 1 else " fit") + " a role." if fits else "None fit a role yet." if not pending else "Checking fit…"}'
+                     f' Best fit for {e(u["company"] or "your company")} first.')
         roles_n = len(store.roles(u["id"]))
         load = "" if roles_n or not total else (
             '<div class="load-roles"><div><b>Load your company\'s open roles to sort these.</b>'
             f'<span>Every request is scored against the real roles. Without them, RefSort can\'t tell who fits.</span></div>{self.load_roles_button(u)}</div>')
-        sharebar = (f'<details class="sharebar"><summary>Your page link, ready-made replies and LinkedIn import</summary><div>'
-                    f'<p>Your page: <a href="/@{e(u["handle"])}">{share}</a></p>'
-                    f'<p><a href="/dashboard/reply-kit">Ready-made replies: answer every referral DM with this link</a></p>'
-                    f'{self.import_card(u)}</div></details>') if total else ""
         start = "" if total else f'<section class="card setup"><h2>Three steps to your first request</h2>{self.setup_steps(u)}</section>'
-        body = f"""{self.subnav(u, "requests")}<section><div class="dash-head"><div><h1>People asking you for a referral</h1>
-<p class="muted">{tally}{f" Sorted by how well they fit the open roles at {e(u['company'] or 'your company')}." if total else ""}</p>
-{toggle(u, "/referrals?tab=requests") if total else ""}</div></div>
-{flash(msg, err)}{start}{self.work_note(u)}{sharebar}{load}{filters}
-<div class="groups">{"".join(lists) or empty}</div></section><script src="/assets/kit.js" defer></script>"""
+        body = f"""<div class="with-rail"><section><h1>Requests</h1><p class="lead">{tally}</p>
+{flash(msg, err)}{start}{self.work_note(u)}{load}{filters}{lists}</section>{self.requests_rail(u, everyone, roles_n)}</div><script src="/assets/kit.js" defer></script>"""
         if store.q("SELECT COUNT(*) FROM requests WHERE referrer_id = ? AND opened_at IS NOT NULL", (u["id"],), one=True)[0] >= 3:
             body += self.feedback_box(u, "queue", "Is this list saving you time compared with your LinkedIn inbox?", "/referrals?tab=requests")
         self.send(page("Requests", body, u, refresh=5 if pending and not (msg or err) else None, here="/referrals"))
+
+    def requests_rail(self, u, everyone, roles_n):
+        """Beside the requests: the page link and its switch, what's left to set up, and replies to paste."""
+        share = f'{e(self.base_url())}/@{e(u["handle"])}'
+        link = "" if not everyone else (  # the first-time steps already hold the link
+            f'<div class="copy"><input id="page-link" value="{share}" aria-label="Your page link" readonly><button type="button" class="btn small" data-copy="page-link">Copy</button></div>')
+        cards = (f'<section class="rcard green"><h2>Your referral page</h2><p>Send this to anyone who asks you for a referral.</p>{link}'
+                 f'{toggle(u, "/referrals?tab=requests")}<p><a href="/@{e(u["handle"])}">See your page</a></p></section>')
+        if not everyone:
+            return f'<aside class="rail">{cards}</aside>'
+        brought = bool(u["synced_at"] or any(r["source"] in SOURCES for r in everyone))
+        steps = [(bool(roles_n), "Load your company's open roles", "/account#roles"), (bool(u["photo_file"]), "Add your photo", "/account#photo"),
+                 (any(r["source"] not in SOURCES for r in everyone), "Get a request through your page", "/dashboard/reply-kit"),
+                 (brought, "Bring in requests from LinkedIn", "#sync")]
+        done = sum(1 for x in steps if x[0])
+        if done < len(steps):
+            cards += (f'<section class="rcard"><h2>Finish setting up <i>{done} of {len(steps)}</i></h2><div class="progress"><i style="width:{100 * done // len(steps)}%"></i></div><ul class="todo">'
+                      + "".join(f'<li{" class=done" if ok else ""}>{text if ok else f"<a href={chr(34)}{to}{chr(34)}>{text}</a>"}</li>' for ok, text, to in steps) + '</ul></section>')
+        cards += ('<section class="rcard"><h2>Ready-made replies</h2><p>Paste one when someone asks you in LinkedIn or by email. It sends them to your page.</p>'
+                  f'<p><a href="/dashboard/reply-kit">Get the replies</a></p></section><section class="rcard">{self.import_card(u)}</section>')
+        return f'<aside class="rail">{cards}</aside>'
 
     def load_roles_button(self, u):
         if not u["careers_url"]:
@@ -2253,7 +2297,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         return (f'<form method="post" action="/profile/roles"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
                 '<input type="hidden" name="back" value="requests"><button class="btn">Load my company\'s roles</button></form>')
 
-    def setup_steps(self, u, home=False):
+    def setup_steps(self, u):
         """What a new referrer does, in order, until the first request arrives."""
         n = store.q("SELECT COUNT(*) n FROM roles WHERE referrer_id = ?", (u["id"],), one=True)["n"]
         co = e(u["company"] or "your company")
@@ -2268,37 +2312,11 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                        '<button type="button" class="btn dark small" data-copy="page-link">Copy link</button></div>'
                        f'<p class="small"><a href="/@{e(u["handle"])}">See your page</a> · <a href="/dashboard/reply-kit">Get a ready-made reply to paste</a></p>')
                 + step(False, 3, "Bring in people who already asked you", "Upload your LinkedIn messages and we'll pick out the referral requests. LinkedIn takes up to a day to send you the file.",
-                       '<p class="small"><a href="/referrals?tab=requests#sync">Show me how</a></p>' if home else self.import_card(u))
+                       self.import_card(u))
                 + '</ol>')
-
-    def subnav(self, u, current):
-        """The tabs inside Referrals. Each side shows only once it's in use."""
-        refer, seek, sent = sides(u)
-        tabs = []
-        if refer:
-            n = store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND status = 'new'", (u["id"],), one=True)["n"]
-            tabs.append(("requests", f'Received{f" <i>{n}</i>" if n else ""}'))
-        if seek:
-            n = store.q("SELECT COUNT(*) n FROM requests WHERE candidate_id = ? AND status = 'waiting'", (u["id"],), one=True)["n"]
-            tabs.append(("sent", f'Sent{f" <i>{n}</i>" if n else ""}'))
-        has_chat = refer or store.q("SELECT 1 FROM conversations WHERE candidate_id = ? LIMIT 1", (u["id"],), one=True)
-        if has_chat:
-            n = self.chat_unread(u)
-            tabs.append(("messages", f'Messages{f" <i>{n}</i>" if n else ""}'))
-        if refer:
-            tabs.append(("posts", "My page &amp; roles"))
-        if len(tabs) < 2:
-            return ""
-        return ('<nav class="subtabs">' + "".join(
-            f'<a href="/referrals?tab={k}"{" class=active" if k == current else ""}>{label}</a>' for k, label in tabs) + "</nav>")
 
     # ---------- messages between candidates and referrers ----------
     MSG_MAX = 1000
-
-    def chat_unread(self, u):
-        n = store.q("SELECT COALESCE(SUM(CASE WHEN referrer_id = ? THEN referrer_unread ELSE candidate_unread END), 0) n "
-                    "FROM conversations WHERE referrer_id = ? OR candidate_id = ?", (u["id"], u["id"], u["id"]), one=True)
-        return n["n"] if n else 0
 
     def chat_state(self, me, r):
         """For a visitor on referrer r's page: ('open', conv) | ('can', None) | (reason, None)."""
@@ -2437,9 +2455,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         block = (f'<form method="post" action="/messages/{cid}/block" class="block-form">{csrf}'
                  f'<button class="link danger">Block {ofirst}</button> <span class="muted small">They can\'t message or ask you again.</span></form>'
                  if as_ref and not blocked else "")
-        body = (f'{self.subnav(u, "messages")}<a class="back" href="/referrals?tab=messages">← Messages</a>'
+        body = (f'<a class="back" href="/referrals?tab=messages">← Messages</a>'
                 f'<section class="card thread">{head}<div class="msgs">{bubbles}</div>{flash(err=err)}{form}{block}</section>')
-        self.send(page(f"Messages · {oname}", body, u, here="/referrals"))
+        self.send(page(f"Messages · {oname}", body, u, here="/referrals?tab=messages", side="refer" if as_ref else "seek"))
 
     def thread_send(self, cid, f):
         u = self.need_user(f)
@@ -2475,7 +2493,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if not u:
             return
         convs = store.q("SELECT c.*, CASE WHEN c.referrer_id = ? THEN c.referrer_unread ELSE c.candidate_unread END AS unread, "
-                        "u.name AS oname, u.company AS ocompany, "
+                        "u.name AS oname, u.company AS ocompany, u.photo_file AS ophoto, "
                         "(SELECT body FROM messages m WHERE m.conversation_id = c.id ORDER BY created_at DESC LIMIT 1) AS last "
                         "FROM conversations c JOIN users u ON u.id = CASE WHEN c.referrer_id = ? THEN c.candidate_id ELSE c.referrer_id END "
                         "WHERE c.referrer_id = ? OR c.candidate_id = ? ORDER BY c.updated_at DESC", (u["id"],) * 4)
@@ -2483,16 +2501,15 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         for c in convs:
             as_ref = c["referrer_id"] == u["id"]
             label = "wrote to you" if as_ref else f'({e(c["ocompany"] or "")})' if c["ocompany"] else ""
-            rows.append(f'<a class="convo{" unread" if c["unread"] else ""}" href="/messages/{c["id"]}"><div><b>{e(c["oname"])} '
+            rows.append(f'<a class="convo{" unread" if c["unread"] else ""}" href="/messages/{c["id"]}">{avatar(c["oname"], c["ophoto"])}<div><b>{e(c["oname"])} '
                         f'<i class="v">{label}</i></b><span>{e((c["last"] or "No messages yet")[:140])}</span></div>'
                         f'<div class="meta">{f"<i>{c["unread"]}</i>" if c["unread"] else ""}<span>{ago(c["updated_at"])}</span></div></a>')
-        refer, seek, sent = sides(u)
-        empty = ('<div class="empty">No messages yet. ' + ("Candidates can ask you questions from your page." if refer else
+        empty = ('<div class="empty">No messages yet. ' + ("Candidates can ask you questions from your page." if side_of(u) == "refer" else
                  '<a href="/find">Find a referrer</a> and ask them a question on their page.') + '</div>')
-        body = (f'{self.subnav(u, "messages")}<section><div class="dash-head"><div><h1>Messages</h1>'
+        body = (f'<section><div class="dash-head"><div><h1>Messages</h1>'
                 f'<p class="muted">Questions between candidates and referrers. Candidates send one message, then wait for a reply.</p>'
                 f'</div></div><div class="convos">{"".join(rows) or empty}</div></section>')
-        self.send(page("Messages", body, u, here="/referrals"))
+        self.send(page("Messages", body, u, here="/referrals?tab=messages"))
 
     def referrals(self):
         u = self.need_user()
@@ -2500,15 +2517,13 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return
         if not u["profile_done"]:
             return self.redirect("/profile")
-        refer, seek, sent = sides(u)
         tab = self.query().get("tab")
         if tab == "inbox":  # its name until December 2026; old emails link to it
             tab = "requests"
         if tab == "messages":
             return self.messages_page()
-        if tab not in ("requests", "sent", "posts") or (tab in ("requests", "posts") and not refer):
-            new = refer and store.q("SELECT 1 FROM requests WHERE referrer_id = ? AND status = 'new' LIMIT 1", (u["id"],), one=True)
-            tab = "requests" if refer and (new or not sent) else "sent"
+        if tab not in ("requests", "sent", "posts") or (tab != "sent" and not u["gives_referrals"]):
+            tab = "requests" if u["gives_referrals"] else "sent"
         return {"requests": self.dashboard, "sent": self.my_requests, "posts": self.posts_page}[tab]()
 
     def emails_page(self):
@@ -2523,14 +2538,14 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if not u:
             return
         share = f'{e(self.base_url())}/@{e(u["handle"])}'
-        body = f"""{self.subnav(u, "posts")}<section><h1>Your page and the roles you post</h1>
+        body = f"""<section><h1>Your page and the roles you post</h1>
 <p class="muted">Candidates ask you on your page. Roles you post show on <a href="/broadcasts">Roles</a>, so people looking for a role at {e(u["company"] or "your company")} can ask you for it.</p>
 <div class="pagecard"><div><span class="eyebrow">Your public page</span>
 <div class="copy"><input id="page-link" value="{share}" readonly><button type="button" class="btn dark small" data-copy="page-link">Copy link</button></div>
 <p class="small"><a href="/@{e(u["handle"])}">Open your page</a> · <a href="/dashboard/reply-kit">Ready-made replies for LinkedIn and Gmail</a> ·
 <a href="/account">Edit page details</a></p></div>{toggle(u, "/referrals?tab=posts")}</div></section>
 {self.broadcast_card(u)}<script src="/assets/kit.js" defer></script>"""
-        self.send(page("My page", body, u, here="/referrals"))
+        self.send(page("My page", body, u, here="/referrals?tab=posts"))
 
     # ---------- reply kit: send people to the page instead of answering in DMs ----------
     def reply_kit(self):
@@ -2602,7 +2617,7 @@ replies to emails it shouldn't.</p></div></div>
 <p class="muted small kit-why">Why isn't the LinkedIn reply automatic? LinkedIn bans tools that send messages for you, and accounts that
 use them get restricted. RefSort never logs in to LinkedIn for you.</p></section>
 <script src="/assets/kit.js" defer></script>"""
-        self.send(page("Ready-made replies", body, u, here="/referrals"))
+        self.send(page("Ready-made replies", body, u, here="/referrals?tab=posts"))
 
     # ---------- bringing in asks from LinkedIn and Gmail ----------
     def import_card(self, u, wide=False):
@@ -2747,9 +2762,6 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         pend = r["fit_state"] == "pending"
         sc = int(r["fit_score"] or 0)
         vd = "pending" if pend else (r["verdict"] or "needs_info")
-        top = store.q("SELECT id FROM requests WHERE referrer_id = ? AND fit_state = 'done' ORDER BY COALESCE(fit_score, -1) DESC, "
-                      "created_at DESC LIMIT 1", (u["id"],), one=True)
-        score_cls = vd + (" top" if top and top["id"] == rid and vd in ("strong", "possible") else "")
         if pend:
             fit_html = '<p class="muted">Checking fit… this page refreshes itself.</p>'
         else:
@@ -2804,26 +2816,28 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                         f'<button class="btn">I\'ve referred them</button><small>Do this after you submit the referral in your company\'s system. '
                         + (f'We email {e(first_name(r["name"]))} to let them know.' if can_tell else
                            'They asked outside RefSort, so RefSort can\'t email them: let them know yourself.') + '</small></form>')
-        resume_btn = f'<a class="btn dark" href="/dashboard/r/{rid}/resume">Download resume</a>' if r["resume_file"] else ""
+        resume_btn = f'<a class="btn ghost" href="/dashboard/r/{rid}/resume">Download resume</a>' if r["resume_file"] else ""
         quick = "" if r["status"] in ("referred", "declined") else (
             f'<form method="post" action="/dashboard/r/{rid}/status" class="quick">{csrf}<input type="hidden" name="note" value="{e(r["note"])}">'
             + ('' if r["status"] == "waiting" else '<button class="btn ghost small" name="status" value="waiting">Need more from them</button>')
             + '<button class="btn ghost small" name="status" value="declined">Not a fit</button></form>')
-        src = f'<span class="src" style="opacity:1">{SOURCES[r["source"]]}</span>' if r["source"] in SOURCES else ""
+        src = f'<span class="src">{SOURCES[r["source"]]}</span>' if r["source"] in SOURCES else ""
         label = "Checking" if pend else VERDICTS.get(r["verdict"], "")
+        face = store.q("SELECT photo_file FROM users WHERE id = ?", (r["candidate_id"],), one=True) if r["candidate_id"] else None
+        now = " at ".join(x for x in (r["current_title"], r["current_company"]) if x)
         body = f"""<a class="back" href="/referrals?tab=requests">← Requests</a>
-<section class="req-head"><div><span class="verdict {e(vd)}">{e(label)}</span><h1 style="margin-top:16px">{e(r["name"])}{src}</h1>
-<p class="muted">Asked {ago(r["created_at"])}</p></div>
-<div class="big-score {e(score_cls)}">{"…" if pend else sc}<small>fit out of 100</small></div></section>
-{fit_html}
-<div class="split" style="margin-top:40px"><section class="card"><span class="eyebrow">{"Their message" if r["source"] in SOURCES else "Application"}</span>
-{f"<dl>{dl}</dl>" if dl else ""}<div class="letter" style="margin-top:{18 if dl else 0}px">{e(r["cover_letter"]) or '<span class="muted">No cover letter.</span>'}</div></section>
-<section class="card decide"><span class="eyebrow">Your decision</span>{resume_btn}{referred}{quick}
+<div class="with-rail detail"><div><section class="req-head">{avatar(r["name"], face["photo_file"] if face else "")}<div><h1>{e(r["name"])}{src}</h1>
+<p class="muted">{e(now) + " · " if now else ""}Asked {ago(r["created_at"])}</p></div>
+<div class="pts big {e(vd)}"><b>{"…" if pend else sc}</b><span>{e(label)}</span></div></section>
+<section class="card">{fit_html}</section>
+<section class="card"><span class="eyebrow">{"Their message" if r["source"] in SOURCES else "Application"}</span>
+{f"<dl>{dl}</dl>" if dl else ""}<div class="letter" style="margin-top:{18 if dl else 0}px">{e(r["cover_letter"]) or '<span class="muted">No cover letter.</span>'}</div></section></div>
+<aside class="rail"><section class="card decide"><h2>Your decision</h2>{resume_btn}{referred}{quick}
 <details class="more-fields"{" open" if r["note"] else ""}><summary>Status and private note</summary><form method="post" action="/dashboard/r/{rid}/status" class="grid">{csrf}
 <label>Status<select name="status">{opts}</select></label>{field("Private note", "note", r["note"], "textarea", hint="Only you see this.")}
 <div><button class="btn dark">Save</button></div></form></details>
-<form method="post" action="/dashboard/r/{rid}/recheck" style="margin-top:16px">{csrf}<button class="link">Run the fit check again</button></form>
-{block_form}<p class="muted small" style="margin-top:16px">They can see the status, never the score or your note. We email them only when you mark them referred.</p></section></div>"""
+<form method="post" action="/dashboard/r/{rid}/recheck">{csrf}<button class="link">Run the fit check again</button></form>
+{block_form}<p class="muted small">They can see the status, never the score or your note. We email them only when you mark them referred.</p></section></aside></div>"""
         if r["status"] == "referred":
             body += self.feedback_box(u, "referred_someone", "How easy was it to decide and refer with RefSort?", f"/dashboard/r/{rid}")
         self.send(page(r["name"], body, u, refresh=4 if pend else None, here="/referrals"))

@@ -62,10 +62,20 @@ ok(button(OK,sid="")[0]==303 and row("lin@gmail.com")["photo_file"]==f3,"signed 
 ok(post("/profile/photo/linkedin",sid,{"csrf":"bad"})[0]==403,"needs the form token")
 post("/profile",sid,{**base,"photo_remove":"1"}); ok(row("lin@gmail.com")["photo_file"]=="" and not list((store.data_dir()/"photos").iterdir()),"remove deletes it")
 ok("has-photo\"" not in get("/@lin")[1],"page fine without one")
-# candidate: none kept
+# job seeker: optional, and only for the people they ask
 sid2=signin("l2","cand@gmail.com",OK); ok(bool(row("cand@gmail.com")["photo_file"]),"filled while undecided")
 cv=b"%PDF-1.4 x"; s,_,_=post("/profile",sid2,dict(csrf=store.session(sid2)["csrf"],name="C",linkedin_url="https://www.linkedin.com/in/c",seeking="Dev",**{"as":"candidate"}),{"resume":("a.pdf",cv)})
-ok(row("cand@gmail.com")["profile_done"]==1 and row("cand@gmail.com")["photo_file"]=="" and not list((store.data_dir()/"photos").iterdir()),"job seekers: photo not kept")
+c=row("cand@gmail.com"); cf=c["photo_file"]; ok(c["profile_done"]==1 and bool(cf),"job seekers: photo kept")
+b=get("/account",f"sid={sid2}")[1]; ok(cf in b and "Remove my photo" in b and "Only the people you ask" in b,"shown on their form, says who sees it")
+ok(raw("/photos/"+cf,sid2)[0]==200 and raw("/photos/"+cf)[0]==404 and raw("/photos/"+cf,sid)[0]==404,"nobody else sees it before they ask")
+rid=store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status,fit_state,verdict,fit_score) VALUES (?,?,?,'C','c@example.test','new','done','strong',80)",(u["id"],c["id"],time.time()))
+ok(raw("/photos/"+cf,sid)[0]==200 and raw("/photos/"+cf)[0]==404,"the person they asked sees it, the public doesn't")
+ok(cf in get("/referrals",f"sid={sid}")[1] and cf in get(f"/dashboard/r/{rid}",f"sid={sid}")[1],"on the request and in the list")
+csrf2=store.session(sid2)["csrf"]; sv=dict(csrf=csrf2,name="C",linkedin_url="https://www.linkedin.com/in/c",seeking="Dev",**{"as":"candidate"})
+s,b,_=post("/profile",sid2,sv,{"photo":("x.png",pic(300,200,"PNG"))}); cf2=row("cand@gmail.com")["photo_file"]; ok(s==200 and cf2 not in ("",cf) and raw("/photos/"+cf,sid)[0]==404,"upload replaces it")
+s,_,h=post("/profile/photo/linkedin",sid2,{"csrf":csrf2,"as":"candidate"}); ck=h["Set-Cookie"].split(";")[0]; st=urllib.parse.parse_qs(urllib.parse.urlparse(h["Location"]).query)["state"][0]
+INFO.clear(); INFO.update(sub="z",email="z@else.com",email_verified=True,name="Z",picture=OK); h=get(f"/auth/linkedin/callback?code=a&state={st}",ck+f"; sid={sid2}")[2]; ok(h["Location"]=="/profile?as=candidate&photo=saved","LinkedIn photo button returns to their form")
+post("/profile",sid2,{**sv,"photo_remove":"1"}); ok(row("cand@gmail.com")["photo_file"]=="" and not list((store.data_dir()/"photos").iterdir()),"remove deletes it")
 # returning sign-in never adds a photo to a live page; delete account removes file
 signin("l1","lin@gmail.com",OK); ok(row("lin@gmail.com")["photo_file"]=="","later sign-ins don't add one")
 post("/profile",sid,base,{"photo":("x.webp",pic(400,400,"WEBP"))}); ok(len(list((store.data_dir()/"photos").iterdir()))==1,"WebP works")

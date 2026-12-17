@@ -78,7 +78,7 @@ b = txt(send("/broadcasts", sid=cs))
 ok("Senior Backend Engineer" in b and "Acme" in b and "Ask Ref for a referral" in b and "&lt;b&gt;Payments" in b, "list shows it, escaped")
 ok("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123" in b, "ask link carries the job")
 ok("Senior Backend" in txt(send("/broadcasts?q=bangalore", sid=cs)) and "Senior Backend" not in txt(send("/broadcasts?q=zzz", sid=cs)), "search")
-ok('href="/broadcasts"' in txt(send("/", sid=cs)) and 'href="/broadcasts"' not in txt(send("/")), "nav link only once signed in")
+ok('href="/broadcasts"' in txt(send("/find", sid=cs)) and 'href="/broadcasts"' not in txt(send("/")), "nav link only once signed in")
 # ask from broadcast: job prefilled, profile resume used, portfolio + brief prefilled
 b = txt(send("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123", sid=cs))
 print([x in b for x in ('value="https://jobs.example/123"', "Your profile resume (new.pdf) goes with this", "https://github.com/cand", "I build payment systems.")])
