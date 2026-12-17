@@ -2625,17 +2625,29 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         return (f'<form method="post" action="/profile/roles"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
                 '<input type="hidden" name="back" value="requests"><button class="btn">Load my company\'s roles</button></form>')
 
+    def linkedin_post(self, u):
+        """A post in the referrer's own voice, for them to edit and publish."""
+        return (f"I'm happy to refer people at {u['company'] or 'my company'}.\n\n"
+                "My DMs fill up fast and I don't want to miss anyone, so I now take every referral request in one place:\n"
+                f'{self.base_url()}/@{u["handle"]}\n\n'
+                "Pick the role you want, add your resume and a short note about why you fit. I can see how each request matches our open roles, "
+                "and you can follow what happens to yours.\n\n"
+                "Know someone who's looking? Please send this their way.")
+
     def share_popup(self, u):
-        """Right after someone makes their page: party poppers, and the line to put on their LinkedIn. party.js opens it."""
-        text = f'Share referral requests here - {self.base_url()}/@{u["handle"]}'
+        """Right after someone makes their page: party poppers, the line for their LinkedIn bio, and a post. party.js opens it."""
+        bio = re.sub(r"https?://", "", f'Share referral requests here - {self.base_url()}/@{u["handle"]}')
+        text = self.linkedin_post(u)
         post = "https://www.linkedin.com/feed/?" + urllib.parse.urlencode({"shareActive": "true", "text": text}, quote_via=urllib.parse.quote)
         return (f'<dialog class="party" id="party" aria-labelledby="party-title"><div class="party-card"><h2 id="party-title">Your referral page is live</h2>'
-                '<p>Add it to your LinkedIn, so people ask you there and not in your DMs.</p>'
-                f'<textarea id="share-text" rows="2" aria-label="Text to share">{e(text)}</textarea>'
-                f'<a class="btn" id="party-post" autofocus href="{e(post)}" target="_blank" rel="noopener">Post on LinkedIn</a>'
-                '<button type="button" class="btn ghost" data-copy="share-text">Copy text</button>'
-                '<small>You can also paste it into your LinkedIn About section.</small>'
-                '<form method="dialog"><button class="link">Not now</button></form></div></dialog><script src="/assets/party.js" defer></script>')
+                '<p>Tell people on LinkedIn, so they ask you there and not in your DMs.</p>'
+                '<section><h3>Add it to your bio</h3><small>Copy this, then paste it into your headline or About section.</small>'
+                f'<textarea id="share-bio" rows="2" aria-label="Line for your bio">{e(bio)}</textarea>'
+                f'<a class="btn" data-share="share-bio" autofocus href="{e(u["linkedin_url"])}" target="_blank" rel="noopener">Copy and open my profile</a></section>'
+                '<section><h3>Or write a post</h3><small>Edit it so it sounds like you.</small>'
+                f'<textarea id="share-post" rows="5" aria-label="Post">{e(text)}</textarea>'
+                f'<a class="btn ghost" id="party-post" data-share="share-post" href="{e(post)}" target="_blank" rel="noopener">Post on LinkedIn</a></section>'
+                '<form method="dialog"><button class="link">Not now</button></form></div></dialog><script src="/assets/party.js?v=2" defer></script>')
 
     def setup_steps(self, u):
         """What a new referrer does, in order, until the first request arrives."""
@@ -2902,6 +2914,7 @@ company, and people looking for a job can ask you for them.</p>{flash("", err)}<
             "headline": f"Referral requests: {bare}",
             "about": (f"Asking for a referral at {company}? Please send it through my page rather than a DM: {link} "
                       f"I see every request there with your resume and the role."),
+            "post": self.linkedin_post(u),
             "featured": f"Ask me for a referral at {company}",
             "filter": '(referral OR "refer me") -from:linkedin.com -category:promotions',
         }
@@ -2935,6 +2948,7 @@ then fills in the whole message. Nothing is sent for you: you still press send.<
 <p class="muted">Put your page on your LinkedIn profile, so people find it before they message you.</p>
 <div class="how two"><div><h3>Add to your headline</h3>{box("headline", 1)}</div>
 <div><h3>Add to your About section</h3>{box("about", 3)}</div>
+<div><h3>Post about it</h3>{box("post", 6)}</div>
 <div><h3>Featured link</h3><p class="muted small">Profile → Add section → Featured → Add a link. Paste your page, then use this title:</p>
 {box("featured", 1, "Copy title")}<div class="copy"><textarea id="kit-link" rows="1" spellcheck="false">{e(link)}</textarea>
 <button type="button" class="btn dark small" data-copy="kit-link">Copy link</button></div></div></div></div></div>
