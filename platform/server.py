@@ -140,6 +140,12 @@ FOOTER = ('<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
           + (' · <a href="/contact">Contact</a>' if CONTACT else ""))
 
 
+def fit_count(referrer_id):
+    """How many of everyone who asked this referrer fit a role, decided or not. Home and Requests both show this number."""
+    return store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND fit_state = 'done' "
+                   "AND verdict IN ('strong', 'possible')", (referrer_id,), one=True)["n"]
+
+
 def sides(u):
     """(refers, looks for referrals, has sent asks). Someone who doesn't refer is a candidate; a referrer becomes one
     too once they send an ask."""
@@ -1051,7 +1057,7 @@ and you get your company's bonus.</p></div></section>"""
             rows = store.q("SELECT * FROM requests WHERE referrer_id = ? AND status IN ('new', 'reviewing', 'waiting') "
                            "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
             new = sum(1 for r in rows if r["status"] == "new")
-            fits = sum(1 for r in rows if r["verdict"] in ("strong", "possible") and r["fit_state"] == "done")
+            fits = fit_count(u["id"])
             done = store.q("SELECT COUNT(*) n FROM requests WHERE referrer_id = ? AND status = 'referred'", (u["id"],), one=True)["n"]
             ever = store.q("SELECT 1 FROM requests WHERE referrer_id = ? LIMIT 1", (u["id"],), one=True)
             items = "".join(
@@ -1660,7 +1666,8 @@ and their employer.</p>
 <h2>Your content</h2>
 <p>You own what you upload: your resume, notes and page. You let RefSort store it, show it to the people it's meant for and process
 it, including the automated fit check, only to run the service. Fit checks are automated estimates. They can be wrong, and they
-aren't a hiring decision.</p>
+aren't a hiring decision. When AI reads a resume, people who already fit get a small plus for some colleges and employers that select
+hard. It only affects the order: it never decides whether someone fits, and nobody loses points for going elsewhere.</p>
 <h2>Ending things</h2>
 <p>You can delete your account at any time from your profile. We may hide a page or close an account that breaks these terms or
 misstates who someone works for.</p>
@@ -2157,7 +2164,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                            "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
         total = len(everyone)
         counts = {k: sum(1 for r in everyone if r["status"] in sts) for k, (_, sts) in STAGES.items()}
-        fits = sum(1 for r in everyone if r["verdict"] in ("strong", "possible") and r["fit_state"] == "done")
+        fits = fit_count(u["id"])
         pending = any(r["fit_state"] == "pending" for r in everyone)
         stage = qy.get("stage")
         if stage not in STAGES:  # links from before the stages existed carry ?status=
@@ -2765,7 +2772,7 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
             fit_html = f"""<div class="meter {e(vd)}"><i style="width:{sc}%"></i></div>
 <p style="font-size:19px;max-width:760px">{e(fit.get("summary"))}</p><p><b>Role</b> {role_line}</p>
 <div class="three four">{cols}</div>
-{f"<h4>{"Closest open roles" if m else "Roles they may fit better"}</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>{f'<details class="how-scored"><summary>How the score adds up</summary><p class="muted small">{e(rubric)}. Each part is out of 3; ? means nothing on it in the resume.</p></details>' if rubric else ""}"""
+{f"<h4>{"Closest open roles" if m else "Roles they may fit better"}</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>{f'<details class="how-scored"><summary>How the score adds up</summary><p class="muted small">{e(rubric)}. Each part is out of 3; ? means nothing on it in the resume.{f" Then {e(fit.get('edge'))}, a small plus that only orders people who already fit." if fit.get("edge") else ""}</p></details>' if rubric else ""}"""
         facts = [("Subject", e(r["subject"] or "")),
                  ("Email", f'<a href="mailto:{e(r["email"])}">{e(r["email"])}</a>' if r["email"] else ""),
                  ("LinkedIn", linkedin_link(r["linkedin_url"], r["linkedin_url"])),

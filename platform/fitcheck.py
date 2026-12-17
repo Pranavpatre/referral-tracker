@@ -15,9 +15,11 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
+import edge
 import store
 
 # The rubric's weights, knockout cap and scoring live in the skill; share them rather than copy.
@@ -142,10 +144,15 @@ def _assemble(req, role, note, main, alts, summary, missing):
     for a in alts:
         a["verdict"] = _verdict([a])
     alts = sorted((a for a in alts if a["fit"] >= 50 and not a.get("knockout")), key=lambda a: -a["fit"])[:3]
-    flags = list((main or {}).get("flags") or [])
+    flags, plus = list((main or {}).get("flags") or []), ""
     if main:
         verdict = _verdict([main])
         fit = main["fit"]
+        points, names = edge.find(main.get("role_type"), main.get("schools"), main.get("jobs"))
+        raised = edge.add(fit, verdict, points)
+        if raised > fit:
+            plus = f"+{raised - fit} for {' and '.join(names)}"
+            fit = main["fit"] = raised
         if verdict in ("no_match", "needs_info") and alts:
             flags.append(f"May fit {alts[0]['title']} better (fit {alts[0]['fit']}).")
     elif alts:
@@ -162,7 +169,7 @@ def _assemble(req, role, note, main, alts, summary, missing):
         "fit": int(fit), "verdict": verdict, "summary": summary,
         "reason": main.get("reason") or "",
         "scores": main.get("scores"), "knockout": main.get("knockout") or "",
-        "evidence_coverage": main.get("evidence_coverage"),
+        "evidence_coverage": main.get("evidence_coverage"), "edge": plus,
         "strengths": list(main.get("strengths") or []), "gaps": list(main.get("gaps") or []),
         "flags": flags, "missing_info": missing,
         "alternatives": [{"role_id": a["role_id"], "title": a["title"], "fit": a["fit"], "reason": a.get("reason", "")}
@@ -215,9 +222,11 @@ def _fit_models():
         evidence: str = Field(description="A short phrase in their own words that supports the score; empty if null")
 
     class MustHave(BaseModel):
-        requirement: str = Field(description="One must-have from the posting, e.g. '5+ years backend'")
-        score: Optional[int] = Field(description="0-3, or null if they didn't say")
-        evidence: str
+        requirement: str = Field(description="One must-have from the posting, e.g. 'runs Kubernetes in production'")
+        dealbreaker: bool = Field(description="True only for a must-have nobody could pick up in the first months: a licence, a legally "
+                                              "needed certificate, a language, a required degree. Tools and years are never dealbreakers")
+        evidence: str = Field(description="Their own words from a job or project that show it; empty if there are none")
+        score: Optional[int] = Field(description="0-3, or null if they didn't say. 1 at most if it's only in a skills list or summary")
 
     class Scores(BaseModel):
         function: Dim
@@ -225,6 +234,18 @@ def _fit_models():
         level: Dim
         domain: Dim = Field(description="Score 3 if the role doesn't care about domain")
         location: Dim = Field(description="Score 3 if the role is open everywhere")
+
+    class Job(BaseModel):
+        company: str
+        title: str
+        start: str = Field(description="YYYY-MM, or YYYY if no month is given; empty if not given")
+        end: str = Field(description="YYYY-MM or YYYY, 'present' if it's their current job; empty if not given")
+        full_time: bool = Field(description="False for internships, part-time work alongside study, and volunteering")
+        relevant: bool = Field(description="True if the work counts towards the years the requested role asks for")
+
+    class School(BaseModel):
+        name: str = Field(description="The college as written, with its city if given")
+        full_degree: bool = Field(description="True for a full degree or full-time postgraduate programme; false for short, online or executive courses")
 
     class Alt(BaseModel):
         role_id: str
@@ -235,7 +256,14 @@ def _fit_models():
 
     class Fit(BaseModel):
         summary: str = Field(description="One line: who they are and what they want")
-        scores: Scores = Field(description="Rubric scores for the requested role")
+        role_type: Literal["software", "engineering", "management", "other"] = Field(
+            description="The requested role: software (writes software or works with data), engineering (other engineering), management "
+                        "(product, business, strategy, operations or people management), or other")
+        years_needed: Optional[float] = Field(description="The least years of experience the requested role asks for, or null")
+        jobs: List[Job] = Field(description="Every job in the resume, copied as written")
+        schools: List[School] = Field(description="Every college in the resume")
+        scores: Scores = Field(description="Rubric scores for the requested role. Leave years of experience out of its must_haves: "
+                                           "code works those out from jobs and years_needed. Alternatives do include them")
         knockout: str = Field(description="Short reason if a knockout applies to the requested role, else empty")
         strengths: List[str] = Field(description="2-3 points, each tied to evidence")
         gaps: List[str] = Field(description="Must-haves or requirements they miss or haven't shown, most important first")
@@ -320,11 +348,61 @@ def _claude_match(referrer, req, resume_bytes, note):
     return result
 
 
+def _month(v, end=False):
+    """'2021-03' -> months since year 0. A year on its own counts from its middle, so a span of years isn't stretched."""
+    if end and re.search(r"present|current|now", v or "", re.I):
+        t = time.gmtime()
+        return t.tm_year * 12 + t.tm_mon
+    m = re.match(r"\s*(\d{4})(?:-(\d{1,2}))?\s*$", v or "")
+    if not m:
+        return None
+    if not m[2]:
+        return int(m[1]) * 12 + 6
+    return int(m[1]) * 12 + int(m[2]) + (1 if end else 0)  # the last month was worked too
+
+
+def _years_worked(jobs):
+    """Years of relevant full-time work, counting overlapping jobs once, and whether every relevant job had usable dates."""
+    spans, complete = [], True
+    for j in jobs:
+        if j.get("full_time") and j.get("relevant"):
+            a, b = _month(j.get("start")), _month(j.get("end"), end=True)
+            if a is None or b is None or b < a:
+                complete = False
+                continue
+            spans.append((a, b))
+    months, last = 0, 0
+    for a, b in sorted(spans):
+        months += max(0, b - max(a, last))
+        last = max(last, b)
+    return months / 12, complete
+
+
+def _years_must_have(out, stated=None):
+    """The years requirement as a must-have, worked out from the dates and not by the model.
+
+    stated: the years they gave on the form, used only when a job has no dates and the dated ones don't reach the requirement.
+    """
+    need, jobs = out.get("years_needed"), out.get("jobs") or []
+    if not need or need <= 0:
+        return []
+    got, evidence = None, ""
+    if any(j.get("relevant") or j.get("start") or j.get("end") for j in jobs):  # a bare job title isn't zero years, it's unknown
+        worked, complete = _years_worked(jobs)
+        if complete or worked >= need - 0.25:
+            got, evidence = worked, f"{worked:.1f} years of full-time work that counts" if complete else f"at least {worked:.1f} years of full-time work that counts"
+        elif stated is not None:
+            got, evidence = stated, f"{stated:g} years by their own count; some jobs have no dates"
+    score = None if got is None else 3 if got >= need - 0.25 else 2 if got >= need * 0.6 else 1 if got >= need * 0.3 else 0
+    return [{"requirement": f"{need:g}+ years", "dealbreaker": False, "score": score, "evidence": evidence}]
+
+
 def _from_claude(out, req, role, note, others):
     """Turn Claude's rubric answer (a dict shaped like _fit_models().Fit) into the stored result."""
     main = None
     if role and out.get("scores"):
-        main = {"scores": out["scores"], "knockout": out.get("knockout") or "", "reason": out.get("reason") or "",
+        scores = {**out["scores"], "must_haves": [*(out["scores"].get("must_haves") or []), *_years_must_have(out, _years(req["years_exp"]))]}
+        main = {"scores": scores, "role_type": out.get("role_type"), "schools": out.get("schools"), "jobs": out.get("jobs"), "knockout": out.get("knockout") or "", "reason": out.get("reason") or "",
                 "strengths": out.get("strengths") or [], "gaps": out.get("gaps") or [], "flags": out.get("flags") or []}
     known = {r["id"]: r["title"] for r in others}
     alts = [{"role_id": a["role_id"], "title": known.get(a["role_id"], a.get("title", "")), "scores": a.get("scores") or {},
@@ -490,7 +568,7 @@ def _basic_match(req, role, cw, text):
         gaps.append("Mentions few of the skills the posting lists.")
     if knockout:
         flags.append(knockout)
-    m = {"scores": s, "knockout": knockout, "strengths": strengths[:3], "gaps": gaps, "flags": flags}
+    m = {"scores": s, "rough": True, "knockout": knockout, "strengths": strengths[:3], "gaps": gaps, "flags": flags}
     m["reason"] = "Keyword match. " + _scores_line(s) + "."
     return m
 

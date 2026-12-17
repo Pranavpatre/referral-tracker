@@ -63,6 +63,20 @@ def count_tokens():
     Messages.parse = parse
 
 
+def costly_mistakes(pairs):
+    """The errors that matter most to a referrer, from (right, given) verdicts. Asks with too little information are left out."""
+    xs = [(x, y) for x, y in pairs if x != "needs_info"]
+    poor, best = [y for x, y in xs if x == "no_match"], [y for x, y in xs if x == "strong"]
+    print(f"  poor fits shown as strong (the worst mistake)  {poor.count('strong')} of {len(poor)}")
+    print(f"  strong people not shown as a fit               {sum(y in ('no_match', 'needs_info') for y in best)} of {len(best)}")
+    rank = {"no_match": 0, "possible": 1, "strong": 2}
+    ks = [(rank[x], rank[y]) for x, y in xs if y in rank]
+    a, b = collections.Counter(x for x, _ in ks), collections.Counter(y for _, y in ks)
+    chance = sum(a[i] * b[j] * (i - j) ** 2 for i in a for j in b) / max(1, len(ks))
+    if chance:  # quadratic weighted kappa: a miss by two steps counts four times a miss by one
+        print(f"  agreement on the order (1 is perfect, 0 chance) {1 - sum((x - y) ** 2 for x, y in ks) / chance:.2f}")
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--engine", choices=["basic", "claude"], default="basic")
@@ -131,6 +145,7 @@ def main():
     share("right open role suggested when none was picked", [r for r in rows if r["best"]], lambda r: r["top"] == r["best"])
     pairs = [(x, y) for x in rows for y in rows if x["expect"] == "strong" and y["expect"] in ("no_match", "needs_info")]
     print(f"  strong candidate ranked above a poor one       {100 * sum((x['fit'] > y['fit']) + .5 * (x['fit'] == y['fit']) for x, y in pairs) / max(1, len(pairs)):.0f}% of pairs")
+    costly_mistakes([(r["expect"], r["got"]) for r in rows])
     for w in ("page", "dm"):
         share({"page": "right verdict: asked on the page", "dm": "right verdict: LinkedIn messages"}[w], [r for r in rows if r["way"] == w], lambda r: r["got"] == r["expect"])
     calls = [c for r in rows + failed for c in r["calls"]]

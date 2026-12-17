@@ -11,7 +11,10 @@ the fit and sets the verdict, so the same evidence always gives the same number.
 
 From the full description (`roles --id <id>`), write down:
 - **Must-haves:** the 2 to 5 requirements the posting makes non-negotiable ("5+ years",
-  "shipped ML systems in production", "fluent Japanese"). Not the wish list.
+  "shipped ML systems in production", "fluent Japanese"). Not the wish list. Mark one as a
+  `dealbreaker` only if the posting insists on it and a good hire couldn't pick it up in the first
+  months: a licence, a certificate the law asks for, a language, a required degree. Tools and years
+  are must-haves, not dealbreakers. If the posting asks for particular colleges, that's a must-have.
 - **Level:** the seniority the title and description ask for.
 - **Domain:** the industry or problem space, if the posting cares about it.
 - **Location and work rules:** city, on-site, remote regions, visa or clearance.
@@ -34,12 +37,23 @@ Score levels, for each dimension and each must-have:
   doesn't allow.
 - **`null`** – they didn't say. Don't guess. Add what you'd need to `missing_info`.
 
+For `function`, judge what they do day to day, not the words they share with the posting:
+- **3** same job. **2** same line of work, different specialty or setting. **1** works next to it
+  (tests, supports, sells or coordinates what this role makes). **0** a different line of work.
+
 Rules for evidence:
 - **No evidence, no points.** Every score above 0 needs `evidence`: a short phrase from their
   message, headline or resume, in their words. A `null` counts as 0 in the fit, so a person
   can't score high without telling you enough.
 - **Doing it is not being near it.** "Led the payments migration" is a 3; "was on the team
   during the migration" is a 1.
+- **Jobs outweigh lists.** A skill that appears only in a summary or a skills list, with no job or
+  project that used it, is a 1 at most.
+- **Same tool, different scale.** Knowing the language isn't running it at the size or on the
+  platform the posting describes. If the posting asks for both, score them as separate must-haves.
+- Count full-time work towards years. Internships, courses and part-time study projects show
+  skills, not years.
+- A famous college or employer isn't evidence for any score. Score what they did there.
 - A title alone shows function and level, not must-haves.
 - Contradictions (dates that don't add up, a title that changes) are gaps to ask about, not a
   reason to score 0.
@@ -50,6 +64,21 @@ Set `knockout` to a short reason when one of these is true. It caps the fit at 4
 - the role they asked for is closed or doesn't exist (say so, and match other roles if any fit)
 - the posting requires a location, visa, clearance or language they've said they don't have
 - their level is two or more levels away from the role in either direction
+
+Some limits are applied by `tracker.py`, so you don't need to lower other scores to match:
+- `function` 0, or a dealbreaker scored 0: the fit is capped at 40.
+- any must-have scored 0: capped at 74, or at 40 when `function` is 1 or lower.
+- a dealbreaker they only partly meet, or didn't mention: capped at 74.
+
+### Hard cases
+
+| Role | Person | Scores that matter |
+|---|---|---|
+| Paediatric nurse, registration required | Nurse, 6 years on a children's ward, registered | function 3, registration 3: strong |
+| Interior designer, 5+ years | Interior designer, 4 years, same kind of projects | function 3, years 2: good, a little short |
+| Brand marketer, consumer goods | Brand marketer in banking, same size of campaigns | function 3, domain 1: good, new industry |
+| Architect, licence required | Architectural drafter, 8 years, no licence | function 1, licence 0: no match |
+| Video editor, Premiere Pro | Event planner who lists Premiere Pro under skills | function 0, Premiere Pro 1: no match |
 
 ## 4. Write what a referrer reads
 
@@ -71,7 +100,8 @@ For each matched role:
   level short, or coming from a neighbouring job, is a stretch whatever else matches.
 - `possible`: fit 50 to 74.
 - `needs_info`: less than half the weight has evidence (for example, a message with no role, no
-  headline and no resume), or there's no match because you couldn't tell what they do.
+  headline and no resume), or there's no match because you couldn't tell what they do,
+  or the right kind of work but not one must-have known.
 - `no_match`: they're clear about what they do and no open role fits, or a knockout applies.
 
 ## Fairness
