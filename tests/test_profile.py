@@ -50,3 +50,15 @@ s3 = person("new@x.com", ""); verify(s3, "l3", "New Comer"); ok(row("new@x.com")
 for a, b_, want in [("José Díaz", "jose diaz", 1), ("Shah Robin", "Robin Shah", 1), ("Robin", "Robin Shah", 0), ("Robin Shah", "Robin Shaw", 0), ("", "", 0), ("प्रिया शाह", "प्रिया शाह", 1), ("Cher", "Cher", 1)]:
     ok(same_name(a, b_) == bool(want), f"names {a!r} / {b_!r}")
 ok("name confirmed with LinkedIn" in get("/privacy")[1] and "read your current job title" in get("/privacy")[1], "privacy says so")
+# --- deleting the account: possible before sign-up is finished, and with a forgotten password
+def gone(em): return row(em) is None
+s4 = person("half@x.com", "Half Way"); b = get("/profile?as=candidate", f"sid={s4}")[1]; ok("Delete my account" in b and 'href="/forgot"' in b, "an unfinished profile can be deleted; forgotten password has a way out")
+ok('value="half@x.com"' in get("/forgot", f"sid={s4}")[1] and "half@x.com" not in get("/forgot")[1], "the reset form knows who is signed in")
+dele = lambda sid_, **kw: post("/account/delete", sid_, {"csrf": store.session(sid_)["csrf"], **kw})
+s, b, _ = dele(s4, password="nope"); ok(s == 400 and "nothing was deleted" in b and "<details open" in b and not gone("half@x.com"), "a wrong password deletes nothing and says so")
+dele(s4, password="password123"); ok(gone("half@x.com"), "the right one deletes it")
+s5 = person("unconf@x.com", ""); store.run("UPDATE users SET email_verified=0 WHERE email='unconf@x.com'")
+ok("Delete my account" in get("/check-email", f"sid={s5}")[1], "offered before the email is confirmed"); s, b, _ = dele(s5, password="nope"); ok(s == 400 and "nothing was deleted" in b and "Check your email" in b, "a wrong password there says so too")
+dele(s5, password="password123"); ok(gone("unconf@x.com"), "and it deletes")
+s6 = signin("g9", "lionly@x.com", ""); b = get("/profile?as=candidate", f"sid={s6}")[1]; ok("Type your email to confirm" in b and "Type your password" not in b, "LinkedIn sign-ups type their email, even half way")
+dele(s6, confirm_email="lionly@x.com"); ok(gone("lionly@x.com"), "and that deletes it")

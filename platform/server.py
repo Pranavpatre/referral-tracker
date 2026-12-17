@@ -731,8 +731,8 @@ class App(BaseHTTPRequestHandler):
             ok = (store.check_pw(f.get("password", ""), u["pw_hash"]) if u["has_password"]
                   else f.get("confirm_email", "").lower() == u["email"].lower())
             if limited("delete", u["id"], 5, 3600) or not ok:
-                return self.profile_page(err=("That password isn't right" if u["has_password"] else "That email doesn't match your account")
-                                         + ", so nothing was deleted.")
+                return (self.profile_page if u["email_verified"] else self.check_email)(
+                    err=("That password isn't right" if u["has_password"] else "That email doesn't match your account") + ", so nothing was deleted.")
             store.delete_user(u["id"])
             return self.send(page("Account deleted", '<section class="card narrow"><h1>Your account and data are deleted.</h1>'
                                   '<p><a href="/">Back to RefSort</a></p></section>'),
@@ -1699,7 +1699,7 @@ candidate once when they've been referred.</p>
 <h2>Cookies</h2>
 <p>One cookie keeps you signed in, and short-lived ones protect "Sign in with Google" and "Sign in with LinkedIn". There are no advertising or tracking cookies.</p>
 <h2>How long we keep it, and deleting it</h2>
-<p>We keep your data while you have an account. "Delete my account" at the bottom of your profile removes your profile, your page,
+<p>We keep your data while you have an account. "Delete my account" at the bottom of your profile, there from the moment you sign up, removes your profile, your page,
 every ask you sent or received and their resumes, straight away. Daily backups are kept for 5 days, so deleted data is gone from
 them within 5 days.</p>
 <h2>Your rights</h2>
@@ -1880,7 +1880,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 f'<b>{e(u["work_email"])}</b>. <form method="post" action="/verify-work/resend" class="inline">{csrf}'
                 '<button class="link">Send it again</button></form> · <a href="/profile#work">Change it</a></div>')
 
-    def check_email(self):
+    def check_email(self, err=""):
         """Where new accounts wait until they click the link in their confirmation email."""
         u = self.user()
         if not u:
@@ -1889,7 +1889,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return self.redirect("/profile" if not u["profile_done"] else "/referrals" if u["gives_referrals"] else "/")
         sent = self.query().get("sent")
         note = (flash("Sent. The new link replaces the old one.") if sent == "1" else
-                flash(err="You've asked for 3 emails this hour. Check your spam folder, or try again later.") if sent == "limit" else "")
+                flash(err="You've asked for 3 emails this hour. Check your spam folder, or try again later.") if sent == "limit" else flash(err=err) if err else "")
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
         side = self.profile_mode(u, safe_next(u["signup_next"] or ""), {})
         then = {"candidate": "your profile", "referrer": "your referral page"}.get(side, "your profile or your referral page")
@@ -1898,13 +1898,13 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 <p>We sent a link to <b>{e(u["email"])}</b>. Click it and you'll go straight to setting up {then}.</p>
 <p class="muted small">It can take a minute. Not there? Check your spam or promotions folder. The link works for 48 hours.</p>
 <div class="actions"><form method="post" action="/verify/resend">{csrf}<button class="btn dark">Send it again</button></form>
-<form method="post" action="/logout">{csrf}<button class="link">Wrong email? Log out and sign up again</button></form></div></section>"""
-        self.send(page("Check your email", body, u, bar=False))
+<form method="post" action="/logout">{csrf}<button class="link">Wrong email? Log out and sign up again</button></form></div></section>""" + self.delete_box(u, quiet=True, err=err)
+        self.send(page("Check your email", body, u, bar=False), 400 if err else 200)
 
     def forgot_page(self, msg="", err=""):
         self.send(page("Reset password", f'<section class="card narrow"><h1>Reset your password</h1>{flash(msg, err)}'
                        '<p class="muted">We\'ll email you a link to choose a new one.</p>'
-                       f'<form method="post" action="/forgot" class="grid">{field("Email", "email", "", "email", req=True)}'
+                       f'<form method="post" action="/forgot" class="grid">{field("Email", "email", (self.user() or {"email": ""})["email"], "email", req=True)}'
                        '<div><button class="btn">Email me a link</button></div></form></section>', self.user()))
 
     def forgot_submit(self, f):
@@ -1953,6 +1953,20 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return "referrer" if side_of(u) == "refer" else "candidate"
         return ""
 
+    def delete_box(self, u, quiet=False, err=""):
+        """Delete my account. quiet: a closed line under the sign-up steps, for people who haven't finished."""
+        confirm = (field("Type your password to confirm", "password", "", "password", req=True) + '<p class="small"><a href="/forgot">Forgot your password?</a></p>'
+                   if u["has_password"] else field("Type your email to confirm", "confirm_email", "", "email", req=True, hint=u["email"]))
+        form = (f'<form method="post" action="/account/delete" class="grid"><input type="hidden" name="csrf" value="{e(u["csrf"])}">{confirm}'
+                '<div><button class="btn danger">Delete my account and data</button></div></form>')
+        if quiet:
+            opened = " open" if err.endswith("nothing was deleted.") else ""
+            return (f'<section class="narrow quiet-delete" id="delete"><details{opened}><summary>Changed your mind? Delete my account</summary>'
+                    f'<p class="muted">Removes your account and anything you\'ve added. This can\'t be undone.</p>{form}</details></section>')
+        return ('<section class="card narrow danger-zone" id="delete"><span class="eyebrow">Your data</span><h2>Delete my account</h2>'
+                '<p class="muted">Removes your profile, your page and its roles, every ask you sent or received with their resumes, '
+                f'and your Gmail link. This can\'t be undone.</p>{form}</section>')
+
     def profile_page(self, msg="", err="", f=None, party=False):
         u = self.need_user(profile=False)
         if not u:
@@ -1982,7 +1996,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 <h1>What brings you to RefSort?</h1>{note}<div class="choose-role">
 <a class="side" href="/profile?as=candidate"><b>I want to get referred</b><span>Make a profile to ask employees for referrals.</span></a>
 <a class="side" href="/profile?as=referrer"><b>I want to refer people</b><span>Make a page where candidates ask you, sorted by fit.</span></a>
-</div><p class="muted small">You can add the other later.</p></section>""", u, here="/account"))
+</div><p class="muted small">You can add the other later.</p></section>{self.delete_box(u, quiet=True, err=err)}""", u, here="/account"), 400 if err else 200)
         if first and asker:
             top = "<span class=\"eyebrow\">Last step</span><h1>Create your profile</h1><p class=\"muted\">You fill this in once. It goes with every referral request you send, and only the people you ask see it.</p>"
         elif first:
@@ -2085,14 +2099,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                      + (f'<form method="post" action="/profile/roles">{csrf}<button class="btn dark">Load roles from careers page</button></form></section>'
                         if u["careers_url"] else
                         '<a class="btn dark" href="#careers_url">Find my careers page</a></section>'))
-        if not first:
-            body += (f'<section class="card narrow danger-zone" id="delete"><span class="eyebrow">Your data</span><h2>Delete my account</h2>'
-                 '<p class="muted">Removes your profile, your page and its roles, every ask you sent or received with their resumes, '
-                 'and your Gmail link. This can\'t be undone.</p>'
-                 f'<form method="post" action="/account/delete" class="grid">{csrf}'
-                 + (field("Type your password to confirm", "password", "", "password", req=True) if u["has_password"] else
-                    field("Type your email to confirm", "confirm_email", "", "email", req=True, hint=u["email"]))
-                 + '<div><button class="btn danger">Delete my account and data</button></div></form></section>')
+        body += self.delete_box(u, quiet=first, err=err)
         body += '<script src="/assets/careers.js" defer></script><script src="/assets/profile.js?v=2" defer></script>'
         self.send(page("Account", body, u, here="/profile?as=referrer" if mode == "referrer" and not u["gives_referrals"] else "/account"), 400 if err else 200)
 
