@@ -46,8 +46,20 @@ sc = lambda n, full=True: [dict(name=n, full_degree=full)]
 for kind, n, want in (("management", "IIM Ahmedabad", 3), ("management", "Indian Institute of Management, Bangalore", 3), ("management", "IIM Bodh Gaya", 0), ("management", "XLRI Jamshedpur", 3),
                       ("management", "SP Jain School of Global Management", 0), ("management", "S.P. Jain Institute of Management", 3), ("management", "IIT Bombay", 0),
                       ("software", "Indian Institute of Technology, Delhi", 3), ("software", "IIIT Hyderabad", 3), ("engineering", "IIIT Hyderabad", 0), ("engineering", "NIT Trichy", 3),
-                      ("engineering", "NIT Patna", 0), ("software", "Birla Institute of Technology and Science, Pilani", 3), ("software", "Birla Institute of Technology, Mesra", 0), ("other", "IIT Delhi", 0)):
+                      ("engineering", "NIT Hamirpur", 0), ("software", "Birla Institute of Technology and Science, Pilani", 3), ("software", "Birla Institute of Technology, Mesra", 0), ("other", "IIT Delhi", 0)):
     ok(E.find(kind, sc(n), [])[0] == want, f"college plus: {n} for {kind}: {want}")
+for kind, n, deg, want in (("management", "MDI Gurgaon", "PGDM", 1), ("management", "MDI Murshidabad", "PGDM", 0), ("management", "Indian Institute of Foreign Trade, New Delhi", "MBA", 1),
+                           ("management", "IIFT Kolkata", "MBA", 0), ("management", "NITIE Mumbai", "", 1), ("management", "IIM Mumbai", "MBA", 1), ("management", "IIM Indore", "PGP", 3),
+                           ("management", "IIT Bombay", "B.Tech, Civil", 0), ("management", "IIT Bombay", "MBA", 1), ("management", "SJMSOM, IIT Bombay", "", 1), ("management", "IIT Delhi", "M.B.A.", 1),
+                           ("management", "IIT Delhi", "B.Tech", 0), ("management", "IIT Kanpur", "MBA", 0), ("software", "IIT Delhi", "B.Tech", 3),
+                           ("engineering", "NIT Patna", "", 1), ("engineering", "VNIT Nagpur", "", 1), ("software", "MNNIT Allahabad", "", 1), ("software", "Dr. B R Ambedkar National Institute of Technology, Jalandhar", "", 1),
+                           ("software", "Delhi Technological University", "", 1), ("software", "DTU, Lyngby, Denmark", "", 0), ("software", "VIT Vellore", "", 1), ("software", "VIT Pune", "", 0),
+                           ("engineering", "Institute of Chemical Technology, Mumbai", "", 1), ("engineering", "ICT", "", 1), ("engineering", "ICT Academy of Kerala", "", 0),
+                           ("engineering", "Thapar Institute of Engineering and Technology", "", 1), ("engineering", "Veermata Jijabai Technological Institute", "", 1), ("engineering", "College of Engineering, Pune", "", 1),
+                           ("engineering", "Manipal Institute of Technology", "", 1), ("engineering", "MIT, Cambridge", "", 0), ("software", "SRM Institute of Science and Technology", "", 1), ("management", "SRM University", "MBA", 0)):
+    ok(E.find(kind, [dict(name=n, degree=deg, full_degree=True)], [])[0] == want, f"college tiers: {n} {deg} for {kind}: {want}")
+ok(E.find("software", sc("VIT Vellore") + sc("IIT Madras"), [])[0] == 3, "the better college counts, whichever is listed first")
+ok(E.find("software", sc("VIT Vellore"), [job("", "", co="Swiggy")]) == (4, ["VIT", "Swiggy"]), "a second-tier college with a listed employer stays below a first-tier one")
 ok(E.find("management", sc("ISB", False), [])[0] == 0, "a short course doesn't count")
 ok([E.find("other", [], [job("", "", co=c)])[0] for c in ("Flipkart Internet Pvt Ltd", "Bain and Company", "Salesforce, Inc.", "Infosys", "Flipkart Reseller Services")] == [3, 3, 3, 0, 0], "employer plus goes by the whole name")
 ok(E.find("software", sc("IIT Delhi"), [job("", "", co="Swiggy", full=False)]) == (3, ["IIT"]), "internships at a listed employer don't count")
