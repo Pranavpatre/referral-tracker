@@ -245,6 +245,7 @@ def _fit_models():
 
     class School(BaseModel):
         name: str = Field(description="The college as written, with its city if given")
+        degree: str = Field(description="The degree as written, e.g. 'MBA' or 'B.Tech, Computer Science'; empty if not given")
         full_degree: bool = Field(description="True for a full degree or full-time postgraduate programme; false for short, online or executive courses")
 
     class Alt(BaseModel):
