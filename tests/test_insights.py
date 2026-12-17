@@ -34,9 +34,12 @@ s, body, _ = req("/", ref="https://www.linkedin.com/feed/")
 ok('data-screen="/"' in body and "track.js" in body, "page tagged + tracker loaded")
 ok(n("SELECT COUNT(*) FROM events WHERE kind='view' AND screen='/' AND source='linkedin.com'") == 1, "view counted with source linkedin.com")
 req("/", ua="Googlebot/2.1"); ok(n("SELECT COUNT(*) FROM events WHERE screen='/'") == 1, "bot not counted")
-req("/", sid=sadm); ok(n("SELECT COUNT(*) FROM events WHERE screen='/'") == 1, "admin not counted")
+# a bot posing as a browser: opens a page, does nothing a person does
+FAKE = "Mozilla/5.0 (Windows NT 10.0) Chrome"
+req("/", ua=FAKE, ref="https://spam.test/")
+req("/", sid=sadm); ok(n("SELECT COUNT(*) FROM events WHERE screen='/'") == 2, "admin not counted")
 req("/@ref-acme"); ok(n("SELECT COUNT(*) FROM events WHERE screen='/@:handle' AND obj='ref-acme'") == 1, "referrer page counted as /@:handle")
-req("/assets/kit.js"); req("/nope"); ok(n("SELECT COUNT(*) FROM events") == 2, "assets and 404s not counted")
+req("/assets/kit.js"); req("/nope"); ok(n("SELECT COUNT(*) FROM events") == 3, "assets and 404s not counted")
 # visitor path: refer -> signup -> check-email -> profile -> dashboard (same visitor)
 for p_ in ["/refer", "/signup"]: req(p_)
 # clicks
@@ -64,6 +67,13 @@ req("/feedback", sid=scand, data={"csrf": "bad", "moment": "referred", "score": 
 s, body, _ = req("/admin/insights", sid=sadm)
 ok(s == 200 and "Referrer journey" in body and "Candidate journey" in body and "Are referrers answering" in body and "How people feel" in body, "insights page renders")
 ok("Visits on phones" in body and "Visits on desktop" in body and "On phones" in body, "phone/desktop counts shown")
+ok("spam.test" not in body and "<b>1</b><span>Set aside as likely bots" in body, "silent visitor set aside as a likely bot")
+ok("earlier counts run low" in body, "says older counts run low until the signal has started")
+for _ in range(2): req("/t", ua=FAKE, raw=json.dumps({"s": "/", "here": 1}).encode())
+req("/t", ua="Googlebot/2.1", raw=json.dumps({"s": "/", "here": 1}).encode()); req("/t", sid=sadm, ua="Boss", raw=json.dumps({"s": "/", "here": 1}).encode())
+ok(n("SELECT COUNT(*) FROM events WHERE kind='here'") == 1, "one 'here' per visitor a day; none from bots or admins")
+b2 = req("/admin/insights", sid=sadm)[1]
+ok("spam.test" in b2 and "<b>0</b><span>Set aside as likely bots" in b2 and "earlier counts run low" not in b2, "counted once they act like a person")
 ok("linkedin.com" in body and "Smooth &lt;b&gt;x&lt;/b&gt;" in body and "4.0 / 5" in body, "sources, escaped comment, average shown")
 ok(req("/admin/insights", sid=sref)[0] == 404 and req("/admin/heatmap", sid=sref)[0] == 404, "non-admin 404")
 s, body, _ = req("/admin/heatmap?screen=/&device=desktop", sid=sadm)

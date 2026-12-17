@@ -1598,7 +1598,8 @@ details, plus the fit check RefSort writes about it and the referrer's status an
 <li><b>Imported asks:</b> if a referrer uploads their LinkedIn data export, we keep only the conversations that mention a referral.
 The rest of the file is read and discarded, never stored.</li>
 <li><b>Usage counts:</b> which pages are opened, where on a page people click (the position and the link or button
-label, never anything typed), the kind of device, and the site or RefSort link that brought the visitor. RefSort records this itself, without cookies,
+label, never anything typed), whether someone moved the mouse, touched, scrolled or pressed a key (a yes or no, to tell people from
+bots), the kind of device, and the site or RefSort link that brought the visitor. RefSort records this itself, without cookies,
 under an anonymous ID that changes every day. When you're signed in, it's linked to your account so we can see whether people come
 back. It's kept for 90 days and never shared. If you make an account, we
 keep the site or link that brought you with it.</li>
@@ -2895,7 +2896,11 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         agent = self.headers.get("User-Agent", "")
         u = self.user()
         known = screen in SCREENS or screen in ("/dashboard/r/:id", "/@:handle", "/@:handle/ask", "/@:handle/thanks")
-        if known and -2000 <= x <= 2000 and 0 <= y <= 30000 and agent and not BOT_RE.search(agent) and not is_admin(u):
+        if not known or not agent or BOT_RE.search(agent) or is_admin(u):
+            return self.send("", 204, "text/plain")
+        if d.get("here"):
+            store.log_here(store.visitor_id(self.client_ip(), agent), u["id"] if u else None, screen)
+        elif -2000 <= x <= 2000 and 0 <= y <= 30000:
             store.log_event(store.visitor_id(self.client_ip(), agent), u["id"] if u else None, "click", screen,
                             re.sub(r"\s+", " ", str(d.get("l", "")))[:40], x, y, "mobile" if d.get("m") else "desktop")
         self.send("", 204, "text/plain")
@@ -2971,7 +2976,16 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
             return f'<section class="admin-group"><h2>{e(title)}</h2><p class="muted small">{e(note)}</p><div class="funnel">{rows}</div></section>'
 
         # --- screen views, sessions and exits (a session ends after 30 minutes without a page view) ---
-        views = q("SELECT visitor, user_id, screen, obj, t, device, source FROM events WHERE kind = 'view' AND t > ? ORDER BY visitor, t", (start,))
+        views = q("SELECT visitor, user_id, screen, obj, t, device, source FROM events WHERE kind = 'view' AND t > ? "
+                  f"AND visitor IN ({store.PEOPLE}) ORDER BY visitor, t", (start,))
+        bots = one(f"SELECT COUNT(DISTINCT visitor) FROM events WHERE kind = 'view' AND t > ? AND visitor NOT IN ({store.PEOPLE})", (start,))
+        # The 'here' signal began on 17 December 2026; before that, people who looked and didn't click can't be told from bots.
+        first_here, first_view = one("SELECT MIN(t) FROM events WHERE kind = 'here'"), one("SELECT MIN(t) FROM events WHERE kind = 'view' AND t > ?", (start,))
+        if first_view and (not first_here or first_view < first_here - 86400):
+            since = f"on {time.strftime('%-d %B %Y', time.gmtime(first_here))}" if first_here else "just now"
+            low = f" We began checking for mouse, touch and keys {since}; before that only clicks and sign-ins show a person, so earlier counts run low."
+        else:
+            low = ""
         by_visitor = defaultdict(list)
         for v in views:
             by_visitor[v["visitor"]].append(v)
@@ -3011,7 +3025,8 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
 
         # --- links we shared: visits and what became of the accounts they brought ---
         tags = defaultdict(lambda: {"visitors": set(), "refs": 0, "cands": 0, "done": 0, "asks": 0})
-        for x in q("SELECT DISTINCT link, visitor FROM events WHERE kind = 'view' AND link != '' AND t > ?", (start,)):
+        for x in q("SELECT DISTINCT link, visitor FROM events WHERE kind = 'view' AND link != '' AND t > ? "
+                   f"AND visitor IN ({store.PEOPLE})", (start,)):
             tags[x["link"]]["visitors"].add(x["visitor"])
         from_site = defaultdict(int)
         for x in q("SELECT signup_link, signup_source, gives_referrals, profile_done, (SELECT COUNT(*) FROM requests r WHERE r.candidate_id = users.id "
@@ -3052,7 +3067,8 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         refs = q(f"SELECT * FROM users WHERE created_at > ? AND {not_admin} AND gives_referrals = 1", cohort)
         ref_ids = [r["id"] for r in refs]
         handles = {r["handle"]: r["id"] for r in refs if r["handle"]}
-        visited = {x["obj"] for x in q("SELECT DISTINCT obj, user_id FROM events WHERE kind = 'view' AND screen = '/@:handle'")
+        visited = {x["obj"] for x in q("SELECT DISTINCT obj, user_id FROM events WHERE kind = 'view' AND screen = '/@:handle' "
+                                          f"AND visitor IN ({store.PEOPLE})")
                    if x["obj"] in handles and x["user_id"] != handles[x["obj"]]}
         req = q("SELECT * FROM requests WHERE source = 'page'")
         got = {x["referrer_id"] for x in req}
@@ -3136,8 +3152,10 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         pick = " · ".join(f'<a href="/admin/insights?days={d}"{" class=here" if d == days else ""}>{d} days</a>' for d in (7, 30, 90))
         body = f"""<section class="admin"><span class="eyebrow"><a href="/admin">Admin</a> · Insights</span><h1>Where people drop off.</h1>
 <p class="muted">Last {days} days: {pick}. Page views and clicks are recorded by RefSort itself, with no cookies and an anonymous ID that
-changes every day; admins and bots aren't counted. Times are UTC.</p>
+changes every day. Admins aren't counted, and neither are visitors who never moved the mouse, touched, scrolled, typed, clicked or
+signed in, as most are bots.{low} Times are UTC.</p>
 <div class="stat-grid">{kv([("Visits", f"{len(sessions):,}"), ("Visitors (daily unique)", f"{len(by_visitor):,}"),
+                           ("Set aside as likely bots", f"{bots:,}"),
                            ("Left after one page", pct(bounce, len(sessions))),
                            ("Visits on phones", f"{phone_visits:,} · {pct(phone_visits, len(sessions))}"),
                            ("Visits on desktop", f"{desk_visits:,} · {pct(desk_visits, len(sessions))}"),

@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS events (   -- page views and clicks, recorded by RefS
   t REAL NOT NULL,
   visitor TEXT NOT NULL,       -- anonymous, changes every day (hash of a daily secret, IP and browser); no cookie
   user_id INTEGER,             -- set when signed in, to see who comes back
-  kind TEXT NOT NULL,          -- 'view' or 'click'
+  kind TEXT NOT NULL,          -- 'view', 'click' or 'here' (once a day per visitor: moved, touched, scrolled or typed)
   screen TEXT NOT NULL,        -- e.g. /@:handle/ask
   obj TEXT DEFAULT '',         -- the handle on referrer pages; the clicked label for clicks
   x REAL, y REAL,              -- clicks: x as a share of page width, y in pixels from the top
@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS events (   -- page views and clicks, recorded by RefS
 );
 CREATE INDEX IF NOT EXISTS events_t ON events (t);
 CREATE INDEX IF NOT EXISTS events_screen ON events (screen, kind);
+CREATE INDEX IF NOT EXISTS events_visitor ON events (visitor, kind);
 CREATE TABLE IF NOT EXISTS feedback (
   id INTEGER PRIMARY KEY,
   t REAL NOT NULL,
@@ -405,6 +406,15 @@ def visitor_id(ip, agent):
 def log_event(visitor, user_id, kind, screen, obj="", x=None, y=None, device="", source="", link=""):
     run("INSERT INTO events (t, visitor, user_id, kind, screen, obj, x, y, device, source, link) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (time.time(), visitor, user_id, kind, screen[:80], (obj or "")[:80], x, y, device, (source or "")[:80], link))
+
+
+# Visitors who did something a person does. The rest (page views and nothing else) are mostly bots posing as browsers.
+PEOPLE = "SELECT visitor FROM events WHERE kind IN ('click', 'here') OR user_id IS NOT NULL"
+
+
+def log_here(visitor, user_id, screen):
+    if not q("SELECT 1 FROM events WHERE visitor = ? AND kind = 'here'", (visitor,), one=True):
+        log_event(visitor, user_id, "here", screen)
 
 
 def prune_events(days=90):
