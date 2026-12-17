@@ -142,13 +142,19 @@ def ago(ts):
 CSS = (HERE / "style.css").read_text()
 ASSETS = {  # brand files from refsort-brand/, served from this origin so the CSP stays 'self'
     name: ((HERE / "assets" / name).read_bytes(), ctype)
-    for name, ctype in [("favicon.svg", "image/svg+xml"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
+    for name, ctype in [("favicon.svg", "image/svg+xml"), ("favicon.ico", "image/x-icon"), ("favicon-96.png", "image/png"),
+                        ("favicon-180.png", "image/png"), ("bell.js", "text/javascript; charset=utf-8"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
                         ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
                         ("kit.js", "text/javascript; charset=utf-8"), ("careers.js", "text/javascript; charset=utf-8"), ("profile.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
                         ("heat.js", "text/javascript; charset=utf-8")]
 }
 
+
+# Browsers keep a tab icon for a long time, so its address changes whenever the drawing does.
+_V = hashlib.sha256(ASSETS["favicon.svg"][0]).hexdigest()[:8]
+ICON_LINKS = (f'<link rel="icon" type="image/svg+xml" href="/favicon.svg?v={_V}"><link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png?v={_V}">'
+              f'<link rel="apple-touch-icon" href="/assets/favicon-180.png?v={_V}">')
 
 CONTACT = os.environ.get("CONTACT_EMAIL", "")
 FOOTER = ('<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
@@ -211,7 +217,81 @@ ICONS = {name: f'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" str
     "search": '<circle cx="11" cy="11" r="6.3"/><path d="M15.7 15.7L20 20"/>',
     "case": '<rect x="3.5" y="7.5" width="17" height="12" rx="2"/><path d="M9 7.5V5h6v2.5M3.5 12.5h17"/>',
     "sent": '<path d="M20.5 3.5L10 14M20.5 3.5L14 20.5 10 14 3.5 10z"/>',
+    "bell": '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 21h4"/>',
     "chart": '<path d="M5 20V11M12 20V4M19 20v-6"/>'}.items()}
+
+
+# What the bell and the emails say: (bell line, email subject, email text). {who} is the other person.
+NOTICES = {
+    "asked": ("asked you for a referral", "", ""),
+    "reviewing": ("is looking at your request", "{who} is looking at your referral request",
+                  "{who} is looking at your request for {role} at {company}. There's nothing you need to do."),
+    "waiting": ("needs more from you", "{who} needs more from you",
+                "{who} needs more from you before deciding on your request for {role} at {company}. They may have written to you on RefSort "
+                "or by email. If not, send them a message and ask what would help."),
+    "referred": ("referred you", "", ""),
+    "declined": ("can't refer you this time", "Your referral request to {who}",
+                 "{who} can't refer you for {role} at {company} this time. You can still ask someone else:\n{base}/find"),
+}
+UNDO_WINDOW = 600  # seconds before a status email goes out, so a wrong click can be put right first
+
+
+def notice(user_id, request_id, kind, emailed=False):
+    now = time.time()
+    store.run("INSERT INTO notices (user_id, request_id, kind, created_at, emailed_at) VALUES (?,?,?,?,?)",
+              (user_id, request_id, kind, now, now if emailed else None))
+
+
+def status_changed(r, status):
+    """Tell the candidate their request moved. r is the request as it was before the change."""
+    if not r["candidate_id"] or r["status"] == status:
+        return
+    # changed again before the email went out: the earlier change never happened, as far as they're concerned
+    store.run("DELETE FROM notices WHERE user_id = ? AND request_id = ? AND emailed_at IS NULL", (r["candidate_id"], r["id"]))
+    if status in NOTICES:
+        notice(r["candidate_id"], r["id"], status, emailed=status == "referred")  # mark_referred sends that one at once
+
+
+def send_status_emails(now=None):
+    """Email candidates about changes that have stood for UNDO_WINDOW."""
+    now = now or time.time()
+    rows = store.q("""SELECT n.id, n.kind, c.email, c.name, c.notify_updates, f.name who, f.company, o.title role
+                      FROM notices n JOIN requests q ON q.id = n.request_id JOIN users c ON c.id = n.user_id
+                      JOIN users f ON f.id = q.referrer_id LEFT JOIN roles o ON o.referrer_id = q.referrer_id AND o.id = q.role_id AND q.role_id != ''
+                      WHERE n.emailed_at IS NULL AND n.created_at <= ?""", (now - UNDO_WINDOW,))
+    base = PUBLIC_URL or "http://127.0.0.1:8787"
+    for r in rows:
+        store.run("UPDATE notices SET emailed_at = ? WHERE id = ?", (now, r["id"]))
+        if not r["notify_updates"]:
+            continue
+        _, subject, text = NOTICES[r["kind"]]
+        say = {"who": r["who"], "role": r["role"] or "a role", "company": r["company"] or "their company", "base": base}
+        mailer.send(r["email"], subject.format(**say),
+                    f"Hi {first_name(r['name'])},\n\n{text.format(**say)}\n\nSee all your requests: {base}/referrals?tab=sent\n\n"
+                    f"Stop these emails: {base}/emails\n")
+    return len(rows)
+
+
+def bell(user):
+    rows = store.q("""SELECT n.kind, n.created_at, n.seen_at, q.id rid, q.name asker, f.name referrer, f.company, o.title role
+                      FROM notices n JOIN requests q ON q.id = n.request_id JOIN users f ON f.id = q.referrer_id
+                      LEFT JOIN roles o ON o.referrer_id = q.referrer_id AND o.id = q.role_id AND q.role_id != ''
+                      WHERE n.user_id = ? ORDER BY n.created_at DESC, n.id DESC LIMIT 20""", (user["id"],))
+    new = store.q("SELECT COUNT(*) n FROM notices n JOIN requests q ON q.id = n.request_id WHERE n.user_id = ? AND n.seen_at IS NULL",
+                  (user["id"],), one=True)["n"]
+    items = "".join(
+        f'<li{"" if r["seen_at"] else " class=new"}><a href="{f"/dashboard/r/{r["rid"]}" if r["kind"] == "asked" else "/referrals?tab=sent"}">'
+        f'<span><b>{e(r["asker"] if r["kind"] == "asked" else r["referrer"])}</b> {NOTICES[r["kind"]][0]}</span>'
+        f'<small>{e(" · ".join(x for x in (r["role"], "" if r["kind"] == "asked" else r["company"], ago(r["created_at"])) if x))}</small></a></li>'
+        for r in rows)
+    empty = ("New requests show up here." if side_of(user) == "refer" else "When a referrer acts on your request, it shows up here.")
+    csrf = e(user["csrf"])
+    return (f'<details class="bell" data-csrf="{csrf}"><summary aria-label="Notifications{f", {new} new" if new else ""}">{ICONS["bell"]}'
+            f'{f"<i>{new if new < 100 else "99+"}</i>" if new else ""}</summary><div class="bell-list"><h2>Notifications</h2>'
+            f'{f"<ul>{items}</ul>" if items else f"<p>Nothing yet. {empty}</p>"}'
+            + (f'<noscript><form method="post" action="/notifications/seen"><input type="hidden" name="csrf" value="{csrf}">'
+               f'<button class="link">Mark all as read</button></form></noscript>' if new else "")
+            + '</div></details><script src="/assets/bell.js" defer></script>')
 
 
 def shell(user, body, here, side=""):
@@ -239,7 +319,7 @@ def shell(user, body, here, side=""):
     at = " at ".join(x for x in (user["title"], user["company"]) if x) if user["gives_referrals"] else user["title"] or user["seeking"] or ""
     return f"""<header class="sidebar"><a class="logo" href="/"><img src="/assets/reversed.svg" alt="RefSort"></a><nav aria-label="Main">{nav}</nav>
 <a class="me" href="/account">{avatar(user["name"], user["photo_file"], user["li_name"])}<span><b>{e(user["name"])}</b><small>{e(at)}</small></span></a></header>
-<div class="stage"><main>{body}</main></div>"""
+<div class="stage"><div class="topbar">{bell(user)}</div><main>{body}</main></div>"""
 
 
 def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, index=False, side=""):
@@ -272,7 +352,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
     theme = f' data-theme="{e(user["theme"])}"' if user and user["profile_done"] and user["theme"] in ("dark", "auto") else ""
     return f"""<!doctype html><html lang="en"{theme}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
-<title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body{" class=app" if user and user["profile_done"] else ""}>
+<title>{e(title)} · RefSort</title>{ICON_LINKS}<style>{CSS}</style></head><body{" class=app" if user and user["profile_done"] else ""}>
 {inner}
 <script src="/assets/track.js" defer></script></body></html>"""
 
@@ -373,12 +453,14 @@ def toggle(u, back):
             f'<span class="knob"></span>Taking referral requests <b>{"On" if on else "Off"}</b></button></form>')
 
 
-def notify_toggle(u, back):
-    on = bool(u["notify_asks"])
+def notify_toggle(u, back, what="asks"):
+    """Turn emails on or off: what="asks" for a referrer's new requests, "updates" for a candidate's own requests."""
+    on = bool(u["notify_" + what])
+    label = "Email me about new requests" if what == "asks" else "Email me when my request moves"
     return (f'<form method="post" action="/profile/notify" class="toggle-form"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
-            f'<input type="hidden" name="back" value="{e(back)}">'
+            f'<input type="hidden" name="back" value="{e(back)}"><input type="hidden" name="what" value="{what}">'
             f'<button class="toggle{" on" if on else ""}" role="switch" aria-checked="{"true" if on else "false"}">'
-            f'<span class="knob"></span>Email me about new requests <b>{"On" if on else "Off"}</b></button></form>')
+            f'<span class="knob"></span>{label} <b>{"On" if on else "Off"}</b></button></form>')
 
 
 def clean_tag(v):
@@ -655,7 +737,9 @@ class App(BaseHTTPRequestHandler):
             if path == "/profile/careers/suggest":
                 return self.careers_suggest()
             if path in ("/favicon.svg", "/favicon.ico"):
-                path = "/assets/favicon.svg"
+                path = "/assets" + path
+            if path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
+                path = "/assets/favicon-180.png"
             if path.startswith("/assets/") and path[8:] in ASSETS:
                 data, ctype = ASSETS[path[8:]]
                 return self.send(data, ctype=ctype, headers={"Cache-Control": "public, max-age=86400"})
@@ -789,10 +873,17 @@ class App(BaseHTTPRequestHandler):
         if path == "/contact" and CONTACT:
             return self.contact_submit(f)
         if path == "/profile/notify":
-            u = self.need_user(f, referrer=True)
+            u = self.need_user(f)
             if u:
-                store.run("UPDATE users SET notify_asks = 1 - notify_asks WHERE id = ?", (u["id"],))
+                col = "notify_updates" if f.get("what") == "updates" else "notify_asks"
+                store.run(f"UPDATE users SET {col} = 1 - {col} WHERE id = ?", (u["id"],))
                 self.redirect(safe_next(f.get("back", "")) or "/referrals")
+            return
+        if path == "/notifications/seen":
+            u = self.need_user(f)
+            if u:
+                store.run("UPDATE notices SET seen_at = ? WHERE user_id = ? AND seen_at IS NULL", (time.time(), u["id"]))
+                self.redirect("/referrals")
             return
         if path == "/profile/accepting":
             u = self.need_user(f, referrer=True)
@@ -1164,6 +1255,7 @@ and you get your company's bonus.</p></div></section>"""
             f"VALUES (?, ?, ?, {', '.join('?' * len(vals))}, ?, ?)",
             [r["id"], u["id"], time.time(), *vals.values(), stored, Path(fname).name[:200]])
         threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()
+        notice(r["id"], rid, "asked", emailed=True)
         if r["notify_asks"]:
             who = " at ".join(x for x in (vals["current_title"], vals["current_company"]) if x)
             mailer.send(r["email"], f'New referral request from {u["name"]}',
@@ -1186,7 +1278,7 @@ and you get your company's bonus.</p></div></section>"""
         first, co = e(first_name(r["name"])), e(r["company"] or "the company")
         self.send(page("Sent", f'''<section class="card narrow"><span class="eyebrow">Done</span><h1>Request sent.</h1>
 <h2 class="next-h">What happens next</h2><ol class="next"><li><b>{first} looks at it.</b> They see your resume, your note and how well you match the role.</li>
-<li><b>If {first} refers you, we email you.</b> They may message you first if they need something.</li>
+<li><b>We email you when {first} responds.</b> It also shows under the bell at the top. They may message you first if they need something.</li>
 <li><b>{co}'s recruiting team takes it from there.</b> They usually email you directly. A referral helps, but doesn't guarantee an interview.</li></ol>
 <div class="ctas"><a class="btn" href="/find">Ask someone else too</a><a class="btn ghost" href="/referrals?tab=sent">See my requests</a></div></section>'''
                        + self.feedback_box(self.user(), "ask_sent", "How easy was it to ask for a referral here?", f"/@{handle}/thanks"),
@@ -1198,6 +1290,7 @@ and you get your company's bonus.</p></div></section>"""
             return
         rows = store.q("SELECT q.*, r.name AS ref_name, r.handle, r.company FROM requests q JOIN users r ON r.id = q.referrer_id "
                        "WHERE q.candidate_id = ? ORDER BY q.created_at DESC", (u["id"],))
+        store.run("UPDATE notices SET seen_at = ? WHERE user_id = ? AND kind != 'asked' AND seen_at IS NULL", (time.time(), u["id"]))
         items = []
         for q in rows:
             role = store.q("SELECT title FROM roles WHERE referrer_id = ? AND id = ?", (q["referrer_id"], q["role_id"]), one=True) \
@@ -1216,7 +1309,7 @@ and you get your company's bonus.</p></div></section>"""
         empty = ('<div class="empty"><b>You haven\'t asked for a referral yet.</b><br>Search by company, or browse roles referrers have posted.'
                  '<div class="ctas" style="justify-content:center;margin-top:12px"><a class="btn small" href="/find">Find a referrer</a></div></div>')
         body = (f'<section><h1>My requests</h1>'
-                f'<p class="muted">Where each one stands. If a referrer needs more from you, they\'ll email you.</p><div class="bars">'
+                f'<p class="muted">Where each one stands. We tell you when a referrer acts on one.</p><div class="bars">'
                 f'{"".join(items) or empty}</div></section>')
         if any(q["status"] == "referred" for q in rows):
             body += self.feedback_box(u, "referred", "You were referred. How did RefSort help?", "/referrals?tab=sent")
@@ -1753,8 +1846,8 @@ records only to fix a problem, stop abuse or answer you.</li>
 terms, that data isn't used to train its models.</li></ul></li></ul>
 <p>We never sell your data or share it for advertising.</p>
 <h2>Emails</h2>
-<p>We send emails to confirm your address, reset a password, tell a referrer about a new ask (they can turn this off), and tell a
-candidate once when they've been referred.</p>
+<p>We send emails to confirm your address, reset a password, tell a referrer about a new ask, tell a candidate when a referrer
+acts on their ask, and say when you have unread messages. You can turn off the emails about asks under Account.</p>
 <h2>Cookies</h2>
 <p>One cookie keeps you signed in, and short-lived ones protect "Sign in with Google" and "Sign in with LinkedIn". There are no advertising or tracking cookies.</p>
 <h2>How long we keep it, and deleting it</h2>
@@ -2028,7 +2121,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         now = u["theme"] if u["theme"] in ("dark", "auto") else "light"
         look = "".join(f'<button name="theme" value="{k}"{" class=active aria-pressed=true" if k == now else " aria-pressed=false"}>{label}</button>'
                        for k, label in (("light", "Light"), ("dark", "Dark"), ("auto", "Match my device")))
-        mails = "" if asker or not u["gives_referrals"] else f'<div class="setting"><b>Emails</b>{notify_toggle(u, "/account")}</div>'
+        mails = f'<div class="setting"><b>Emails</b>{notify_toggle(u, "/account", "updates" if asker or not u["gives_referrals"] else "asks")}</div>'
         return (f'<section class="card narrow" id="settings"><h2>Settings</h2><div class="setting"><b>Appearance</b><form method="post" action="/profile/theme" class="switch">'
                 f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">{look}</form></div>{mails}<div class="setting"><b>Help</b><span>{FOOTER}</span></div></section>')
 
@@ -2759,10 +2852,12 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 
     def emails_page(self):
         """Where the "Stop these emails" link in a new-ask email leads."""
-        u = self.need_user(referrer=True)
+        u = self.need_user()
         if u:
-            self.send(page("Emails", f'<section class="card narrow"><h1>Emails about new requests</h1>'
-                           f'<p class="muted">We email you when someone asks you for a referral.</p>{notify_toggle(u, "/emails")}</section>', u))
+            asks = (f'<h2>When someone asks you</h2><p class="muted">We email you when someone asks you for a referral.</p>{notify_toggle(u, "/emails")}'
+                    if u["gives_referrals"] else "")
+            self.send(page("Emails", f'<section class="card narrow"><h1>Emails</h1>{asks}<h2>When you ask someone</h2>'
+                           f'<p class="muted">We email you when a referrer acts on your request.</p>{notify_toggle(u, "/emails", "updates")}</section>', u))
 
     def posts_page(self, err=""):
         u = self.need_user(referrer=True)
@@ -2979,6 +3074,7 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         for x in (r, *joined):
             if not x["opened_at"]:
                 store.run("UPDATE requests SET opened_at = ? WHERE id = ?", (time.time(), x["id"]))
+            store.run("UPDATE notices SET seen_at = ? WHERE user_id = ? AND request_id = ? AND seen_at IS NULL", (time.time(), u["id"], x["id"]))
         thread = thread_of([r, *joined]) if r["source"] in SOURCES else []
         letter = ('<ul class="msgs">' + "".join(f'<li>{f"<time>{e(d)}</time>" if d else ""}<div>{e(m)}</div></li>' for d, m in thread) + "</ul>" if len(thread) > 1
                   else f'<div class="letter">{e(r["cover_letter"]) or '<span class="muted">No cover letter.</span>'}</div>')
@@ -3070,7 +3166,7 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
 <label>Status<select name="status">{opts}</select></label>{field("Private note", "note", r["note"], "textarea", hint="Only you see this.")}
 <div><button class="btn dark">Save</button></div></form></details>
 <form method="post" action="/dashboard/r/{rid}/recheck">{csrf}<button class="link">Run the fit check again</button></form>
-{block_form}<p class="muted small">They can see the status, never the score or your note. We email them only when you mark them referred.</p></section></aside></div>"""
+{block_form}<p class="muted small">They can see the status, never the score or your note. {"We tell them when you change it. If you pick the wrong one, you have 10 minutes to change it before the email goes, except for Referred, which goes at once." if r["candidate_id"] else ""}</p></section></aside></div>"""
         if r["status"] == "referred":
             body += self.feedback_box(u, "referred_someone", "How easy was it to decide and refer with RefSort?", f"/dashboard/r/{rid}")
         self.send(page(r["name"], body, u, refresh=4 if pend else None, here="/referrals"))
@@ -3091,11 +3187,13 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         elif action == "status" and f.get("status") in STATUSES:
             for x in (r, *self.same_person(u, r)[0]):  # one person's imported messages are decided together
                 store.run("UPDATE requests SET status = ?, note = ? WHERE id = ?", (f["status"], f.get("note", "")[:4000], x["id"]))
+                status_changed(x, f["status"])
                 if f["status"] == "referred":
                     self.mark_referred(u, x)
         elif action == "referred":
             for x in (r, *self.same_person(u, r)[0]):
                 store.run("UPDATE requests SET status = 'referred' WHERE id = ?", (x["id"],))
+                status_changed(x, "referred")
                 self.mark_referred(u, x)
         elif action == "recheck":
             store.run("UPDATE requests SET fit_state = 'pending' WHERE id = ?", (rid,))
@@ -3107,13 +3205,16 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
         store.run("UPDATE requests SET referred_at = COALESCE(referred_at, ?) WHERE id = ?", (time.time(), r["id"]))
         if not (r["candidate_id"] and r["email"]) or r["told_at"]:
             return
+        to = store.q("SELECT notify_updates FROM users WHERE id = ?", (r["candidate_id"],), one=True)
+        if to and not to["notify_updates"]:
+            return
         company = u["company"] or "their company"
         mailer.send(r["email"], f'{u["name"]} referred you at {company}',
                     f'Hi {first_name(r["name"])},\n\nGood news: {u["name"]} has referred you for '
                     f'{self.role_name(u["id"], r["role_id"], r["job_url"])} at {company}.\n\n'
                     f"What happens next is up to {company}'s recruiting team, who usually get in touch directly if they want to "
                     "move forward. A referral doesn't guarantee an interview.\n\n"
-                    f"See all your asks: {self.base_url()}/referrals?tab=sent\n\nGood luck!\nRefSort\n")
+                    f"See all your asks: {self.base_url()}/referrals?tab=sent\n\nGood luck!\nRefSort\n\nStop these emails: {self.base_url()}/emails\n")
         store.run("UPDATE requests SET told_at = ? WHERE id = ?", (time.time(), r["id"]))
 
     # ---------- usage: clicks, feedback ----------
@@ -3642,10 +3743,11 @@ def message_digest(now=None):
 def message_digest_loop():
     while True:
         try:
+            send_status_emails()
             message_digest()
         except Exception as ex:  # never let the loop die
             sys.stderr.write(f"message digest failed: {ex}\n")
-        time.sleep(600)
+        time.sleep(60)
 
 
 def main():

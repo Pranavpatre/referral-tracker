@@ -646,3 +646,15 @@ html[data-theme=dark]{color-scheme:dark;--paper:#161411;--surface:#211E1A;--carb
 .thread ul,.msgs{list-style:none;margin:8px 0 0;padding:0}.thread ul{border-left:2px solid var(--line);padding-left:14px;display:grid;gap:10px}
 .thread li{line-height:1.45;color:var(--muted);overflow-wrap:anywhere}.thread time,.msgs time{display:block;font-size:13px;color:var(--muted);font-weight:500}
 .msgs{display:grid;gap:10px}.msgs li{background:var(--paper);border-radius:var(--r-md);padding:12px 16px;max-width:70ch}.msgs li div{white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere}
+
+/* the notification bell, top right of every signed-in page */
+.topbar{display:flex;justify-content:flex-end;width:100%;max-width:1180px;padding:16px 36px 0;margin-bottom:-12px}
+.bell{position:relative}.bell summary{list-style:none;cursor:pointer;position:relative;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--carbon);background:var(--surface);border:1px solid var(--line)}
+.bell summary::-webkit-details-marker{display:none}.bell summary:hover,.bell[open] summary{background:var(--beige)}
+.bell summary i{position:absolute;top:-3px;right:-5px;min-width:20px;padding:0 5px;font-style:normal;font-size:12px;line-height:20px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;border-radius:980px;background:#B3261E;color:#fff}
+.bell-list{position:absolute;z-index:40;top:52px;right:0;width:min(380px,calc(100vw - 36px));max-height:min(480px,70vh);overflow-y:auto;background:var(--surface);color:var(--carbon);border:1px solid var(--line);border-radius:16px;box-shadow:0 16px 40px rgba(0,0,0,.16);padding:16px 8px 8px}
+.bell-list h2{font-size:17px;margin:0 12px 8px}.bell-list p{margin:0 12px 12px;color:var(--muted);font-size:15px}.bell-list form{margin:4px 12px 8px}
+.bell-list ul{list-style:none;margin:0;padding:0}.bell-list li a{display:grid;gap:2px;padding:10px 12px;border-radius:10px;color:inherit;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.bell-list li a:hover{background:var(--beige);text-decoration:none}.bell-list li.new a{background:var(--mint)}.bell-list li+li{margin-top:2px}.bell-list small{color:var(--muted);font-size:13px}
+@media (max-width:860px){body.app{position:relative}.topbar{position:absolute;top:0;right:60px;width:auto;padding:0;margin:0;height:56px;align-items:center}
+  .bell summary{color:#FAF8F4;background:none;border:0}.bell summary:hover,.bell[open] summary{background:rgba(255,255,255,.12)}.bell summary i{top:2px;right:0}.bell-list{position:fixed;top:60px;right:18px}}

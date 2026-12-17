@@ -154,6 +154,16 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_conv ON messages (conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS notices (   -- what the bell shows; names and roles are read from the request, not copied
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL,            -- who is told
+  request_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,                  -- 'asked' (to the referrer), or the request's new status (to the candidate)
+  created_at REAL NOT NULL,
+  seen_at REAL,
+  emailed_at REAL                      -- null while an email still has to go out
+);
+CREATE INDEX IF NOT EXISTS notices_user ON notices (user_id, created_at);
 """
 
 _lock = threading.Lock()
@@ -177,6 +187,7 @@ def db():
                                  ("users", "email_verified", "INTEGER DEFAULT 1"),
                                  # Emails: referrers can turn off new-ask emails; candidates hear once when they're referred.
                                  ("users", "notify_asks", "INTEGER DEFAULT 1"),
+                                 ("users", "notify_updates", "INTEGER DEFAULT 1"),  # candidates: emails about their requests
                                  ("requests", "referred_at", "REAL"), ("requests", "told_at", "REAL"),
                                  # Referrers confirm a work email (not Gmail and the like) before their page goes live.
                                  ("users", "work_email", "TEXT DEFAULT ''"), ("users", "work_verified", "INTEGER DEFAULT 0"),
@@ -478,6 +489,8 @@ def delete_user(user_id):
         c = db()
         c.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE referrer_id = ? OR candidate_id = ?)",
                   (user_id, user_id))
+        c.execute("DELETE FROM notices WHERE user_id = ? OR request_id IN (SELECT id FROM requests WHERE referrer_id = ? OR candidate_id = ?)",
+                  (user_id, user_id, user_id))
         for sql in ("DELETE FROM requests WHERE referrer_id = ? OR candidate_id = ?",
                     "DELETE FROM conversations WHERE referrer_id = ? OR candidate_id = ?",
                     "DELETE FROM blocks WHERE referrer_id = ? OR candidate_id = ?"):
