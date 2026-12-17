@@ -201,12 +201,14 @@ def db():
                                  # The named link (?via=...) a visitor opened, and what brought each new account.
                                  ("events", "link", "TEXT DEFAULT ''"), ("users", "signup_link", "TEXT DEFAULT ''"),
                                  ("users", "signup_source", "TEXT DEFAULT ''"),
-                                 # A referrer's photo: a file name in photos/.
+                                 # Someone's photo, if they shared one: a file name in photos/.
                                  ("users", "photo_file", "TEXT DEFAULT ''"),
                                  # Chat: whether candidates may message a referrer, and when the unread-message email last went.
                                  ("users", "questions_on", "INTEGER DEFAULT 1"), ("users", "digest_at", "REAL DEFAULT 0"),
                                  # The referrer's own words on what it's like to work at their company, shown on their page.
-                                 ("users", "work_note", "TEXT DEFAULT ''")):
+                                 ("users", "work_note", "TEXT DEFAULT ''"),
+                                 # Which side they last had open: refer or seek.
+                                 ("users", "side", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()
