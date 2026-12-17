@@ -4,8 +4,8 @@ exec(src)
 import json
 rid,rs,rc=user("ravi@example.com",1,1,"ravi","Acme"); cid,cs,cc=user("cara@example.com",1,0)
 def req(name,status,verdict,score,role="",state="done"):
-    return store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status,fit_state,fit_score,verdict,fit_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
-      (rid,cid,time.time(),name,"x@example.com",status,state,score,verdict,json.dumps({"role":{"title":role}} if role else {})))
+    return store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status,fit_state,fit_score,verdict,fit_json,linkedin_url) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      (rid,cid,time.time(),name,"x@example.com",status,state,score,verdict,json.dumps({"role":{"title":role}} if role else {}),"https://www.linkedin.com/in/"+name.replace(" ","-")))
 b=txt(send("/referrals",sid=rs)); ok("No one has asked you yet" in b and "stagebar" not in b.split("</style>")[1],"empty state")
 for i in range(8): req(f"Strong {i}","new","strong",80+i,"Designer <x>" if i%2 else "Engineer")
 req("Info","reviewing","needs_info",0); req("Nope","new","no_match",10); req("Wait","waiting","possible",60,"Engineer"); req("Done","referred","strong",90,"Engineer"); req("Pend","new","",0,state="pending"); req("Odd","new","",None)
@@ -35,3 +35,44 @@ ok(send("/broadcasts",sid=cs)[0]==200,"signed-in broadcasts page opens"); ok('ac
 ok(">Inbox" not in get("/referrals") and "Requests" in get("/referrals"),"tab is called Requests")
 sent=[]; mailer.send=lambda *a: sent.append(a)
 server.mailer.send=mailer.send
+
+# --- one card per person
+import fitcheck, imports
+nid,ns_,nc=user("nest@example.com",1,1,"nest","Acme"); g2=lambda p: get(p,ns_)
+def brought(name,url,ext,text,when): return store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,linkedin_url,cover_letter,source,external_id,status,fit_state,fit_score,verdict,fit_json) VALUES (?,0,?,?,'',?,?,'linkedin',?,'new','done',0,'needs_info','{}')",(nid,when,name,url,text,ext))
+T=time.time(); li="https://www.linkedin.com/in/sam"
+a=brought("Sam Roy",li,"c1","[13 Nov 2026] Could you refer me? <b>\n\n[14 Nov 2026] Any news?",T); z=brought("Sam Roy","http://linkedin.com/in/Sam/","inv-1","[02 Nov 2026] Could you refer me?",T-9e5); o=brought("Lee Tan","https://www.linkedin.com/in/lee","c2","[01 Nov 2026] Refer me please",T)
+b=g2("/referrals"); ok(sorted(names(b))==["Lee Tan","Sam Roy"] and "2 people asked you" in b and "To review <i>2</i>" in b and "Requests <i>2</i>" in b,"same person twice: one card, counted once")
+ok("<summary>3 messages</summary>" in b and b.index("02 Nov 2026")<b.index("13 Nov 2026")<b.index("Any news?") and "&lt;b&gt;" in b and b.count('class="thread"')==1,"their messages nested inside, oldest first, escaped")
+b=g2(f"/dashboard/r/{a}"); ok("Their messages" in b and all(d in b for d in ("02 Nov 2026","13 Nov 2026","14 Nov 2026")),"their page shows every message")
+send(f"/dashboard/r/{a}/status",{"csrf":nc,"status":"declined","note":"n"},ns_)
+ok([store.q("SELECT status FROM requests WHERE id=?",(x,),one=True)[0] for x in (a,z,o)]==["declined","declined","new"] and names(g2("/referrals"))==["Lee Tan"],"decided together, others untouched")
+send(f"/dashboard/r/{z}/referred",{"csrf":nc},ns_); ok(store.q("SELECT COUNT(*) FROM requests WHERE status='referred' AND referred_at IS NOT NULL AND referrer_id=?",(nid,),one=True)[0]==2,"referred together")
+def asked(role,score): return store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status,fit_state,fit_score,verdict,fit_json,linkedin_url) VALUES (?,?,?,'Cara','c@example.com','new','done',?,'strong',?,'')",(nid,cid,T,score,json.dumps({"role":{"title":role,"url":"","team":"","location":""}})))
+p1=asked("Designer",80); p2=asked("Engineer",90); b=g2("/referrals")
+ok(names(b).count("Cara")==1 and "Asked for <b>Engineer" in b and "1 more request<" in b and f'/dashboard/r/{p1}">Designer' in b and "1 fits a role" in b,"two requests for two roles: best in front, the other inside")
+b=g2(f"/dashboard/r/{p2}"); ok("Also from Cara" in b and "Designer" in b,"and linked from their page")
+send(f"/dashboard/r/{p2}/status",{"csrf":nc,"status":"declined"},ns_); ok(store.q("SELECT status FROM requests WHERE id=?",(p1,),one=True)[0]=="new","separate roles are decided separately")
+x=store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email) VALUES (?,0,?,'No Link','')",(nid,T)); y=store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email) VALUES (?,0,?,'No Link','')",(nid,T)); ok(names(g2("/referrals")).count("No Link")==2,"nothing to tell them apart by: never merged on a name")
+ok(imports.split_messages("half a line\n\n[02 Nov 2026] hi\n\nbye")==[("","half a line"),("02 Nov 2026","hi\n\nbye")] and imports.split_messages("")==[],"threads split by date")
+# --- roles loaded after the requests came in
+import importlib; importlib.reload(fitcheck)  # the shared set-up swaps run() for a stand-in
+fitcheck._claude_available=lambda: False
+store.run("UPDATE requests SET current_title='Product Manager', cover_letter='[01 Nov 2026] Refer me for a product manager role. I have 6 years as a product manager.', years_exp='6' WHERE id=?",(o,)); fitcheck.run(o)
+v=lambda i: store.q("SELECT verdict,fit_at,fit_score FROM requests WHERE id=?",(i,),one=True)
+ok(v(o)["verdict"]=="needs_info","no roles yet: needs info")
+job=dict(id="1",title="Product Manager",team="Product",location="Remote",url="https://x.test/1",description="Product manager with 5 years of product management experience. Roadmaps, launches.")
+server.fetch_jobs.detect=lambda u: ("greenhouse","acme"); server.fetch_jobs.FETCHERS["greenhouse"]=lambda t: [job]; store.run("UPDATE users SET careers_url='https://x.test' WHERE id=?",(nid,))
+send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)
+for _ in range(50):
+    if v(o)["fit_score"]: break
+    time.sleep(.1)
+ok(v(o)["verdict"] in ("strong","possible"),f"loading roles checks them again ({v(o)['verdict']} {v(o)['fit_score']})")
+n=[0]; run=fitcheck.run; fitcheck.run=lambda i: n.__setitem__(0,n[0]+1); time.sleep(.5); n[0]=0
+store.run("UPDATE requests SET fit_at=? WHERE referrer_id=?",(time.time()+9,nid)); fitcheck.refresh_all(); ok(n[0]==0,"up to date: nothing to redo on start")
+store.run("UPDATE requests SET fit_at=NULL WHERE id=?",(o,)); fitcheck.refresh_all(); ok(n[0]==1,"older than the roles: redone on start")
+fitcheck._claude_available=lambda: True; fitcheck.refresh_all(); ok(n[0]==1,"never sent to Claude on its own"); fitcheck.run=run
+# --- broadcasting a role
+b=g2("/referrals?tab=posts"); m=b.split("<main>")[1]; ok("<h1>Broadcast a role</h1>" in b and "Broadcast role</span>" in b and "My page" not in b and "page-link" not in m and "Your public page" not in m and 'name="job_url"' in m,"Broadcast role replaces My page, without the page link")
+b=txt(send("/broadcasts",{"csrf":nc,"title":""},ns_)); ok("Broadcast a role</h1>" in b and "job post link" in b,"a mistake stays on the form")
+ok("page-link" in g2("/referrals"),"the page link stays beside Requests")

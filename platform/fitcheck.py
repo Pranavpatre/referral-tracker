@@ -602,7 +602,29 @@ def _basic_fit(req, role, others, text, note, resume=""):
 
 # ---------- entry point ----------
 
+def refresh(referrer_id, first=False):
+    """Redo the fit checks made before this referrer's current roles were loaded. first: there were no roles until now.
+
+    With Claude on, only a first load redoes them: each one costs money."""
+    if not first and _claude_available():
+        return
+    for r in store.q("SELECT r.id FROM requests r JOIN users u ON u.id = r.referrer_id WHERE u.id = ? AND (? OR r.fit_at IS NULL OR "
+                     "r.fit_at < u.roles_fetched_at) AND EXISTS (SELECT 1 FROM roles WHERE referrer_id = u.id) "
+                     "ORDER BY r.created_at DESC", (referrer_id, int(first))):
+        try:
+            run(r["id"])
+        except Exception as ex:  # deleted meanwhile, or unreadable: the rest still count
+            print(f"fit check {r['id']} failed: {ex}", flush=True)
+
+
+def refresh_all():
+    """On start: catch up with checks that are older than the roles, or that a restart cut short."""
+    for u in store.q("SELECT id FROM users WHERE gives_referrals = 1"):
+        refresh(u["id"])
+
+
 def run(request_id):
+    began = time.time()
     req = store.q("SELECT * FROM requests WHERE id = ?", (request_id,), one=True)
     referrer = store.q("SELECT * FROM users WHERE id = ?", (req["referrer_id"],), one=True)
     role, note = resolve_role(referrer["id"], req["role_id"], req["job_url"])
@@ -628,6 +650,6 @@ def run(request_id):
     result["role"] = {"id": role["id"], "title": role["title"], "url": role["url"],
                       "team": role["team"], "location": role["location"]} if role else None
     result["role_note"] = note
-    store.run("UPDATE requests SET fit_state='done', fit_score=?, verdict=?, fit_json=?, fit_engine=? WHERE id=?",
-              (int(result["fit"]), result["verdict"], json.dumps(result), engine, request_id))
+    store.run("UPDATE requests SET fit_state='done', fit_score=?, verdict=?, fit_json=?, fit_engine=?, fit_at=? WHERE id=?",
+              (int(result["fit"]), result["verdict"], json.dumps(result), engine, began, request_id))
     return result

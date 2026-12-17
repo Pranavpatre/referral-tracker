@@ -6,10 +6,10 @@ b=req("/referrals",sid=sref)[1]; ok("Taking referral requests <b>On</b>" in b, "
 ok("toggle-form\"" not in req("/find",sid=scand)[1], "not for people who only ask")
 top=lambda p,s: req(p,sid=s)[1].split("<main>")[0].split("</style>")[1]
 import re
-t=top("/referrals",sref); ok("<span>Requests" in t and "My page" in t and "<span>Roles" not in t and "Get referred" not in t, "referrer side: its own menu, no switch on the page")
+t=top("/referrals",sref); ok("<span>Requests" in t and "Broadcast role" in t and "<span>Roles" not in t and "Get referred" not in t, "referrer side: its own menu, no switch on the page")
 t=top("/find",scand); ok("<span>Roles" in t and "My requests" in t and "Refer people" not in t, "job seeker side: its own menu, no switch on the page")
 b=req("/account",sid=sref)[1]; ok("<h2>Refer people</h2>" in b and 'href="/profile?as=candidate">Switch to Get referred' in b, "the switch is in Account")
-b=req("/profile?as=candidate",sid=sref)[1]; ok("<h1" in b and 'href="/profile?as=referrer">Switch to Refer people' in b and "<span>Roles" in b and "My page" not in b.split("<main>")[0] and "Taking referral requests" not in b, "switching stays on Account and changes the menu")
+b=req("/profile?as=candidate",sid=sref)[1]; ok("<h1" in b and 'href="/profile?as=referrer">Switch to Refer people' in b and "<span>Roles" in b and "Broadcast role" not in b.split("<main>")[0] and "Taking referral requests" not in b, "switching stays on Account and changes the menu")
 ok("<span>Roles" in top("/account",sref) and req("/",sid=sref)[2]["Location"]=="/find" and "<h2>Get referred</h2>" in req("/account",sid=sref)[1], "and it sticks")
 req("/profile?as=referrer",sid=sref); ok(req("/",sid=sref)[2]["Location"].startswith("/referrals"), "and back")
 b=req("/profile?as=referrer",sid=scand)[1]; ok("Set up my page" in b and "Back to Get referred" in b and 'name="company"' in b, "no page yet: the switch opens the form that makes one")
@@ -33,6 +33,6 @@ for nm, cols in (("none", {}), ("pending", dict(work_email="p@acme.com")), ("ok"
 i, sid, _ = user("count@acme.com", gives_referrals=1, profile_done=1, handle="count", company="Acme")
 for k, (status, state, verdict) in enumerate((("new", "done", "strong"), ("waiting", "done", "possible"), ("referred", "done", "strong"),
                                               ("declined", "done", "possible"), ("new", "done", "no_match"), ("new", "pending", "strong"))):
-    store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status,fit_state,verdict,fit_score) VALUES (?,0,?,?,'x@example.test',?,?,?,50)",
-              (i, time.time(), f"P{k}", status, state, verdict))
+    store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status,fit_state,verdict,fit_score) VALUES (?,0,?,?,?,?,?,?,50)",
+              (i, time.time(), f"P{k}", f"p{k}@example.test", status, state, verdict))
 ok("6 people asked you. 4 fit a role." in req("/referrals?tab=requests", sid=sid)[1], "counts everyone who fits, decided or not")

@@ -68,7 +68,7 @@ ok(u["resume_name"] == "new.pdf" and not (store.data_dir() / "resumes" / old).ex
 # 2. referrer + broadcast
 rid_, rs, rc = user("ref@acme.example", 1, 1, "ref-person", "Acme")
 b = txt(send("/referrals?tab=posts", sid=rs))
-ok("Tell candidates what you can refer for" in b, "dashboard has broadcast form")
+ok("What can you refer for?" in b, "dashboard has broadcast form")
 ok("job post link" in txt(send("/broadcasts", dict(csrf=rc, title="BE", job_url="ftp://x"), rs)).lower(), "bad job link refused")
 s = send("/broadcasts", dict(csrf=rc, title="Senior Backend Engineer", job_url="https://jobs.example/123", location="Bangalore", note="<b>Payments</b> folks"), rs)
 ok(s[0] == 303, "broadcast posted")
