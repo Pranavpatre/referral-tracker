@@ -54,7 +54,7 @@ req("/signup", data=dict(email="new@x.com", password="password123", next="/dashb
 ns = store.new_session(store.q("SELECT id FROM users WHERE email='new@x.com'", one=True)["id"]); nav = lambda p_, sid: req(p_, sid=sid)[1].split("</header>")[0]
 n = nav("/profile?next=/dashboard", ns); ok("Log out" in n and "/broadcasts" not in n and "/account" not in n, "still setting up: only Log out in the menu")
 f = dict(csrf=store.session(ns)["csrf"], name="Nia Example", linkedin_url="https://www.linkedin.com/in/nia", company="Initech", next="/dashboard"); f["as"] = "referrer"
-ok(req("/profile", sid=ns, data=f)[2]["Location"] == "/referrals", "new referrer lands on Requests")
+ok(req("/profile", sid=ns, data=f)[2]["Location"] == "/referrals?new=1", "new referrer lands on Requests")
 b = req("/referrals", sid=ns)[1]; ok(all(x in b for x in ("Three steps to your first request", "Initech's open roles", "Share your page link", "already asked you", 'name="export"')), "new referrer: three steps in order")
 ok(b.count('id="page-link"') == 1 and "Finish setting up" not in b, "the steps once, not twice")
 ok(">Requests</span>" in nav("/referrals", ns) and ">Broadcast role</span>" in nav("/referrals", ns), "menu in plain words")
@@ -68,7 +68,7 @@ b = req("/find?q=zzz", sid=sid)[1]; ok("No one for “zzz” yet" in b and "No o
 store.run("DELETE FROM requests"); b = req("/find", sid=sid)[1].split("People who can refer you")[0]; ok("Hiring in your field" in b and "Ravi Kumar" in b and "1 open role<" in b and "Nia" not in b, "Find suggests people at companies hiring for their kind of job")
 # a job seeker who starts referring moves to that side
 req("/find", sid=sid); cid = store.session(sid)["id"]
-to = req("/profile", sid=sid, data={"csrf": store.session(sid)["csrf"], "name": "Cara Example", "linkedin_url": "https://www.linkedin.com/in/cara", "company": "Hooli", "as": "referrer"})[2]["Location"]; ok(to == "/referrals" and req("/", sid=sid)[2]["Location"].startswith("/referrals"), "a new referral page opens on Requests")
+to = req("/profile", sid=sid, data={"csrf": store.session(sid)["csrf"], "name": "Cara Example", "linkedin_url": "https://www.linkedin.com/in/cara", "company": "Hooli", "as": "referrer"})[2]["Location"]; ok(to == "/referrals?new=1" and req("/", sid=sid)[2]["Location"].startswith("/referrals"), "a new referral page opens on Requests")
 # one request, from the referrer's side
 store.run("INSERT INTO requests (id,referrer_id,candidate_id,created_at,name,email,status,note,fit_state,verdict,fit_score,fit_json) VALUES (99,?,?,?,'Cara','c@x.com','new','my note','done','possible',55,'{\"strengths\":[\"Go\"],\"scores\":{}}')", (ref, store.session(sid)["id"], time.time()))
 b = req("/dashboard/r/99", sid=sref)[1]; ok("README" not in b and "What fits" in b and "What doesn't" not in b and "Not a fit" in b, "request: plain words, only columns with something in them, quick answers")

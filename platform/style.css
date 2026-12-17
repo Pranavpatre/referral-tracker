@@ -658,3 +658,13 @@ html[data-theme=dark]{color-scheme:dark;--paper:#161411;--surface:#211E1A;--carb
 .bell-list li a:hover{background:var(--beige);text-decoration:none}.bell-list li.new a{background:var(--mint)}.bell-list li+li{margin-top:2px}.bell-list small{color:var(--muted);font-size:13px}
 @media (max-width:860px){body.app{position:relative}.topbar{position:absolute;top:0;right:60px;width:auto;padding:0;margin:0;height:56px;align-items:center}
   .bell summary{color:#FAF8F4;background:none;border:0}.bell summary:hover,.bell[open] summary{background:rgba(255,255,255,.12)}.bell summary i{top:2px;right:0}.bell-list{position:fixed;top:60px;right:18px}}
+
+/* the pop-up when someone's referral page is made */
+.party{border:0;padding:0;background:none;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);color:var(--carbon);overflow:visible}
+.party::backdrop{background:rgba(26,23,18,.5)}
+.party-card{display:grid;gap:12px;background:var(--surface);border-radius:var(--r-lg);padding:30px 28px 20px;box-shadow:var(--lift);text-align:center;max-height:inherit;overflow:auto;animation:party-in .45s var(--ease)}
+.party-card h2{margin:0;font-size:clamp(23px,6.6vw,28px);letter-spacing:-.02em}.party-card p{margin:0 0 4px;color:var(--muted);text-wrap:balance}
+.party-card textarea{margin:0;resize:none;background:var(--paper);font-size:16px;line-height:1.5;overflow-wrap:anywhere}.party-card .btn{width:100%;min-height:44px;margin:0}
+.party-card small{color:var(--muted);font-size:13px}.party-card form{margin:0}.party-card .link{min-height:44px;padding:0 16px}
+@keyframes party-in{from{opacity:0;transform:translateY(16px) scale(.96)}}
+@media (prefers-reduced-motion:reduce){.party-card{animation:none}}

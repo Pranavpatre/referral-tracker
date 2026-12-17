@@ -63,7 +63,7 @@ ok("Make your referral page" in b and "Who you can refer" in b, "referrer from R
 s, b, h = req("/profile", dict(csrf=csrf(sid3), name="Ref Errer", linkedin_url="https://www.linkedin.com/in/ref-errer",
               company="Acme", next="/dashboard", **{"as": "referrer"}), sid3)
 u = store.q("SELECT * FROM users WHERE email='ref@acme.example'", one=True)
-ok(s == 303 and h["Location"] == "/referrals" and u["gives_referrals"] == 1 and u["handle"], "referrer gets a page")
+ok(s == 303 and h["Location"] == "/referrals?new=1" and u["gives_referrals"] == 1 and u["handle"], "referrer gets a page")
 
 # plain sign up: chooser
 sid4, cont = signup("plain@example.com", "")
