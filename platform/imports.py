@@ -67,6 +67,13 @@ def _col(row, *names):
     return ""
 
 
+def split_messages(text):
+    """An imported thread as [(date like '13 Nov 2026' or '', message)], in the order it was saved."""
+    parts = re.split(r"(?:^|\n\n)\[(\d{1,2} \w{3} \d{4})\] ?", text or "")
+    out = [("", parts[0].strip())] if parts[0].strip() else []
+    return out + [(d, m.strip()) for d, m in zip(parts[1::2], parts[2::2]) if m.strip()]
+
+
 def preview(text, limit=140):
     """The line of an imported thread worth showing in a list: the first one that asks for a referral, else the first."""
     lines = [re.sub(r"^\[\d{1,2} \w{3} \d{4}\]\s*", "", ln).strip() for ln in (text or "").splitlines()]

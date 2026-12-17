@@ -196,6 +196,8 @@ def db():
                                  ("users", "seeking", "TEXT DEFAULT ''"), ("requests", "portfolio_url", "TEXT DEFAULT ''"),
                                  # When the referrer first opened an ask, for response times.
                                  ("requests", "opened_at", "REAL"),
+                                 # When the fit was worked out, to redo it once newer roles are loaded.
+                                 ("requests", "fit_at", "REAL"),
                                  # Subject line or conversation title of an ask imported from LinkedIn or Gmail.
                                  ("requests", "subject", "TEXT DEFAULT ''"),
                                  # What a candidate is looking for: where they want to work, and their notice period.
