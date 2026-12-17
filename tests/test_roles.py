@@ -45,7 +45,7 @@ s, b, h = req("/profile", dict(csrf=csrf(sid), name="Cand Idate", linkedin_url="
 u = store.q("SELECT * FROM users WHERE email='cand@example.com'", one=True)
 ok(s == 303 and h["Location"] == "/get-referred" and u["gives_referrals"] == 0 and not u["handle"], "candidate with a company gets no page")
 s, b, _ = req("/profile", sid=sid)
-ok("Who you can refer" not in b and "Make my referral page" in b, "later visit: candidate form plus offer to make a page")
+ok("Who you can refer" not in b and "Switch to Refer people" in b, "later visit: candidate form plus the switch to the other side")
 s, b, _ = req("/profile?as=referrer", sid=sid)
 ok("Who you can refer" in b, "can still become a referrer")
 s, _, h = req("/dashboard", sid=sid)

@@ -62,3 +62,21 @@ ok("Delete my account" in get("/check-email", f"sid={s5}")[1], "offered before t
 dele(s5, password="password123"); ok(gone("unconf@x.com"), "and it deletes")
 s6 = signin("g9", "lionly@x.com", ""); b = get("/profile?as=candidate", f"sid={s6}")[1]; ok("Type your email to confirm" in b and "Type your password" not in b, "LinkedIn sign-ups type their email, even half way")
 dele(s6, confirm_email="lionly@x.com"); ok(gone("lionly@x.com"), "and that deletes it")
+# --- roles from the resume, and more than one way of working
+s7 = person("cv@x.com", "Cv Person"); t7 = store.session(s7)["csrf"]; b = get("/profile?as=candidate", f"sid={s7}")[1]
+ok(b.index('name="resume"') < b.index('name="seeking"') and "Add your resume above" in b and b.count("<optgroup") > 10, "resume is asked first; every role until then")
+import json as _j
+s, b, _ = post("/profile/resume/roles", s7, {"csrf": t7}, {"resume": ("a.pdf", CV)}); d = _j.loads(b)
+ok(d["title"] == "Senior Backend Engineer" and "Staff Backend Engineer" in d["groups"][0][1] and not any("Nurse" in r or "Sales" in r for g in d["groups"] for r in g[1]), "picking a resume gives roles in that field, with levels")
+ok(not row("cv@x.com")["resume_file"] and not row("cv@x.com")["title"], "and keeps nothing")
+ok(_j.loads(post("/profile/resume/roles", s7, {"csrf": t7}, {"resume": ("a.pdf", b"MZ")})[1])["groups"] == [] and post("/profile/resume/roles", s7, {"csrf": "no"}, {"resume": ("a.pdf", CV)})[0] == 403, "not a PDF, or no token: nothing")
+rq = urllib.request.Request(B + "/profile", urllib.parse.urlencode([("csrf", t7), ("name", "Cv"), ("linkedin_url", "https://www.linkedin.com/in/cv"), ("as", "candidate"), ("work_mode", "remote"), ("work_mode", "hybrid"), ("seek_location", "Pune"), ("seeking", "Staff Backend Engineer")]).encode(), {"Cookie": f"sid={s7}"})
+store.run("UPDATE users SET resume_file=(SELECT resume_file FROM users WHERE email='ana@gmail.com'), title='Senior Backend Engineer' WHERE email='cv@x.com'")
+try: urllib.request.build_opener(NoRedir).open(rq)
+except urllib.error.HTTPError: pass
+r7 = row("cv@x.com"); ok(r7["work_mode"] == "remote,hybrid" and r7["seek_location"] == "Pune" and server.seek_where(r7) == "Remote or Hybrid · Pune", "remote and hybrid together")
+b = get("/account", f"sid={s7}")[1]; ok(b.count('name="work_mode" value="remote" checked') == 1 and 'value="hybrid" checked' in b and 'value="onsite" checked' not in b and "<option selected>Staff Backend Engineer" in b and "Based on Senior Backend Engineer" in b, "both stay ticked, the role stays picked")
+for t_, has, no in (("Growth Marketer", "Senior Growth Manager", "Backend Engineer"), ("Principal Product Manager", "Head of Product", "Associate Product Manager"), ("Staff Nurse", "Senior Nurse", "Sales Manager"), ("Head of Growth", "VP of Growth", "Growth Manager")):
+    g = titles.suggest(t_); ok(has in g[0][1] and not any(no in x[1] for x in g), f"roles for {t_}")
+ok(titles.suggest("Zookeeper") == [] and titles.suggest("") == [], "no field in the title: no guess")
+ok(all(functions.functions_of(n) for r in titles._KNOWN.values() for ns in titles._ladder(r).values() for n in ns), "every suggested role can be matched to open roles")

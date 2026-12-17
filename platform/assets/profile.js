@@ -1,18 +1,41 @@
-// Profile form: show a box only when it matters. The city is for onsite or hybrid work, the typed role is for "Other".
+// Profile form: show a box only when it matters. The city is for hybrid or onsite work, the typed role is for "Other".
+// Picking a resume narrows the role list to the person's field and level.
 (function () {
-  function when(pick, box, test) {
-    if (!pick || !box) return;
-    function sync() {
-      box.hidden = !test(pick.value);
-      var typed = box.id === "seeking_other" && box.querySelector("input");
-      if (typed) typed.required = !box.hidden;
-    }
-    pick.addEventListener("change", sync);
-    sync();
-  }
   var at = function (id) { return document.getElementById(id); };
-  when(at("work_mode"), at("seek_city"), function (v) { return v === "onsite" || v === "hybrid"; });
-  when(at("seeking"), at("seeking_other"), function (v) { return v === "other"; });
+  var city = at("seek_city"), ways = [].slice.call(document.querySelectorAll('[name="work_mode"]'));
+  function where() { city.hidden = !ways.some(function (w) { return w.checked && w.value !== "remote"; }); }
+  if (city) { ways.forEach(function (w) { w.addEventListener("change", where); }); where(); }
+
+  var pick = at("seeking"), box = at("seeking_other");
+  if (!pick || !box) return;
+  var typed = box.querySelector("input"), hint = at("seeking_hint"), form = pick.closest("form"), cv = form.querySelector('[name="resume"]'), turn = 0;
+  function sync() { box.hidden = pick.value !== "other"; typed.required = !box.hidden; }
+  pick.addEventListener("change", sync);
+  sync();
+  cv.addEventListener("change", function () {
+    var file = cv.files[0], mine = ++turn, said = hint.textContent;
+    if (!file || file.size > 5 * 1024 * 1024) return;
+    var data = new FormData();
+    data.append("csrf", form.querySelector('[name="csrf"]').value);
+    data.append("resume", file);
+    hint.textContent = "Reading your resume for roles that fit\u2026";
+    fetch("/profile/resume/roles", {method: "POST", body: data}).then(function (r) { return r.json(); }).then(function (d) {
+      if (mine !== turn) return;
+      if (!d.groups.length) { hint.textContent = "Couldn't tell your field from this resume. Pick the closest role."; return; }
+      var had = pick.value, other = pick.querySelector('option[value="other"]');
+      [].slice.call(pick.querySelectorAll("optgroup")).forEach(function (g) { g.remove(); });
+      d.groups.forEach(function (g) {
+        var og = document.createElement("optgroup");
+        og.label = g[0];
+        g[1].forEach(function (name) { og.appendChild(new Option(name)); });
+        pick.insertBefore(og, other);
+      });
+      pick.value = had;
+      if (pick.selectedIndex < 0) { pick.value = "other"; typed.value = had; }  // keep what they had already picked
+      hint.textContent = "Based on " + d.title + ", from your resume. Looking for something different? Pick Other.";
+      pick.dispatchEvent(new Event("change", {bubbles: true}));
+    }).catch(function () { if (mine === turn) hint.textContent = said; });
+  });
 })();
 
 // How complete the profile is, live as they fill it in; a few sparks the moment it reaches 100%.

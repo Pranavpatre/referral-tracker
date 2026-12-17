@@ -5,6 +5,8 @@ can type one: a blank is better than a wrong title going out with their requests
 """
 import re
 
+import functions
+
 ROLES = [
     ("Software & IT", ["Software Engineer", "Backend Engineer", "Frontend Engineer", "Full Stack Engineer", "Mobile Engineer (iOS)",
                        "Mobile Engineer (Android)", "Embedded / Firmware Engineer", "DevOps Engineer", "Site Reliability Engineer", "Cloud / Platform Engineer",
@@ -65,6 +67,84 @@ _KNOWN = {r.lower(): r for _, rs in ROLES for r in rs}
 def known_role(text):
     """The role on the list this text names, or ""."""
     return _KNOWN.get(re.sub(r"\s+", " ", text or "").strip().lower(), "")
+
+
+# ---------- roles that follow from a person's title, with the level in the name ----------
+_RANKS = [(5, r"\b(vp|svp|evp|avp|vice president|chief|c[eotfmp]o)\b"), (4, r"\b(head|director)\b"), (3, r"\b(lead|leader|principal|staff|group)\b"),
+          (2, r"\b(senior|sr|iii)\b"), (0, r"\b(junior|jr|intern|trainee|apprentice|associate|graduate)\b")]
+# Manager jobs that grow into heading the function, and what that function is called.
+_HEADS = {"Product Manager": "Product", "Technical Program Manager": "Technical Program Management", "Program Manager": "Program Management",
+          "Project Manager": "Project Management", "Marketing Manager": "Marketing", "Growth Manager": "Growth",
+          "Performance Marketing Manager": "Performance Marketing", "Product Marketing Manager": "Product Marketing",
+          "Content Marketing Manager": "Content Marketing", "Social Media Manager": "Social Media", "Brand Manager": "Brand", "Community Manager": "Community",
+          "PR / Communications Manager": "Communications", "Account Manager": "Account Management", "Key Account Manager": "Key Account Management",
+          "Sales Manager": "Sales", "Business Development Manager": "Business Development", "Partnerships Manager": "Partnerships",
+          "Revenue Operations Manager": "Revenue Operations", "Customer Success Manager": "Customer Success",
+          "Customer Experience Manager": "Customer Experience", "Strategy Manager": "Strategy", "Operations Manager": "Operations",
+          "Business Operations Manager": "Business Operations", "Analytics Manager": "Analytics", "Design Manager": "Design",
+          "Engineering Manager": "Engineering", "FP&A Manager": "FP&A", "Finance Manager": "Finance", "Talent Acquisition Manager": "Talent Acquisition",
+          "HR Manager": "HR", "Supply Chain Manager": "Supply Chain", "Procurement Manager": "Procurement", "Logistics Manager": "Logistics"}
+_TOP = {"Software & IT": "Engineering", "Data & AI": "Data & Analytics", "Design": "Design"}
+_AS_IS = re.compile(r"Director|Chief|CFO|CEO|VP|Senior|General Manager|Founder|Executive Assistant|Scrum")
+_GROUP_OF = {r: g for g, rs in ROLES for r in rs}
+_OFFICE = {g for g, _ in ROLES[:11]} | {"Engineering (not software)", "Media, writing & arts"}  # fields that use Lead and Principal
+
+
+def rank(title):
+    """0 junior, 1 no level named, 2 senior, 3 lead or principal, 4 head or director, 5 VP or chief."""
+    if re.search(r"\bchief of staff\b", title or "", re.I):
+        return 1
+    return next((n for n, p in _RANKS if re.search(p, title or "", re.I)), 1)
+
+
+def _ladder(role):
+    """{rank: [names]} for one role on the list."""
+    if role in _HEADS:
+        what, base = _HEADS[role], role.replace("PR / ", "")
+        if role == "Engineering Manager":
+            return {1: [role], 2: ["Senior " + role], 4: ["Head of " + what, "Director of " + what], 5: ["VP of " + what]}
+        lead = ["Group Product Manager", "Principal Product Manager"] if role == "Product Manager" else [base.replace(" Manager", " Lead")]
+        return {0: ["Associate " + base], 1: [base], 2: ["Senior " + base], 3: lead, 4: ["Head of " + what, "Director of " + what], 5: ["VP of " + what]}
+    if _AS_IS.search(role):
+        return {}
+    steps = {1: [role], 2: ["Senior " + role]}
+    group = _GROUP_OF[role]
+    if group in _OFFICE:
+        steps[0] = ["Junior " + role]
+        steps[3] = [("Staff " if "Engineer" in role and group in _TOP else "Lead ") + role, "Principal " + role]
+    if group in _TOP:
+        steps[4], steps[5] = [f"Director of {_TOP[group]}"], [f"VP of {_TOP[group]}"]
+    return steps
+
+
+def suggest(title):
+    """[(heading, [roles])] for someone with this title: their own role around their level first, then others in their field at
+    their level and the next. [] when the title doesn't say what field they're in."""
+    mine = functions.functions_of(title)
+    if not mine:
+        return []
+    words = functions.title_words(title)
+
+    def close(role):
+        theirs = functions.functions_of(role)
+        has = functions.title_words(role)
+        hits = sum(0.5 if w == "manager" else 2 for w in words & has)
+        return (not theirs & mine, -(hits - 0.6 * len(has - words) - len(theirs - mine)))
+    best = min((r for r in _KNOWN.values() if not _AS_IS.search(r)), key=close)
+    if close(best)[0]:
+        return []
+    level = rank(title)
+    if level == 3 and 3 not in _ladder(best):
+        level = 1  # a staff nurse is a nurse
+
+    def named(role, levels):
+        steps = _ladder(role)
+        return [n for k in levels for n in steps.get(k, [])] or ([role] if level < 4 else [])
+    own = named(best, range(max(0, level - 1), min(5, level + 2) + 1)) or [best]
+    more = []
+    for role in sorted((r for r in _KNOWN.values() if _GROUP_OF[r] == _GROUP_OF[best] and r != best), key=close)[:14]:
+        more += [n for n in named(role, [level, level + 1] if level < 5 else [4, 5]) if n not in own and n not in more]
+    return [("Closest to your resume", own)] + ([("More in your field", more)] if more else [])
 
 
 # ---------- the current title, from a resume's text ----------

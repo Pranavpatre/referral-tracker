@@ -32,7 +32,7 @@ pdf = b"%PDF-1.4 test"
 uid, ck = mk("c@x.com")
 s, html = req("/profile?as=candidate", ck); L = labels(html)
 ok("Team" not in L and "Company" not in L and "Location" not in L, f"candidate form: no Team/Company/Location in About you")
-ok("How you want to work" in L and "City" in L and "Notice period" in L and 'list="india-cities"' in html and "Pune" in html
+ok("How you want to work" in html and html.count('type="checkbox" name="work_mode"') == 3 and "City" in L and "Notice period" in L and 'list="india-cities"' in html and "Pune" in html
    and "/assets/profile.js" in html, "candidate form: work mode, city list, notice period")
 csrf = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
 s, body = req("/profile", ck, {"csrf": csrf, "as": "candidate", "name": "Cee Dee", "linkedin_url": "https://www.linkedin.com/in/cd",

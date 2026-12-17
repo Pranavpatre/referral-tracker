@@ -60,11 +60,22 @@ WORK_MODES = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "Onsite"}
 INDIA_CITIES = functions.INDIA_CITIES
 
 
+def work_modes(text):
+    """The ways someone is happy to work, from "remote,hybrid" as it's stored."""
+    picked = (text or "").split(",")
+    return [k for k in WORK_MODES if k in picked]
+
+
+def goes_in(modes):
+    """Any day at an office, so the city matters."""
+    return "hybrid" in modes or "onsite" in modes
+
+
 def seek_where(u):
-    """How a candidate's preference reads on an ask: "Remote", "Hybrid · Pune", "Onsite · Pune"."""
-    mode = WORK_MODES.get(u["work_mode"] or "", "")
+    """How a candidate's preference reads on an ask: "Remote", "Remote or Hybrid · Pune"."""
+    modes = work_modes(u["work_mode"])
     city = u["seek_location"] or ""
-    return " · ".join(x for x in (mode, city if (u["work_mode"] or "") in ("onsite", "hybrid") else "") if x) or city
+    return " · ".join(x for x in (" or ".join(WORK_MODES[m] for m in modes), city if goes_in(modes) else "") if x) or city
 STATUSES = ["new", "reviewing", "waiting", "referred", "declined"]
 REFERRER_STATUS = {"new": "New", "reviewing": "Reviewing", "waiting": "Waiting on candidate",
                    "referred": "Referred", "declined": "Declined"}
@@ -181,14 +192,16 @@ ICONS = {name: f'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" str
 
 
 def shell(user, body, here, side=""):
-    """Everything around a signed-in page: the menu down the side (along the bottom on phones) and, above the page,
-    the switch between the two sides."""
+    """The menu around a signed-in page: down the side, or along the bottom on phones. It shows one side at a time;
+    people change sides under Account."""
     side = side or SIDE_OF.get(here)
-    if side and side != user["side"]:
+    if side and side != user["side"] and (side == "seek" or user["gives_referrals"]):
         store.run("UPDATE users SET side = ? WHERE id = ?", (side, user["id"]))
     side = side or side_of(user)
     count = lambda sql: store.q("SELECT COUNT(*) n FROM requests WHERE " + sql, (user["id"],), one=True)["n"]
-    if side == "refer":
+    if side == "refer" and not user["gives_referrals"]:  # still making the page
+        links = [("/profile?as=referrer", "Set up my page", "page", 0)]
+    elif side == "refer":
         links = [("/referrals", "Requests", "inbox", count("referrer_id = ? AND status = 'new'")),
                  ("/referrals?tab=posts", "My page", "page", 0)]
     else:
@@ -200,14 +213,9 @@ def shell(user, body, here, side=""):
     nav = "".join(f'<a href="{href}"{" class=here aria-current=page" if href == here else ""}>{ICONS[icon]}<span>{text}{f" <i>{n}</i>" if n else ""}</span></a>'
                   for href, text, icon, n in links)
     at = " at ".join(x for x in (user["title"], user["company"]) if x) if user["gives_referrals"] else user["title"] or user["seeking"] or ""
-    # Someone who has no referral page yet is taken to make one.
-    on = "refer" if here == "/profile?as=referrer" else side
-    switch = "".join(f'<a href="{href}"{" class=active aria-current=true" if k == on else ""}>{label}</a>' for k, href, label in (
-        ("refer", "/referrals?tab=requests" if user["gives_referrals"] else "/profile?as=referrer", "Refer people"), ("seek", "/find", "Get referred")))
     return f"""<header class="sidebar"><a class="logo" href="/"><img src="/assets/reversed.svg" alt="RefSort"></a><nav aria-label="Main">{nav}</nav>
 <a class="me" href="/account">{avatar(user["name"], user["photo_file"], user["li_name"])}<span><b>{e(user["name"])}</b><small>{e(at)}</small></span></a></header>
-<div class="stage"><div class="topbar"><nav class="switch" aria-label="Which side">{switch}</nav></div><main>{body}</main>
-<footer><div class="in"><span>{FOOTER}</span></div></footer></div>"""
+<div class="stage"><main>{body}</main></div>"""
 
 
 def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, index=False, side=""):
@@ -235,9 +243,10 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
                     f'<button class="link">Send it again</button></form></div>')
         body = nav_note + body
     inner = shell(user, body, here, side) if user and user["profile_done"] else f"""<header class="top{" signed" if user else ""}"><a class="logo" href="/"><img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
-<main>{body}</main>
-<footer><div class="in"><img src="/assets/primary.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>"""
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<main>{body}</main>""" + (f"""
+<footer><div class="in"><img src="/assets/primary.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>""" if here == "/" else "")
+    theme = f' data-theme="{e(user["theme"])}"' if user and user["profile_done"] and user["theme"] in ("dark", "auto") else ""
+    return f"""<!doctype html><html lang="en"{theme}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
 <title>{e(title)} · RefSort</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><style>{CSS}</style></head><body{" class=app" if user and user["profile_done"] else ""}>
 {inner}
@@ -394,8 +403,8 @@ def field(label, name, value="", kind="text", req=False, hint="", attrs=""):
 # What a full profile has on each side, in the order worth filling in: (column, what to do next). The work email and the portfolio
 # link aren't counted: not everyone has one.
 PROFILE_PARTS = {
-    "candidate": [("name", "add your name"), ("linkedin_url", "add your LinkedIn link"), ("photo", "add a photo"), ("seeking", "pick the role you want"),
-                  ("resume", "add your resume"), ("title", "add your job title"), ("years_exp", "add your years of experience"),
+    "candidate": [("name", "add your name"), ("linkedin_url", "add your LinkedIn link"), ("photo", "add a photo"),
+                  ("resume", "add your resume"), ("seeking", "pick the role you want"), ("title", "add your job title"), ("years_exp", "add your years of experience"),
                   ("notice_period", "add your notice period"), ("brief", "write a short intro")],
     "referrer": [("name", "add your name"), ("linkedin_url", "add your LinkedIn link"), ("photo", "add a photo"), ("title", "add your job title"),
                  ("company", "add your company"), ("careers_url", "add your careers page"), ("refer_for", "say who you can refer"),
@@ -412,18 +421,21 @@ def profile_parts(u, side):
     return 100 * sum(1 for x in parts if x[2]) // len(parts), parts
 
 
-def role_select(value, other=""):
-    """The role someone wants: a list to pick from, with a box to type in when it isn't there (shown by profile.js)."""
-    pick = titles.known_role(value)
+def role_select(value, other="", basis=""):
+    """The role someone wants. basis: their current title, so the list is roles in their own field with the level in the name.
+    Without it, every role. A box to type in covers the rest (shown by profile.js)."""
+    groups = titles.suggest(basis) or titles.ROLES
+    pick = next((r for _, rs in groups for r in rs if r.lower() == (value or "").lower()), "")
     typed = not pick and bool(value)
     if typed and value.lower() != "other":
         other = value
-    groups = "".join(f'<optgroup label="{e(g)}">' + "".join(f'<option{" selected" if r == pick else ""}>{e(r)}</option>' for r in rs) + "</optgroup>"
-                     for g, rs in titles.ROLES)
-    return (f'<label>Role you want next *<select name="seeking" id="seeking" required><option value="">Pick a role</option>{groups}'
-            f'<option value="other"{" selected" if typed else ""}>Other: type it in</option></select>'
-            "<small>Pick the closest one. Your level comes from your resume.</small></label>"
-            f'<div id="seeking_other">{field("If it isn" + chr(39) + "t on the list, type it here", "seeking_other", other, attrs="maxlength=100")}</div>')
+    options = "".join(f'<optgroup label="{e(g)}">' + "".join(f'<option{" selected" if r == pick else ""}>{e(r)}</option>' for r in rs) + "</optgroup>"
+                      for g, rs in groups)
+    hint = f"Based on {basis}. Looking for something different? Pick Other." if groups is not titles.ROLES else "Add your resume above and this list narrows to roles at your level."
+    return (f'<label>Role you want next *<select name="seeking" id="seeking" required><option value="">Pick a role</option>{options}'
+            f'<option value="other"{" selected" if typed else ""}>Other: type it in</option></select><small id="seeking_hint">{e(hint)}</small></label>'
+            f'<div id="seeking_other">{field("Type the role", "seeking_other", other, attrs="maxlength=100 list=all-roles autocomplete=off")}'
+            f'<datalist id="all-roles">{"".join(f"<option>{e(r)}</option>" for _, rs in titles.ROLES for r in rs)}</datalist></div>')
 
 
 def linkedin_link(u, text="LinkedIn profile"):
@@ -556,9 +568,10 @@ class App(BaseHTTPRequestHandler):
                     if payload:
                         files[name] = (fname, payload)
                 else:
-                    fields[name] = payload.decode("utf-8", "replace")
+                    text = payload.decode("utf-8", "replace")
+                    fields[name] = fields[name] + "," + text if name == "work_mode" and name in fields else text
         else:
-            fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8", "replace")).items()}
+            fields = {k: ",".join(v) if k == "work_mode" else v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8", "replace")).items()}
         return {k: v.strip() for k, v in fields.items()}, files
 
     def need_user(self, f=None, profile=True, referrer=False, verified=True):
@@ -745,6 +758,12 @@ class App(BaseHTTPRequestHandler):
             return self.admin_company(f)
         if path == "/feedback":
             return self.feedback_submit(f)
+        if path == "/profile/theme":
+            return self.theme_submit(f)
+        if path == "/profile/resume/roles":
+            return self.resume_roles(f, files)
+        if path == "/contact" and CONTACT:
+            return self.contact_submit(f)
         if path == "/profile/notify":
             u = self.need_user(f, referrer=True)
             if u:
@@ -1508,9 +1527,7 @@ and candidates ask you for it through your page, checked against the role.</p>
             parts.append(f'<section class="find-part"><h2>People who can refer you</h2>'
                          f'<p class="muted small">Employees taking referral requests at their company. Open one to see its open roles and ask.</p>'
                          f'<div class="people">{people}</div></section>')
-        post = ('<a class="btn ghost small" href="/referrals?tab=posts#broadcast">Post a role</a>'
-                if u["gives_referrals"] else "")
-        body = f"""<div class="with-rail"><div><section><div class="row"><h1>Find a referrer</h1>{post}</div>
+        body = f"""<div class="with-rail"><div><section><div class="row"><h1>Find a referrer</h1></div>
 <p class="muted">Search for a company or a role, pick a person who works there, and ask them for a referral.</p>
 <form class="search" method="get" action="/find"><input type="hidden" name="type" value="{kind}">
 <input name="q" value="{e(q)}" placeholder="Company, role or name"><button class="btn dark small">Search</button></form>
@@ -1623,31 +1640,51 @@ and candidates ask you for it through your page, checked against the role.</p>
         if not cards:
             cards = (f'<div class="empty">No roles{" for " + e(q) if q else " posted"} yet. '
                      + ('<a href="/broadcasts">See all</a>' if q else '<a href="/find">See the people who can refer you</a> instead.') + '</div>')
-        post = ('<div class="ctas" style="margin:18px 0 8px"><a class="btn ghost" href="/referrals?tab=posts#broadcast">Post a role</a></div>'
-                if u["gives_referrals"] else "")  # only someone who refers can post one
         body = f"""<section><h1>Roles people will refer you for</h1>
 <p class="muted" style="max-width:640px">Someone who works at the company posted each of these and is happy to refer people for it.
 Read the job post, then ask them. Your resume goes with your request.</p>
-{post}
 <form class="search" method="get" action="/broadcasts"><input name="q" value="{e(q)}" placeholder="Role, company or location">
 <button class="btn dark small">Search</button></form>
 <div class="bcasts">{cards}</div></section>"""
         self.send(page("Roles", body, u, here="/broadcasts"))
 
-    def contact_page(self):
-        """The address in plain sight: a bare mailto link does nothing on a computer without a mail app set up."""
-        gmail = "https://mail.google.com/mail/?" + urllib.parse.urlencode({"view": "cm", "fs": "1", "to": CONTACT})
-        body = f"""<section class="card narrow"><h1>Contact us</h1>
-<p class="muted">A question, a problem or something you'd like changed: write to us at this address.</p>
-<div class="copy"><input id="contact-email" value="{e(CONTACT)}" aria-label="Our email address" readonly>
-<button type="button" class="btn dark small" data-copy="contact-email">Copy</button></div>
-<div class="actions" style="margin-top:18px"><a class="btn" href="{e(gmail)}" target="_blank" rel="noopener">Write in Gmail</a>
-<a class="btn ghost" href="mailto:{e(CONTACT)}">Open my mail app</a></div></section><script src="/assets/kit.js" defer></script>"""
-        self.send(page("Contact", body, self.user(), here="/contact", index=True, desc="How to reach the people behind RefSort."))
+    def contact_page(self, f=None, err="", sent=False):
+        """A form that sends from the site itself."""
+        u, f = self.user(), f or {}
+        if sent:
+            body = ('<section class="card narrow"><h1>Message sent.</h1><p class="muted">Thanks for writing. We\'ll reply to the email address you gave.</p>'
+                    '<p><a class="btn ghost" href="/">Back to RefSort</a></p></section>')
+        else:
+            csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">' if u else ""
+            body = f"""<section class="card narrow"><h1>Contact us</h1>{flash("", err)}
+<p class="muted">A question, a problem or something you'd like changed? Write it here.</p>
+<form method="post" action="/contact" class="grid">{csrf}{field("Your email", "email", f.get("email", u["email"] if u else ""), "email", req=True, hint="So we can reply.")}
+{field("Message", "message", f.get("message", ""), "textarea", req=True, attrs="maxlength=4000")}
+<div class="hp" aria-hidden="true">{field("Leave this empty", "website", attrs="tabindex=-1 autocomplete=off")}</div>
+<div><button class="btn">Send message</button></div></form></section>"""
+        self.send(page("Contact", body, u, here="/contact", index=True, desc="How to reach the people behind RefSort."), 400 if err else 200)
+
+    def contact_submit(self, f):
+        u = self.user()
+        if u and not self.need_user(f, profile=False, verified=False):
+            return
+        email, text = f.get("email", ""), f.get("message", "")[:4000]
+        if f.get("website"):  # a bot filled in the hidden box
+            return self.contact_page(sent=True)
+        if not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+", email) or len(email) > 200:
+            return self.contact_page(f, "Check your email address, so we can reply.")
+        if len(text) < 5:
+            return self.contact_page(f, "Write your message first.")
+        if limited("contact", self.client_ip(), 5, 3600) or limited("contact-all", "", 60, 3600):
+            return self.contact_page(f, "Too many messages for now. Try again in an hour.")
+        who = f"Signed in as {u['name'] or 'no name yet'}, account {u['id']}." if u else "Not signed in."
+        if not mailer.send_now(CONTACT, "Message from the RefSort contact form", f"{text}\n\n---\nFrom: {email}\n{who}\n", reply_to=email):
+            return self.contact_page(f, "That didn't send. Your message is still below; try again in a few minutes.")
+        self.contact_page(sent=True)
 
     # ---------- privacy policy and terms ----------
     def legal(self, kind):
-        contact = (f'<a href="mailto:{e(CONTACT)}">{e(CONTACT)}</a>' if CONTACT else "the Contact link at the foot of every page")
+        contact = '<a href="/contact">contact form</a>' if CONTACT else "Contact link on the homepage"
         if kind == "privacy":
             title = "Privacy policy"
             body = f"""<p class="muted">Last updated 17 December 2026.</p>
@@ -1678,6 +1715,7 @@ bots), the kind of device, and the site or RefSort link that brought the visitor
 under an anonymous ID that changes every day. When you're signed in, it's linked to your account so we can see whether people come
 back. It's kept for 90 days and never shared. If you make an account, we
 keep the site or link that brought you with it.</li>
+<li><b>Messages to us:</b> what you write in the contact form, and the email address you give, reach us by email.</li>
 <li><b>Ratings:</b> if you answer a one-tap "how was it?" question, your rating and comment.</li>
 <li><b>Server logs:</b> the page address of each request, kept briefly to keep the site running.</li></ul>
 <h2>Who sees it</h2>
@@ -1704,7 +1742,7 @@ every ask you sent or received and their resumes, straight away. Daily backups a
 them within 5 days.</p>
 <h2>Your rights</h2>
 <p>You can see and correct your profile at any time, and delete everything yourself. For a copy of your data, or any other
-privacy question, write to {contact}.</p>
+privacy question, use the {contact}.</p>
 <h2>Security</h2>
 <p>The site is served only over HTTPS. Passwords are hashed, stored Gmail access is encrypted, and the database sits on an
 encrypted disk. No system is perfectly secure; if we learn of a breach that affects you, we'll tell you.</p>
@@ -1740,7 +1778,7 @@ misstates who someone works for.</p>
 <p>RefSort is provided as it is, without warranties, and we may change or stop it. As far as the law allows, we aren't liable for
 indirect losses, or for decisions referrers, candidates or companies make.</p>
 <h2>Changes and contact</h2>
-<p>If these terms change in a way that matters, we'll email account holders first. Questions: {contact}.</p>"""
+<p>If these terms change in a way that matters, we'll email account holders first. Questions: use the {contact}.</p>"""
         self.send(page(title, f'<section class="card legal"><span class="eyebrow">RefSort</span><h1>{title}</h1>{body}</section>', self.user(),
                        here=f"/{kind}", index=True))
 
@@ -1953,6 +1991,31 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return "referrer" if side_of(u) == "refer" else "candidate"
         return ""
 
+    def side_card(self, u, asker):
+        """Which side they're on, and the one button that changes it. It stays on Account; the menu and pages change."""
+        if asker:
+            now, why, to, go = ("Get referred", "Find people who can refer you, and follow your requests.", "referrer", "Switch to Refer people")
+        elif u["gives_referrals"]:
+            now, why, to, go = ("Refer people", "Read the requests people send you, best fit first.", "candidate", "Switch to Get referred")
+        else:
+            now, why, to, go = ("Refer people", "Fill this in to get a page where people can ask you for a referral.", "candidate", "Back to Get referred")
+        return (f'<section class="card narrow side-card"><div><span class="eyebrow">You\'re using RefSort to</span><h2>{now}</h2><p class="muted">{why}</p></div>'
+                f'<a class="btn dark" href="/profile?as={to}">{go}</a></section>')
+
+    def settings_card(self, u, asker):
+        now = u["theme"] if u["theme"] in ("dark", "auto") else "light"
+        look = "".join(f'<button name="theme" value="{k}"{" class=active aria-pressed=true" if k == now else " aria-pressed=false"}>{label}</button>'
+                       for k, label in (("light", "Light"), ("dark", "Dark"), ("auto", "Match my device")))
+        mails = "" if asker or not u["gives_referrals"] else f'<div class="setting"><b>Emails</b>{notify_toggle(u, "/account")}</div>'
+        return (f'<section class="card narrow" id="settings"><h2>Settings</h2><div class="setting"><b>Appearance</b><form method="post" action="/profile/theme" class="switch">'
+                f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">{look}</form></div>{mails}<div class="setting"><b>Help</b><span>{FOOTER}</span></div></section>')
+
+    def theme_submit(self, f):
+        u = self.need_user(f)
+        if u:
+            store.run("UPDATE users SET theme = ? WHERE id = ?", (f.get("theme") if f.get("theme") in ("dark", "auto") else "", u["id"]))
+            self.redirect("/account#settings")
+
     def delete_box(self, u, quiet=False, err=""):
         """Delete my account. quiet: a closed line under the sign-up steps, for people who haven't finished."""
         confirm = (field("Type your password to confirm", "password", "", "password", req=True) + '<p class="small"><a href="/forgot">Forgot your password?</a></p>'
@@ -1996,18 +2059,19 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 <h1>What brings you to RefSort?</h1>{note}<div class="choose-role">
 <a class="side" href="/profile?as=candidate"><b>I want to get referred</b><span>Make a profile to ask employees for referrals.</span></a>
 <a class="side" href="/profile?as=referrer"><b>I want to refer people</b><span>Make a page where candidates ask you, sorted by fit.</span></a>
-</div><p class="muted small">You can add the other later.</p></section>{self.delete_box(u, quiet=True, err=err)}""", u, here="/account"), 400 if err else 200)
+</div><p class="muted small">You can do both: switch any time under Account.</p></section>{self.delete_box(u, quiet=True, err=err)}""", u, here="/account"), 400 if err else 200)
         if first and asker:
             top = "<span class=\"eyebrow\">Last step</span><h1>Create your profile</h1><p class=\"muted\">You fill this in once. It goes with every referral request you send, and only the people you ask see it.</p>"
         elif first:
             top = ("<span class=\"eyebrow\">Last step</span><h1>Make your referral page</h1><p class=\"muted\">This is the page you send to anyone who "
                    "asks you for a referral. They add their resume and the role there, and you get one list, sorted by fit.</p>")
         else:
+            own = has_page and not asker
             share = f'{e(self.base_url())}/@{e(u["handle"])}'
-            top = (f'<div class="row"><span class="eyebrow">Your account</span><div class="acct-actions">{toggle(u, "/account") if has_page else ""}'
+            top = (f'<div class="row"><span class="eyebrow">Your account</span><div class="acct-actions">{toggle(u, "/account") if own else ""}'
                    f'<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
                    f'<button class="btn ghost small">Log out</button></form></div></div>'
-                   + (f'<p class="muted">Your page: <a href="/@{e(u["handle"])}">{share}</a></p>' if has_page else ""))
+                   + (f'<p class="muted">Your page: <a href="/@{e(u["handle"])}">{share}</a></p>' if own else ""))
         personal = store.personal_email(u["email"])
         known = store.domain_companies(u["work_email"] or ("" if personal else u["email"]))
         suggested = known[0] if len(known) == 1 and not asker else ""  # the one company already confirmed for this domain
@@ -2025,12 +2089,13 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         more = lambda label, inner: (f'<details class="more-fields"{"" if first and not err else " open"}><summary>{label}</summary>'
                                      f'<div class="grid">{inner}</div></details>')
         seek_fields = "" if not asker else f"""<fieldset><legend>What you're looking for</legend>
-{role_select(v("seeking"), f.get("seeking_other", ""))}
-<label>How you want to work<select name="work_mode" id="work_mode"><option value="">No preference</option>{"".join(
-    f'<option value="{k}"{" selected" if v("work_mode") == k else ""}>{l}</option>' for k, l in WORK_MODES.items())}</select></label>
+<label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}
+{role_select(v("seeking"), f.get("seeking_other", ""), v("title") or u["seeking"] or "")}
+<div class="picks" role="group" aria-labelledby="work-label"><span id="work-label">How you want to work</span><div>{"".join(
+    f'<label><input type="checkbox" name="work_mode" value="{k}"{" checked" if k in work_modes(f.get("work_mode") if f else u["work_mode"]) else ""}><span>{l}</span></label>'
+    for k, l in WORK_MODES.items())}</div><small>Pick all that suit you.</small></div>
 <div id="seek_city">{field("City", "seek_location", v("seek_location"), attrs='list="india-cities" autocomplete="off"',
     hint="Pick a city, or type any other.")}<datalist id="india-cities">{"".join(f'<option value="{c}">' for c in INDIA_CITIES)}</datalist></div>
-<label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}
 {more("Add more (optional): notice period, portfolio, a short intro",
       field("Notice period", "notice_period", v("notice_period"), hint="e.g. 30 days, or Immediately")
       + field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url", hint="e.g. https://github.com/your-name")
@@ -2067,7 +2132,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
       + field("What's it like to work there?", "work_note", v("work_note"), "textarea", hint="A few honest lines for candidates: the culture, the pace, what you like.")
       + field("Location", "location", v("location")) + questions)}
 </fieldset>"""
-        body = f"""<section class="card narrow">{top}{note}{li_form}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
+        body = ("" if first else self.side_card(u, asker)) + f"""<section class="card narrow">{top}{note}{li_form}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
 <form method="post" action="/profile" class="grid" enctype="multipart/form-data">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
 <input type="hidden" name="as" value="{mode}">
 {photo_field}
@@ -2085,10 +2150,6 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
 </fieldset>
 {seek_fields}{page_fields}
 <div><button class="btn">{"Make my referral page" if first and not asker else "Create profile" if first else "Save profile"}</button></div></form></section>"""
-        if asker and not first and not has_page:
-            body += ('<section class="card narrow"><span class="eyebrow">Work somewhere?</span><h2>Refer people at your company</h2>'
-                     '<p class="muted">Get your own page where candidates ask you properly, sorted by fit.</p>'
-                     '<p><a class="btn ghost" href="/profile?as=referrer">Make my referral page</a></p></section>')
         if has_page and not asker:
             body += f'<section class="card narrow">{self.import_card(u, wide=True)}</section>'
             n = len(store.roles(u["id"]))
@@ -2099,9 +2160,10 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                      + (f'<form method="post" action="/profile/roles">{csrf}<button class="btn dark">Load roles from careers page</button></form></section>'
                         if u["careers_url"] else
                         '<a class="btn dark" href="#careers_url">Find my careers page</a></section>'))
-        body += self.delete_box(u, quiet=first, err=err)
-        body += '<script src="/assets/careers.js" defer></script><script src="/assets/profile.js?v=2" defer></script>'
-        self.send(page("Account", body, u, here="/profile?as=referrer" if mode == "referrer" and not u["gives_referrals"] else "/account"), 400 if err else 200)
+        body += ("" if first else self.settings_card(u, asker)) + self.delete_box(u, quiet=first, err=err)
+        body += '<script src="/assets/careers.js" defer></script><script src="/assets/profile.js?v=3" defer></script>'
+        self.send(page("Account", body, u, here="/profile?as=referrer" if mode == "referrer" and not u["gives_referrals"] else "/account",
+                       side="seek" if asker else "refer"), 400 if err else 200)
 
     def profile_submit(self, f, files=None):
         files = files or {}
@@ -2167,9 +2229,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                     (store.data_dir() / "resumes" / old).unlink()
             store.run("UPDATE users SET seeking = ?, years_exp = ?, portfolio_url = ?, brief = ?, seek_location = ?, notice_period = ? WHERE id = ?",
                       (f["seeking"][:300], f.get("years_exp", "")[:50], f.get("portfolio_url", "")[:500],
-                       f.get("brief", "")[:2000], f.get("seek_location", "")[:120] if f.get("work_mode") in ("onsite", "hybrid") else "",
+                       f.get("brief", "")[:2000], f.get("seek_location", "")[:120] if goes_in(work_modes(f.get("work_mode"))) else "",
                        f.get("notice_period", "")[:60], u["id"]))
-            store.run("UPDATE users SET work_mode = ? WHERE id = ?", (f.get("work_mode") if f.get("work_mode") in WORK_MODES else "", u["id"]))
+            store.run("UPDATE users SET work_mode = ? WHERE id = ?", (",".join(work_modes(f.get("work_mode"))), u["id"]))
         first, was = not u["profile_done"], u["gives_referrals"]
         gives = bool(f.get("company")) and not asker  # a candidate's current company is just part of their profile
         gives = gives or bool(u["gives_referrals"])  # someone who already has a page keeps it
@@ -2206,6 +2268,17 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return self.redirect("/find")
         side = "candidate" if asker else "referrer"
         self.profile_page(msg="Saved.", party=profile_parts(u, side)[0] == 100 and before[side] < 100)
+
+    def resume_roles(self, f, files):
+        """JSON for the profile form: roles that follow from the resume they just picked. The file is read and dropped."""
+        u = self.need_user(f, profile=False)
+        if not u:
+            return
+        cv = files.get("resume")
+        title = ""
+        if cv and cv[1].startswith(b"%PDF") and len(cv[1]) <= MAX_UPLOAD and not limited("resume-roles", u["id"], 20, 3600):
+            title = titles.from_resume(fitcheck.pdf_text(cv[1]))
+        self.send(json.dumps({"title": title, "groups": titles.suggest(title)}), ctype="application/json")
 
     def careers_suggest(self):
         """JSON for the profile form: a careers page for the company typed, for the person to check before saving."""
