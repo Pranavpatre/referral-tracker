@@ -33,7 +33,7 @@ ok(not mails and server.send_status_emails()==0,"the email waits, so a wrong cli
 post(f"/dashboard/r/{q}/status",rs,rc,status="waiting",note=""); n,b=bell(cs)
 ok(n==1 and "needs more from you" in b and "can't refer" not in b,"changed in time: only the new status counts")
 post(f"/dashboard/r/{q}/status",rs,rc,status="waiting",note="private note"); ok(bell(cs)[0]==1,"saving a note isn't news")
-ok(server.send_status_emails(time.time()+601)==1 and mails[-1][0]=="cara@example.com" and mails[-1][1]=="Ravi Rao needs more from you" and "Backend Engineer" in mails[-1][2] and "private note" not in mails[-1][2] and "/emails" in mails[-1][2],"then one email, without the private note")
+ok(server.send_status_emails(time.time()+601)==1 and mails[-1][0]=="cara@example.com" and mails[-1][1]=="Ravi Rao needs more from you" and "Backend Engineer" in mails[-1][2] and "private note" not in mails[-1][2] and "/unsubscribe?u=" in mails[-1][2],"then one email, without the private note")
 ok(server.send_status_emails(time.time()+9999)==0,"sent once")
 post(f"/dashboard/r/{q}/referred",rs,rc); ok(mails[-1][1]=="Ravi Rao referred you at Acme" and "referred you" in bell(cs)[1],"referred: bell and email at once")
 ok(server.send_status_emails(time.time()+9999)==0,"and no second email for it")
