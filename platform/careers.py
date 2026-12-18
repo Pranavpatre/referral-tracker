@@ -9,8 +9,11 @@
 
 A board counts only if it lists at least one open role. A guess from the name alone is accepted only when the slug
 is the whole company name (scaleai, scale-ai), or, for Greenhouse, when the board's own name matches the company.
+When a referrer loads roles from a page that isn't a board: its job links are followed to a board (free), and only
+then Firecrawl reads the page in a browser (read_page), at most 3 times a day per referrer.
 Only public https sites on public addresses are fetched. Standard library only.
 """
+import hashlib
 import ipaddress
 import json
 import os
@@ -30,7 +33,7 @@ MAX_PAGE = 1_500_000   # a careers web page
 MAX_API = 30_000_000   # a board's job list with descriptions (Ashby sends them all)
 BOARD_RE = re.compile(
     r"https?://(?:job-boards(?:\.eu)?\.greenhouse\.io|boards(?:\.eu)?\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|"
-    r"(?:careers|jobs)\.smartrecruiters\.com|apply\.workable\.com|[a-z0-9-]+\.workable\.com)/[^\s\"'<>)\\]*", re.I)
+    r"(?:careers|jobs)\.smartrecruiters\.com|apply\.workable\.com|[a-z0-9-]+\.workable\.com|[a-z0-9-]+\.wd\d{1,3}\.myworkdayjobs\.com)/[^\s\"'<>)\\]*", re.I)
 APIS = {
     "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs",
     "lever": "https://api.lever.co/v0/postings/{}?mode=json&limit=5",
@@ -85,8 +88,27 @@ def _get(url, accept="text/html"):
         return ""
 
 
+def board_url(ats, slug):
+    if ats == "workday":
+        tenant, wd, site = slug.split(".", 2)
+        return f"https://{tenant}.{wd}.myworkdayjobs.com/{site}"
+    return BOARD_URL[ats].format(slug)
+
+
+def _key(ats, slug):
+    """Board names are compared in lower case, except Workday's site name, which keeps its case in the URL."""
+    return slug if ats == "workday" else slug.lower()
+
+
 def _count(ats, slug):
     """Open roles on that board, and the board's own name where the API gives one. (0, '') if none or no board."""
+    if ats == "workday":  # never guessed from a name: only found as a link
+        if not fetch_jobs.workday_base(slug):
+            return 0, ""
+        try:
+            return int(fetch_jobs.workday_page(slug, 0, 1).get("total") or 0), ""
+        except Exception:
+            return 0, ""
     if not SLUG_RE.fullmatch(slug):
         return 0, ""
     raw = _get(APIS[ats].format(urllib.parse.quote(slug)), "application/json")
@@ -125,9 +147,95 @@ def _from_site(domain):
     for t in texts:
         for m in BOARD_RE.finditer(t or ""):
             ats, slug = fetch_jobs.detect(m.group(0))
-            if ats and slug and (ats, slug.lower()) not in found and slug.lower() not in ("embed", "jobs", "v1"):
-                found.append((ats, slug.lower()))
+            if ats and slug and (ats, _key(ats, slug)) not in found and slug.lower() not in ("embed", "jobs", "v1"):
+                found.append((ats, _key(ats, slug)))
     return found
+
+
+def board_in_page(url):
+    """(ats, board) for a careers page that lists its jobs from one of the five boards, or None.
+
+    Many companies show roles on their own page (careers.cred.club) and link each one to Lever or Greenhouse."""
+    url = url.strip()
+    url = "https://" + url.split("://", 1)[-1]
+    found = {}
+    for m in BOARD_RE.finditer(_get(url)):
+        ats, slug = fetch_jobs.detect(m.group(0))
+        if ats and slug and slug.lower() not in ("embed", "jobs", "v1"):
+            found[(ats, _key(ats, slug))] = found.get((ats, _key(ats, slug)), 0) + 1
+    for ats, slug in sorted(found, key=lambda k: -found[k])[:3]:  # the board most of the page links to
+        if _count(ats, slug)[0]:
+            return ats, slug
+    return None
+
+
+PAGE_ROLES = 200       # roles kept from a careers page Firecrawl reads
+PAGE_DETAILS = 12      # of those, job pages read for a full description (1 Firecrawl credit each)
+ROLES_SCHEMA = {"type": "object", "properties": {"jobs": {"type": "array", "items": {"type": "object", "properties": {
+    "title": {"type": "string"}, "team": {"type": "string"}, "location": {"type": "string"}, "url": {"type": "string"},
+    "description": {"type": "string"}}, "required": ["title"]}}}, "required": ["jobs"]}
+ROLES_PROMPT = ("List every open job on this careers page: its title, team or department, location, the link to the job's own page, "
+                "and its description if the page shows one. Only real job openings, not navigation, news or benefits.")
+
+
+def _firecrawl(body, timeout=90):
+    """A Firecrawl scrape's data, or {} without a key or on any failure. Only a careers page's address is sent."""
+    key = os.environ.get("FIRECRAWL_API_KEY", "")
+    if not key:
+        return {}
+    req = urllib.request.Request("https://api.firecrawl.dev/v2/scrape", json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read(20_000_000)).get("data") or {}
+    except (urllib.error.URLError, OSError, ValueError):
+        return {}
+
+
+def read_page(url):
+    """Roles on a careers page that isn't one of the boards, read by Firecrawl in a real browser (it costs credits).
+
+    ("board", ats, board) if the page, once its scripts have run, links to a board RefSort reads;
+    ("page", jobs) with the roles Firecrawl read off the page; or None."""
+    url = "https://" + url.strip().split("://", 1)[-1]
+    data = _firecrawl({"url": url, "formats": ["links", {"type": "json", "schema": ROLES_SCHEMA, "prompt": ROLES_PROMPT}],
+                       "waitFor": 2000, "onlyMainContent": False, "timeout": 60000})
+    if not data:
+        return None
+    found = {}
+    for link in data.get("links") or []:
+        ats, slug = fetch_jobs.detect(link) if isinstance(link, str) and BOARD_RE.match(link) else (None, None)
+        if ats and slug and slug.lower() not in ("embed", "jobs", "v1"):
+            found[(ats, _key(ats, slug))] = found.get((ats, _key(ats, slug)), 0) + 1
+    for ats, slug in sorted(found, key=lambda k: -found[k])[:3]:
+        if _count(ats, slug)[0]:
+            return "board", ats, slug
+    base = (data.get("metadata") or {}).get("url") or url
+    jobs, seen = [], set()
+    for j in ((data.get("json") or {}).get("jobs") or [])[:PAGE_ROLES * 2]:
+        if not isinstance(j, dict):
+            continue
+        title = " ".join(str(j.get("title") or "").split())[:200]
+        link = urllib.parse.urljoin(base, str(j.get("url") or "").strip()) if j.get("url") else ""
+        link = link if link.startswith("https://") else ""
+        if not title or (title.lower(), link) in seen:
+            continue
+        seen.add((title.lower(), link))
+        jobs.append({"id": "pg-" + hashlib.sha1(f"{title}|{link}".encode()).hexdigest()[:12], "title": title,
+                     "team": " ".join(str(j.get("team") or "").split())[:120],
+                     "location": " ".join(str(j.get("location") or "").split())[:200],
+                     "url": link or url, "description": fetch_jobs.strip_html(str(j.get("description") or ""))})
+    jobs = jobs[:PAGE_ROLES]
+    # Most pages list titles only: read the first job pages for their full text.
+    todo = [j for j in jobs if j["url"] != url and len(j["description"]) < 400][:PAGE_DETAILS]
+    def page_text(j):
+        d = _firecrawl({"url": j["url"], "formats": ["markdown"], "onlyMainContent": True, "timeout": 30000}, timeout=45)
+        return fetch_jobs.strip_html(d.get("markdown") or "")
+    with ThreadPoolExecutor(6) as ex:
+        for j, text in zip(todo, ex.map(page_text, todo)):
+            if len(text) > len(j["description"]):
+                j["description"] = text
+    return ("page", jobs) if jobs else None
 
 
 def _slugs(company, domain):
@@ -171,8 +279,8 @@ def _boards_in(urls):
     found = []
     def add(u):
         ats, slug = fetch_jobs.detect(u)
-        if ats and slug and slug.lower() not in ("embed", "jobs", "v1") and (ats, slug.lower()) not in found:
-            found.append((ats, slug.lower()))
+        if ats and slug and slug.lower() not in ("embed", "jobs", "v1") and (ats, _key(ats, slug)) not in found:
+            found.append((ats, _key(ats, slug)))
     for u in urls:
         if BOARD_RE.match(u):
             add(u)
@@ -191,7 +299,7 @@ def _via_search(company, domain):
     for ats, slug in _boards_in(urls):
         n, _ = _count(ats, slug)
         if n:
-            return BOARD_URL[ats].format(slug), ats, n, "search"
+            return board_url(ats, slug), ats, n, "search"
     # No board RefSort can read: offer the company's own careers page, so at least the link is right.
     label = store._label(domain) if domain else "".join(store._words(company))
     for u in urls:
@@ -207,7 +315,7 @@ def _free(company, domain):
         for ats, slug in _from_site(domain):
             n, _ = _count(ats, slug)
             if n:
-                return BOARD_URL[ats].format(slug), ats, n, "site"
+                return board_url(ats, slug), ats, n, "site"
     if not company:
         return None
     whole, loose = _slugs(company, domain)
@@ -218,7 +326,7 @@ def _free(company, domain):
         results = list(ex.map(lambda t: _count(t[0], t[1]), tries))
     for (ats, slug, is_whole), (n, name) in zip(tries, results):
         if n and (is_whole or (name and _same(name, company))):
-            return BOARD_URL[ats].format(slug), ats, n, "name"
+            return board_url(ats, slug), ats, n, "name"
     return None
 
 

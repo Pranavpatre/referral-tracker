@@ -72,6 +72,17 @@ n=[0]; run=fitcheck.run; fitcheck.run=lambda i: n.__setitem__(0,n[0]+1); time.sl
 store.run("UPDATE requests SET fit_at=? WHERE referrer_id=?",(time.time()+9,nid)); fitcheck.refresh_all(); ok(n[0]==0,"up to date: nothing to redo on start")
 store.run("UPDATE requests SET fit_at=NULL WHERE id=?",(o,)); fitcheck.refresh_all(); ok(n[0]==1,"older than the roles: redone on start")
 fitcheck._claude_available=lambda: True; fitcheck.refresh_all(); ok(n[0]==1,"never sent to Claude on its own"); fitcheck.run=run
+# --- a careers page that isn't a board: its links, then Firecrawl reading it (both stubbed: no network, no credits)
+server.fetch_jobs.detect=lambda u: (None,None); server.careers.board_in_page=lambda u: None
+page_job=dict(job, id="pg-1", title="Growth Lead", url="https://x.test/careers/growth")
+server.careers.read_page=lambda u: ("page",[page_job])
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("Loaded 1 open roles from your careers page" in b and [r["title"] for r in store.roles(nid)]==["Growth Lead"],"roles read off the page")
+server.careers.read_page=lambda u: ("board","lever","acme"); server.fetch_jobs.FETCHERS["lever"]=lambda t: [job]
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("from lever" in b and [r["title"] for r in store.roles(nid)]==["Product Manager"],"the page's scripts lead to a board")
+server.careers.read_page=lambda u: None
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("couldn&#x27;t find roles" in b.lower() or "couldn't find roles" in b.lower(),"nothing found: says so")
+ok(len(store.roles(nid))==1,"a failed read keeps the roles already loaded")
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("3 times today" in b,"page reading is limited to 3 a day")
 # --- broadcasting a role
 b=g2("/referrals?tab=posts"); m=b.split("<main>")[1]; ok("<h1>Broadcast a role</h1>" in b and "Broadcast role</span>" in b and "My page" not in b and "page-link" not in m and "Your public page" not in m and 'name="job_url"' in m,"Broadcast role replaces My page, without the page link")
 b=txt(send("/broadcasts",{"csrf":nc,"title":""},ns_)); ok("Broadcast a role</h1>" in b and "job post link" in b,"a mistake stays on the form")

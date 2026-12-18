@@ -31,7 +31,7 @@ Pick the flow from the user's words (or the command argument, in agents that pas
    - public careers page URL
    - optionally, their own team or function (it helps judge who they can vouch for)
 2. Run `python3 $S/tracker.py init --company "<name>" --careers-url "<url>" [--my-team "<team>"]`.
-3. Run `python3 $S/fetch_jobs.py`. It understands Greenhouse, Lever, Ashby, SmartRecruiters and Workable boards.
+3. Run `python3 $S/fetch_jobs.py`. It understands Greenhouse, Lever, Ashby, SmartRecruiters, Workable and Workday boards.
    - **Exit 2 (unsupported board):** many company sites embed one of those boards. Fetch the careers page and look for a `boards.greenhouse.io`, `jobs.lever.co`, `jobs.ashbyhq.com`, `smartrecruiters.com` or `apply.workable.com` link, then rerun with that URL. Pages that load their roles with JavaScript often show no such link: then try the company's name as the board, e.g. `fetch_jobs.py https://boards.greenhouse.io/<company>` (also `jobs.lever.co/<company>`, `jobs.ashbyhq.com/<company>`), with and without spaces, dashes or an "ai"/"hq" suffix.
    - **No board found at all:** read the open roles from the page yourself and save them as a JSON list of `{title, team, location, url, description}` with `python3 $S/tracker.py save-jobs <file>`.
    - **The user pastes or attaches an internal job list:** save it the same way.
