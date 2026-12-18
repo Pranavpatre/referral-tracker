@@ -722,10 +722,9 @@ def refresh_all():
     # Imported asks from before roles were guessed from their words: guess once (the basic check, no AI cost).
     for r in store.q("SELECT id FROM requests WHERE source IN ('linkedin', 'gmail') AND role_id = '' AND job_url = '' "
                      "AND (role_options IS NULL OR role_options = '') AND EXISTS (SELECT 1 FROM roles WHERE referrer_id = requests.referrer_id)"):
-        try:
-            if _claude_available():
-                place_role(store.q("SELECT * FROM requests WHERE id = ?", (r["id"],), one=True))
-            else:
+        try:  # save the guess first, so an ask is guessed only once; re-check only when it found a role (never with AI)
+            q = place_role(store.q("SELECT * FROM requests WHERE id = ?", (r["id"],), one=True))
+            if (q["role_id"] or len(role_options(q)) > 1) and not _claude_available():
                 run(r["id"])
         except Exception as ex:
             print(f"role guess {r['id']} failed: {ex}", flush=True)
