@@ -15,6 +15,19 @@ def data_dir():
     return d
 
 
+def signing_key():
+    """A random key kept beside the database, for links that act without a sign-in (unsubscribe)."""
+    p = data_dir() / "signing.key"
+    if not p.exists():
+        p.write_text(secrets.token_hex(32))
+        p.chmod(0o600)
+    return p.read_text().strip().encode()
+
+
+def sign(*parts):
+    return hmac.new(signing_key(), "|".join(map(str, parts)).encode(), hashlib.sha256).hexdigest()[:32]
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,

@@ -240,6 +240,19 @@ REMIND_GAP = 3 * 86400    # wait this long after asking, and after a reminder, b
 DRIP_AGE = 3 * 86400      # a strong fit waiting this long goes in a reminder email to the referrer
 DRIP_GAP = 4 * 86400      # at most one such email to a referrer in this time
 DRIP_MAX = 2              # each request is in at most this many
+UNSUB_WHAT = {"asks": ("notify_asks", "new referral requests and reminders"),
+              "updates": ("notify_updates", "updates on the referral requests you sent")}
+
+
+def mask_email(addr):
+    name, _, domain = (addr or "").partition("@")
+    return (name[:2] + "•••" if len(name) > 2 else name[:1] + "•••") + "@" + domain
+
+
+def unsub_url(user_id, what, base=""):
+    return f"{base or PUBLIC_URL or 'http://127.0.0.1:8787'}/unsubscribe?u={user_id}&w={what}&t={store.sign('unsub', user_id, what)}"
+
+
 UNDO_WINDOW = 600  # seconds before a status email goes out, so a wrong click can be put right first
 
 
@@ -262,7 +275,7 @@ def status_changed(r, status):
 def send_status_emails(now=None):
     """Email candidates about changes that have stood for UNDO_WINDOW."""
     now = now or time.time()
-    rows = store.q("""SELECT n.id, n.kind, c.email, c.name, c.notify_updates, f.name who, f.company, o.title role
+    rows = store.q("""SELECT n.id, n.kind, n.user_id, c.email, c.name, c.notify_updates, f.name who, f.company, o.title role
                       FROM notices n JOIN requests q ON q.id = n.request_id JOIN users c ON c.id = n.user_id
                       JOIN users f ON f.id = q.referrer_id LEFT JOIN roles o ON o.referrer_id = q.referrer_id AND o.id = q.role_id AND q.role_id != ''
                       WHERE n.emailed_at IS NULL AND n.created_at <= ?""", (now - UNDO_WINDOW,))
@@ -275,7 +288,7 @@ def send_status_emails(now=None):
         say = {"who": r["who"], "role": r["role"] or "a role", "company": r["company"] or "their company", "base": base}
         mailer.send(r["email"], subject.format(**say),
                     f"Hi {first_name(r['name'])},\n\n{text.format(**say)}\n\nSee all your requests: {base}/referrals?tab=sent\n\n"
-                    f"Stop these emails: {base}/emails\n")
+                    f"Unsubscribe: {unsub_url(r['user_id'], 'updates', base)}\n")
     return len(rows)
 
 
@@ -387,7 +400,7 @@ def is_admin(u):
 
 
 PRIVATE_PATHS = ("/account", "/profile", "/referrals", "/dashboard", "/messages", "/me/", "/admin", "/find", "/emails", "/import",
-                 "/gmail", "/login", "/signup", "/forgot", "/reset", "/verify", "/check-email", "/auth")
+                 "/gmail", "/login", "/signup", "/forgot", "/reset", "/verify", "/check-email", "/auth", "/unsubscribe")
 
 
 def robots_txt(base):
@@ -783,6 +796,8 @@ class App(BaseHTTPRequestHandler):
                 return self.referrals()
             if path == "/emails":
                 return self.emails_page()
+            if path == "/unsubscribe":
+                return self.unsubscribe()
             if path == "/account":
                 return self.profile_page()
             if path == "/profile/resume":
@@ -937,6 +952,8 @@ class App(BaseHTTPRequestHandler):
         m = re.match(r"^/me/requests/(\d+)/remind$", path)
         if m:
             return self.remind(int(m.group(1)), f)
+        if path == "/unsubscribe":
+            return self.unsubscribe(post=True)
         if path == "/notifications/seen":
             u = self.need_user(f)
             if u:
@@ -1384,7 +1401,7 @@ and you get your company's bonus.</p></div></section>"""
                         f'Hi {first_name(r["name"])},\n\n{u["name"]}{f" ({who})" if who else ""} asked you for a referral for '
                         f'{self.role_name(r["id"], vals["role_id"], vals["job_url"])}.\n\nRefSort is checking their resume against the role. '
                         f'See their request and fit score:\n{self.base_url()}/dashboard/r/{rid}\n\n'
-                        f'Stop these emails: {self.base_url()}/emails\n')
+                        f'Unsubscribe: {unsub_url(r["id"], "asks", self.base_url())}\n')
         self.redirect(f"/@{handle}/thanks")
 
     def role_name(self, referrer_id, role_id, job_url):
@@ -1477,7 +1494,7 @@ and you get your company's bonus.</p></div></section>"""
                         f"Hi {first_name(q['ref_name'])},\n\n{u['name']} sent you a reminder about their request for "
                         f"{self.role_name(q['referrer_id'], q['role_id'], q['job_url'])}, sent {ago(q['created_at'])}.{score}\n\n"
                         f"A quick answer helps, even if it's no:\n{self.base_url()}/dashboard/r/{rid}\n\n"
-                        f"Stop these emails: {self.base_url()}/emails\n")
+                        f"Unsubscribe: {unsub_url(q['referrer_id'], 'asks', self.base_url())}\n")
         self.redirect("/referrals?tab=sent&reminded=sent")
 
     # ---------- accounts ----------
@@ -2922,6 +2939,29 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             tab = "requests" if u["gives_referrals"] else "sent"
         return {"requests": self.dashboard, "sent": self.my_requests, "posts": self.posts_page}[tab]()
 
+    def unsubscribe(self, post=False):
+        """From the link in an email, no sign-in: the signed link is the proof. A click shows a button (so mail scanners
+        that open links change nothing); the button, or a mail app's one-click unsubscribe, turns the emails off."""
+        qy = self.query()
+        uid, what = qy.get("u", ""), qy.get("w", "")
+        ok = (uid.isdigit() and what in UNSUB_WHAT and secrets.compare_digest(qy.get("t", ""), store.sign("unsub", uid, what)))
+        u = store.q("SELECT * FROM users WHERE id = ?", (int(uid),), one=True) if ok else None
+        if not u:
+            return self.send(page("Unsubscribe", '<section class="card narrow"><h1>That link doesn\'t work</h1><p>It may have been '
+                                  'copied only in part. You can turn emails off in <a href="/emails">your email settings</a>.</p></section>',
+                                  self.user()), 400)
+        col, about = UNSUB_WHAT[what]
+        if post:
+            store.run(f"UPDATE users SET {col} = 0 WHERE id = ?", (u["id"],))
+            body = (f'<section class="card narrow"><h1>You\'re unsubscribed</h1><p>RefSort won\'t email you about {about} any more. '
+                    f'You still see them when you sign in.</p><p class="muted">Changed your mind? Turn them back on in '
+                    f'<a href="/emails">your email settings</a>.</p></section>')
+            return self.send(page("Unsubscribed", body, self.user()))
+        body = (f'<section class="card narrow"><h1>Unsubscribe</h1><p>Stop emails to {e(mask_email(u["email"]))} about {about}?</p>'
+                f'<form method="post" action="/unsubscribe?u={u["id"]}&amp;w={what}&amp;t={e(qy["t"])}">'
+                f'<button class="btn">Unsubscribe</button></form></section>')
+        self.send(page("Unsubscribe", body, self.user()))
+
     def emails_page(self):
         """Where the "Stop these emails" link in a new-ask email leads."""
         u = self.need_user()
@@ -3322,7 +3362,7 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                     f'{self.role_name(u["id"], r["role_id"], r["job_url"])} at {company}.\n\n'
                     f"What happens next is up to {company}'s recruiting team, who usually get in touch directly if they want to "
                     "move forward. A referral doesn't guarantee an interview.\n\n"
-                    f"See all your asks: {self.base_url()}/referrals?tab=sent\n\nGood luck!\nRefSort\n\nStop these emails: {self.base_url()}/emails\n")
+                    f"See all your asks: {self.base_url()}/referrals?tab=sent\n\nGood luck!\nRefSort\n\nUnsubscribe: {unsub_url(r["candidate_id"], "updates", self.base_url())}\n")
         store.run("UPDATE requests SET told_at = ? WHERE id = ?", (time.time(), r["id"]))
 
     # ---------- usage: clicks, feedback ----------
@@ -3877,7 +3917,7 @@ def strong_fit_drip(now=None):
                     f"Hi {first_name(qs[0]['ref_name'])},\n\n{'This person fits' if n == 1 else 'These people fit'} one of your company's "
                     f"open roles well and {'is' if n == 1 else 'are'} still waiting to hear from you:\n\n" + "\n".join(lines) + more +
                     f"\n\nRefer them, or let them know it's a no. Either helps.\n\nAll your requests: {base}/referrals\n\n"
-                    f"RefSort reminds you about each strong fit twice at most.\nStop these emails: {base}/emails\n")
+                    f"RefSort reminds you about each strong fit twice at most.\n\nUnsubscribe: {unsub_url(rid, 'asks', base)}\n")
     return len(by)
 
 
