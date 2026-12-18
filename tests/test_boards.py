@@ -64,14 +64,18 @@ ok(careers.read_page("acme.test/careers") == ("board", "workday", "acme.wd5.Acme
 def fc(body, timeout=90):
     if body["formats"] == ["markdown"]:
         return {"markdown": "# Growth Lead\nOwn growth across India. " + "x" * 500} if body["url"].endswith("/growth") else {}
-    return {"metadata": {"url": "https://acme.test/careers/"}, "links": [], "json": {"jobs": [
+    return {"metadata": {"url": "https://acme.test/careers/"}, "links": ["https://acme.test/careers/growth/", "https://acme.test/careers/"], "json": {"jobs": [
+        {"title": "Made Up", "url": "https://acme.test/careers/made-up-role"}, {"title": "Self", "url": "https://acme.test/careers/"},
         {"title": "Growth Lead", "team": "Marketing", "location": "Bengaluru", "url": "/careers/growth"},
         {"title": "Growth Lead", "url": "/careers/growth"},
         {"title": "Tester", "url": "javascript:alert(1)"},
         {"title": "", "url": "/careers/none"}, "junk"]}}
 careers._firecrawl = fc
 kind, jobs = careers.read_page("https://acme.test/careers")
-ok(kind == "page" and [j["title"] for j in jobs] == ["Growth Lead", "Tester"], "roles read off the page, repeats and blanks left out")
+ok(kind == "page" and [j["title"] for j in jobs] == ["Made Up", "Self", "Growth Lead", "Tester"], "roles read off the page, repeats and blanks left out")
+ok(jobs[0]["url"] == "https://acme.test/careers" and jobs[0]["description"] == "", "a job link not on the page points to the careers page, and isn't read")
+ok(jobs[1]["description"] == "", "a link back to the careers page isn't read as a job")
+jobs = jobs[2:]
 ok(jobs[0]["url"] == "https://acme.test/careers/growth" and jobs[0]["team"] == "Marketing", "relative job links made whole")
 ok("Own growth across India" in jobs[0]["description"], "a job's own page gives its description")
 ok(jobs[1]["url"] == "https://acme.test/careers", "a link that isn't https points back to the careers page")
