@@ -56,7 +56,6 @@ link = re.search(r"/verify-work\?t=\S+", tok[-1][2]).group(0)
 s_, body, _ = get(link, sb); ok("verified badge with this email" in body, "B verify-work: domain badge")
 st, pb, _ = get("/@" + row(b)["handle"]); ok(st == 200 and "Verified work email · @foo.io" in pb and "Works at" not in pb, "B page live, domain badge only")
 s_, body, _ = get("/profile", sb); ok("is hidden" not in body and "stays hidden" not in body, "B profile has no hidden note")
-ok("Person 2" in get("/find?type=people", sb)[1], "B in referrer list")
 
 # C: acme.com claiming Google -> pending with choice Acme Corp
 c, sc, cc = user("cat@acme.com"); store.confirm_work_emails()

@@ -34,6 +34,7 @@ def user(email, done=0, gives=0, handle=None, company=""):
               "VALUES (?,?,?,?,1,?,?,?,?,?,?)", (email, store.hash_pw("password123"), email.split("@")[0].title() + " Person", time.time(),
               done, gives, handle, company, "https://www.linkedin.com/in/" + email.split("@")[0], "Engineer"))
     uid = store.q("SELECT id FROM users WHERE email=?", (email,), one=True)["id"]; sid = store.new_session(uid)
+    store.run("UPDATE users SET li_name = name WHERE id = ?", (uid,))  # confirmed with LinkedIn: only they can ask
     return uid, sid, store.session(sid)["csrf"]
 PDF = b"%PDF-1.4 fake resume"
 
@@ -74,17 +75,17 @@ s = send("/broadcasts", dict(csrf=rc, title="Senior Backend Engineer", job_url="
 ok(s[0] == 303, "broadcast posted")
 ok(send("/broadcasts", dict(csrf=cc, title="X", job_url="https://a.b"), cs)[0] == 303 and store.q("SELECT COUNT(*) FROM broadcasts", one=True)[0] == 1,
    "candidate can't broadcast (sent to make a page)")
-b = txt(send("/broadcasts", sid=cs))
-ok("Senior Backend Engineer" in b and "Acme" in b and "Ask Ref for a referral" in b and "&lt;b&gt;Payments" in b, "list shows it, escaped")
+b = txt(send("/@ref-person", sid=cs))
+ok("Senior Backend Engineer" in b and "is looking for" in b and "&lt;b&gt;Payments" in b, "the referrer's page shows it first, escaped")
 ok("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123" in b, "ask link carries the job")
-ok("Senior Backend" in txt(send("/broadcasts?q=bangalore", sid=cs)) and "Senior Backend" not in txt(send("/broadcasts?q=zzz", sid=cs)), "search")
-ok('href="/broadcasts"' in txt(send("/find", sid=cs)) and 'href="/broadcasts"' not in txt(send("/")), "nav link only once signed in")
+ok(send("/broadcasts", sid=cs)[0] == 303 and send("/find", sid=cs)[0] == 303 and send("/broadcasts")[0] == 303, "no list of roles or people to browse")
+ok('href="/find"' not in b and 'href="/broadcasts"' not in b, "no links to them either")
 # ask from broadcast: job prefilled, profile resume used, portfolio + brief prefilled
 b = txt(send("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123", sid=cs))
 print([x in b for x in ('value="https://jobs.example/123"', "Your profile resume (new.pdf) goes with this", "https://github.com/cand", "I build payment systems.")])
 ok('value="https://jobs.example/123"' in b and "Your profile resume (new.pdf) goes with this" in b and "https://github.com/cand" in b
    and "I build payment systems." in b, "ask form prefilled from broadcast and profile")
-s = send("/@ref-person/ask", dict(csrf=cc, job_url="https://jobs.example/123", portfolio_url="https://github.com/cand", consent="1"), cs, files={})
+s = send("/@ref-person/ask", dict(csrf=cc, job_url="https://jobs.example/123", job_title="Senior Backend Engineer", job_desc="Build payment systems. " * 12, portfolio_url="https://github.com/cand", consent="1"), cs, files={})
 req = store.q("SELECT * FROM requests ORDER BY id DESC LIMIT 1", one=True)
 ok(s[0] == 303 and req and req["resume_name"] == "new.pdf" and (store.data_dir() / "resumes" / req["resume_file"]).read_bytes() == PDF + b"2"
    and req["portfolio_url"] == "https://github.com/cand", "ask sent with profile resume and portfolio")

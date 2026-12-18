@@ -4,10 +4,10 @@ h = req("/")[1]; nav = h.split("</header>")[0]
 ok('class="side refer" href="/signup?next=/dashboard"' in h and 'class="side seek" href="/signup?next=/get-referred"' in h, "both homepage buttons open sign-up")
 ok("/login" in nav and "/signup" in nav and not any(x in nav for x in ('"/refer"', '"/get-referred"', '"/broadcasts"')), "menu: log in and sign up only")
 ref, sref, _ = user("ref@acme.com", profile_done=1, gives_referrals=1, company="Acme", handle="ref-acme", accepting=1, name="Ravi Kumar")
-for p_, to in (("/refer", "/signup?next=/dashboard"), ("/get-referred", "/signup?next=/get-referred"), ("/broadcasts", "/signup?next=/broadcasts"),
+for p_, to in (("/refer", "/signup?next=/dashboard"), ("/get-referred", "/signup?next=/get-referred"), ("/broadcasts", "/"), ("/find", "/"),
                ("/refer?via=Post+1", "/signup?next=/dashboard&via=post-1"), ("/@ref-acme/ask?role=1", "/signup?next=/%40ref-acme/ask%3Frole%3D1")):
     s, _, hd = req(p_); ok(s == 303 and hd["Location"] == to, f"{p_} goes to sign-up ({hd['Location']})")
-for p_ in ("/find", "/find?type=people", "/@ref-acme/thanks", "/admin", "/admin/insights", "/me/requests", "/profile/resume", "/profile/careers/suggest", "/gmail/connect", "/referrals", "/account", "/emails", "/profile", "/dashboard/reply-kit", "/messages/1", "/dashboard/r/1"):
+for p_ in ("/@ref-acme/thanks", "/admin", "/admin/insights", "/me/requests", "/profile/resume", "/profile/careers/suggest", "/gmail/connect", "/referrals", "/account", "/emails", "/profile", "/dashboard/reply-kit", "/messages/1", "/dashboard/r/1"):
     s, _, hd = req(p_); ok(s == 401 or s == 303 and not hd["Location"].startswith("/find"), f"{p_} needs an account ({s} {hd['Location']})")
 ok(all(req(p_)[0] == 200 for p_ in ("/privacy", "/terms", "/login", "/signup", "/forgot")), "legal and account pages stay open")
 ok("Sign up to refer people" in req("/signup?next=/dashboard")[1] and "Sign up to get referred" in req("/signup?next=/get-referred")[1], "sign-up says which side they picked")
@@ -19,22 +19,18 @@ for nxt, word in (("/dashboard", "referrer"), ("/get-referred", "candidate")):
     store.run("UPDATE users SET email_verified=1 WHERE email=?", (em,))
     ok(f'name="as" value="{word}"' in req("/profile?next=" + nxt, sid=sid)[1], f"{word}: own profile form")
     h = req("/", sid=sid)[1]; ok("/profile?as=referrer" in h and "/signup" not in h, f"{word}: homepage buttons open the profile, not sign-up again")
-s, _, hd = req("/get-referred", sid=sref); ok(s == 303 and hd["Location"] == "/find", "signed in: the old address opens Find")
-ok(req("/get-referred?q=Acme", sid=sref)[2]["Location"] == "/find?q=Acme", "an old search link still searches")
-ok(req("/refer", sid=sref)[0] == 200 and req("/broadcasts", sid=sref)[0] == 200, "signed in: pages open as before")
-# a job seeker's path: profile, then Find
+s, _, hd = req("/get-referred", sid=sref); ok(s == 303 and hd["Location"] == "/referrals?tab=sent", "signed in: the old address opens My requests")
+ok(req("/find?q=Acme", sid=sref)[2]["Location"] == "/referrals?tab=sent", "an old search link opens My requests: there's no search")
+ok(req("/refer", sid=sref)[0] == 200, "signed in: pages open as before")
+# a job seeker's path: profile, then My requests
 (store.data_dir() / "resumes").mkdir(exist_ok=True); (store.data_dir() / "resumes" / "p.pdf").write_bytes(b"%PDF")
 for em, nxt in (("candidate@x.com", "/get-referred"), ("plain@x.com", "")):
     if nxt == "": req("/signup", data=dict(email=em, password="password123")); store.run("UPDATE users SET email_verified=1 WHERE email=?", (em,))
     store.run("UPDATE users SET resume_file='p.pdf' WHERE email=?", (em,)); sid = store.new_session(store.q("SELECT id FROM users WHERE email=?", (em,), one=True)["id"])
     to = req("/profile", sid=sid, data={"csrf": store.session(sid)["csrf"], "name": "Cara Example", "linkedin_url": "https://www.linkedin.com/in/cara", "seeking": "Engineer", "next": nxt, "as": "candidate"})[2]["Location"]
     if to == "/get-referred": to = req(to, sid=sid)[2]["Location"]
-    ok(to == "/find", f"after the profile they land on Find ({em}: {to})")
-h = req("/find", sid=sid)[1]; ok("<h1>Find a referrer</h1>" in h and "Your requests" not in h and h.count('action="/find"') == 1 and "Make my referral page" in h, "new job seeker: one search, no empty list of requests")
-h = req("/find", sid=sid)[1]; ok('class=active>All</a>' in h and "Ravi Kumar" in h, "Find opens on All, not People")
-store.run("INSERT INTO requests (referrer_id,candidate_id,created_at,name,email,status) VALUES (?,?,?,'Cara','c@x.com','new')", (ref, store.session(sid)["id"], time.time()))
-h = req("/find", sid=sid)[1]; ok("<h2>Your requests</h2>" in h and "See all 1" in h and "Ravi Kumar" in h, "once they've asked: where each ask stands")
-b = req("/broadcasts", sid=sid)[1]; ok("post a role" not in (b + req("/broadcasts", sid=sref)[1]).lower(), "posting a role is on the refer side only")
+    ok(to == "/referrals?tab=sent", f"after the profile they land on My requests ({em}: {to})")
+h = req("/referrals?tab=sent", sid=sid)[1]; ok("ask on a referrer" in h and "no list of referrers to browse" in h and "Ravi Kumar" not in h and "/find" not in h, "new job seeker: told how asking works, nobody listed")
 # contact
 import server; server.CONTACT = "hello@example.test"
 sent = []; mailer.send_now = lambda *a, **k: sent.append((a, k)) or True
@@ -61,13 +57,8 @@ ok(">Requests</span>" in nav("/referrals", ns) and ">Broadcast role</span>" in n
 nid = store.session(ns)["id"]; store.run("UPDATE users SET careers_url='https://example.test/jobs' WHERE id=?", (nid,))
 b = req("/profile/roles", sid=ns, data=dict(csrf=store.session(ns)["csrf"], back="requests"))[1]; ok("find roles on that careers page" in b and "Three steps" in b and "Change my careers page link" in b, "careers page we can't read: says so on Requests, not the account form")
 ok("Ask Nia for a referral<" not in req("/@nia", sid=ns)[1] and "open roles aren't here yet" in req("/@nia", sid=ns)[1], "own page: no Ask yourself button, says what to load")
-# finding someone by a role at their company, and Find suggesting them
-store.save_roles(ref, [dict(id="1", title="Backend Engineer", team="Eng", location="Pune", url="https://x.test/1", description=""), dict(id="2", title="Accountant", team="Finance", location="Pune", url="https://x.test/2", description="")])
-b = req("/find?q=backend", sid=sid)[1]; ok("Ravi Kumar" in b and "1 matching role<" in b and "Roles you can ask about" not in b, "searching a role finds people at companies hiring for it")
-b = req("/find?q=zzz", sid=sid)[1]; ok("No one for “zzz” yet" in b and "No one at" not in b, "nothing found: says so once")
-store.run("DELETE FROM requests"); b = req("/find", sid=sid)[1].split("People who can refer you")[0]; ok("Hiring in your field" in b and "Ravi Kumar" in b and "1 open role<" in b and "Nia" not in b, "Find suggests people at companies hiring for their kind of job")
 # a job seeker who starts referring moves to that side
-req("/find", sid=sid); cid = store.session(sid)["id"]
+req("/referrals?tab=sent", sid=sid); cid = store.session(sid)["id"]
 to = req("/profile", sid=sid, data={"csrf": store.session(sid)["csrf"], "name": "Cara Example", "linkedin_url": "https://www.linkedin.com/in/cara", "company": "Hooli", "as": "referrer"})[2]["Location"]; ok(to == "/referrals?new=1" and req("/", sid=sid)[2]["Location"].startswith("/referrals"), "a new referral page opens on Requests")
 # one request, from the referrer's side
 store.run("INSERT INTO requests (id,referrer_id,candidate_id,created_at,name,email,status,note,fit_state,verdict,fit_score,fit_json) VALUES (99,?,?,?,'Cara','c@x.com','new','my note','done','possible',55,'{\"strengths\":[\"Go\"],\"scores\":{}}')", (ref, store.session(sid)["id"], time.time()))

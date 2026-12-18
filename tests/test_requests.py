@@ -30,8 +30,8 @@ ok(b.count('class="req"')==12,"by role keeps everyone")
 ok(get("/referrals?tab=inbox").count('class="req"')==12,"old inbox links still work")
 ok("Email me about" not in get("/referrals") and "Email me about" in get("/emails"),"email option off the page, kept behind the email link")
 for s,w in ((rs,"referrer"),(cs,"candidate")):
-    n=get("/find",s).split("</header>")[0]; ok('href="/broadcasts"' in n and 'href="/find"' in n,w+" looking for a job: Find and Roles")
-ok(send("/broadcasts",sid=cs)[0]==200,"signed-in broadcasts page opens"); ok('action="/find"' in get("/find",cs),"candidate opens on the search")
+    n=get("/referrals?tab=sent",s).split("</header>")[0]; ok('href="/broadcasts"' not in n and 'href="/find"' not in n and "My requests" in n,w+" looking for a job: My requests, nothing to browse")
+ok(send("/broadcasts",sid=cs)[0]==303 and send("/find",sid=cs)[0]==303,"no directory to browse")
 ok(">Inbox" not in get("/referrals") and "Requests" in get("/referrals"),"tab is called Requests")
 sent=[]; mailer.send=lambda *a: sent.append(a)
 server.mailer.send=mailer.send

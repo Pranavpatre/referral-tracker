@@ -48,6 +48,7 @@ s, body = req("/profile", rck, {"csrf": csrf, "as": "referrer", "name": "Ref Er"
           "company": "Acme", "location": "Pune", "careers_url": "", "bio": "b", "refer_for": "eng"})
 r = store.q("SELECT * FROM users WHERE id=?", (rid,), one=True)
 ok(r["gives_referrals"] == 1 and r["company"] == "Acme" and r["handle"], "referrer saved")
+store.run("UPDATE users SET li_name = name WHERE gives_referrals = 0")  # confirmed with LinkedIn: only they can ask or message
 # ask form prefill
 s, html = req(f"/@{r['handle']}/ask", ck)
 ok("Current company" not in html and 'name="location" value="Onsite · Bangalore"' in html and 'name="notice_period" value="30 days"' in html, "ask form prefilled, no company")
@@ -67,5 +68,6 @@ req("/profile", hck, {"csrf": csrf, "as": "candidate", "name": "Hy Brid", "linke
           "seeking": "QA", "work_mode": "hybrid", "seek_location": "Pune"}, {"resume": ("r.pdf", pdf)})
 h = store.q("SELECT work_mode, seek_location FROM users WHERE id=?", (hid,), one=True)
 ok(h["work_mode"] == "hybrid" and h["seek_location"] == "Pune", "hybrid keeps the city")
+store.run("UPDATE users SET li_name = name WHERE id = ?", (hid,))
 ok('value="Hybrid · Pune"' in req(f"/@{r['handle']}/ask", hck)[1], "ask form shows Hybrid · city")
 srv.shutdown()

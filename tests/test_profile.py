@@ -44,7 +44,7 @@ ok("isn&#x27;t the one on your profile" in get("/profile?as=referrer&photo=other
 ok(verify(s2, "l1", "Bo Stone").endswith("photo=taken"), "one LinkedIn account can't verify two people")
 ok(verify(s2, "l2", "Bo Q. Stone", **{"as": "candidate"}) == "/profile?as=candidate&photo=verified" and row("bo@x.com")["photo_file"], "the right one verifies and brings the photo")
 post("/profile", s2, dict(csrf=store.session(s2)["csrf"], name="Bo Stone", linkedin_url="https://www.linkedin.com/in/bo", company="Acme", **{"as": "referrer"}))
-b = get("/@bo", f"sid={sid}")[1]; ok(TICK in b and TICK in get("/find?type=people", f"sid={sid}")[1], "tick on their page and in the list")
+b = get("/@bo", f"sid={sid}")[1]; ok(TICK in b, "tick on their page")
 store.run("UPDATE users SET photo_file='' WHERE email='bo@x.com'"); ok(TICK in get("/@bo", f"sid={sid}")[1], "beside the name when there's no photo")
 s3 = person("new@x.com", ""); verify(s3, "l3", "New Comer"); ok(row("new@x.com")["name"] == "New Comer" and row("new@x.com")["li_name"], "an empty profile starts from LinkedIn's name")
 for a, b_, want in [("José Díaz", "jose diaz", 1), ("Shah Robin", "Robin Shah", 1), ("Robin", "Robin Shah", 0), ("Robin Shah", "Robin Shaw", 0), ("", "", 0), ("प्रिया शाह", "प्रिया शाह", 1), ("Cher", "Cher", 1)]:

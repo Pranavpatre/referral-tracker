@@ -48,6 +48,7 @@ ok("What it&#x27;s like at Acme" in html or "What it's like at Acme" in html, "c
 ok("Fast-paced, kind people." in html and "glassdoor.co.in/Search/results.htm?keyword=Acme" in html and "ambitionbox.com" in html, "company box: note + review links")
 s, html = req("/@ravi", nck)
 ok("Finish your profile" in html and 'action="/@ravi/message"' not in html, "no resume: told to finish profile, no form")
+store.run("UPDATE users SET li_name = name WHERE gives_referrals = 0")  # confirmed with LinkedIn: only they can ask or message
 s, html = req("/@ravi", cck)
 ok('action="/@ravi/message"' in html, "candidate sees message form")
 s, _ = req("/@ravi/message", cck, {"csrf": csrf(cck), "body": "Hi Ravi, what is the team like?"})

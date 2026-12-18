@@ -57,6 +57,20 @@ def resolve_role(referrer_id, role_id, job_url):
     return None, "They did not pick a role or send a job link."
 
 
+SHORT_DESC = 400  # a listed role with less text than this has no real description: the candidate pastes the job post
+
+
+def with_pasted(req, role, note):
+    """Use the job post the candidate pasted when RefSort has the role without its description, or doesn't have it at all."""
+    jd = (req["job_desc"] or "").strip()
+    if not jd:
+        return role, note
+    if role is not None:
+        return ({**dict(role), "description": jd} if len(role["description"] or "") < SHORT_DESC else role), note
+    return ({"id": "", "title": (req["job_title"] or "").strip() or "The role in their job link", "team": "", "location": "",
+             "url": req["job_url"] or "", "description": jd}, "Checked against the job description they pasted.")
+
+
 # ---------- resume text (for the keyword match and for choosing which other roles to compare) ----------
 
 READER = Path(__file__).resolve().parent / "pdf_reader.py"
@@ -630,6 +644,7 @@ def run(request_id):
     req = store.q("SELECT * FROM requests WHERE id = ?", (request_id,), one=True)
     referrer = store.q("SELECT * FROM users WHERE id = ?", (req["referrer_id"],), one=True)
     role, note = resolve_role(referrer["id"], req["role_id"], req["job_url"])
+    role, note = with_pasted(req, role, note)
     resume_bytes = b""
     if req["resume_file"]:
         p = store.data_dir() / "resumes" / req["resume_file"]
