@@ -211,13 +211,16 @@ def read_page(url):
         if _count(ats, slug)[0]:
             return "board", ats, slug
     base = (data.get("metadata") or {}).get("url") or url
+    norm = lambda u: u.split("#")[0].rstrip("/").lower()
+    # The AI can invent job links: keep only ones on the page, and not the page itself.
+    real = {norm(x) for x in data.get("links") or [] if isinstance(x, str)} - {norm(base), norm(url)}
     jobs, seen = [], set()
     for j in ((data.get("json") or {}).get("jobs") or [])[:PAGE_ROLES * 2]:
         if not isinstance(j, dict):
             continue
         title = " ".join(str(j.get("title") or "").split())[:200]
         link = urllib.parse.urljoin(base, str(j.get("url") or "").strip()) if j.get("url") else ""
-        link = link if link.startswith("https://") else ""
+        link = link if link.startswith("https://") and norm(link) in real else ""
         if not title or (title.lower(), link) in seen:
             continue
         seen.add((title.lower(), link))
@@ -227,7 +230,7 @@ def read_page(url):
                      "url": link or url, "description": fetch_jobs.strip_html(str(j.get("description") or ""))})
     jobs = jobs[:PAGE_ROLES]
     # Most pages list titles only: read the first job pages for their full text.
-    todo = [j for j in jobs if j["url"] != url and len(j["description"]) < 400][:PAGE_DETAILS]
+    todo = [j for j in jobs if j["url"] != url and norm(j["url"]) in real and len(j["description"]) < 400][:PAGE_DETAILS]
     def page_text(j):
         d = _firecrawl({"url": j["url"], "formats": ["markdown"], "onlyMainContent": True, "timeout": 30000}, timeout=45)
         return fetch_jobs.strip_html(d.get("markdown") or "")
