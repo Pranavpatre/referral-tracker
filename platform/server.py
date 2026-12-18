@@ -224,6 +224,7 @@ ICONS = {name: f'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" str
 # What the bell and the emails say: (bell line, email subject, email text). {who} is the other person.
 NOTICES = {
     "asked": ("asked you for a referral", "", ""),
+    "reminded": ("sent a reminder about their request", "", ""),
     "reviewing": ("is looking at your request", "{who} is looking at your referral request",
                   "{who} is looking at your request for {role} at {company}. There's nothing you need to do."),
     "waiting": ("needs more from you", "{who} needs more from you",
@@ -233,6 +234,12 @@ NOTICES = {
     "declined": ("can't refer you this time", "Your referral request to {who}",
                  "{who} can't refer you for {role} at {company} this time. Your other requests are here:\n{base}/referrals?tab=sent"),
 }
+REFERRER_KINDS = ("asked", "reminded")  # notices for the referrer; the rest go to the job seeker
+REMIND_MAX = 2            # reminders a job seeker can send about one request
+REMIND_GAP = 3 * 86400    # wait this long after asking, and after a reminder, before the next
+DRIP_AGE = 3 * 86400      # a strong fit waiting this long goes in a reminder email to the referrer
+DRIP_GAP = 4 * 86400      # at most one such email to a referrer in this time
+DRIP_MAX = 2              # each request is in at most this many
 UNDO_WINDOW = 600  # seconds before a status email goes out, so a wrong click can be put right first
 
 
@@ -280,9 +287,9 @@ def bell(user):
     new = store.q("SELECT COUNT(*) n FROM notices n JOIN requests q ON q.id = n.request_id WHERE n.user_id = ? AND n.seen_at IS NULL",
                   (user["id"],), one=True)["n"]
     items = "".join(
-        f'<li{"" if r["seen_at"] else " class=new"}><a href="{f"/dashboard/r/{r["rid"]}" if r["kind"] == "asked" else "/referrals?tab=sent"}">'
-        f'<span><b>{e(r["asker"] if r["kind"] == "asked" else r["referrer"])}</b> {NOTICES[r["kind"]][0]}</span>'
-        f'<small>{e(" · ".join(x for x in (r["role"], "" if r["kind"] == "asked" else r["company"], ago(r["created_at"])) if x))}</small></a></li>'
+        f'<li{"" if r["seen_at"] else " class=new"}><a href="{f"/dashboard/r/{r["rid"]}" if r["kind"] in REFERRER_KINDS else "/referrals?tab=sent"}">'
+        f'<span><b>{e(r["asker"] if r["kind"] in REFERRER_KINDS else r["referrer"])}</b> {NOTICES[r["kind"]][0]}</span>'
+        f'<small>{e(" · ".join(x for x in (r["role"], "" if r["kind"] in REFERRER_KINDS else r["company"], ago(r["created_at"])) if x))}</small></a></li>'
         for r in rows)
     empty = ("New requests show up here." if side_of(user) == "refer" else "When a referrer acts on your request, it shows up here.")
     csrf = e(user["csrf"])
@@ -505,7 +512,7 @@ def toggle(u, back):
 def notify_toggle(u, back, what="asks"):
     """Turn emails on or off: what="asks" for a referrer's new requests, "updates" for a candidate's own requests."""
     on = bool(u["notify_" + what])
-    label = "Email me about new requests" if what == "asks" else "Email me when my request moves"
+    label = "Email me about new requests and reminders" if what == "asks" else "Email me when my request moves"
     return (f'<form method="post" action="/profile/notify" class="toggle-form"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
             f'<input type="hidden" name="back" value="{e(back)}"><input type="hidden" name="what" value="{what}">'
             f'<button class="toggle{" on" if on else ""}" role="switch" aria-checked="{"true" if on else "false"}">'
@@ -927,6 +934,9 @@ class App(BaseHTTPRequestHandler):
                 store.run(f"UPDATE users SET {col} = 1 - {col} WHERE id = ?", (u["id"],))
                 self.redirect(safe_next(f.get("back", "")) or "/referrals")
             return
+        m = re.match(r"^/me/requests/(\d+)/remind$", path)
+        if m:
+            return self.remind(int(m.group(1)), f)
         if path == "/notifications/seen":
             u = self.need_user(f)
             if u:
@@ -1402,7 +1412,7 @@ and you get your company's bonus.</p></div></section>"""
             return
         rows = store.q("SELECT q.*, r.name AS ref_name, r.handle, r.company FROM requests q JOIN users r ON r.id = q.referrer_id "
                        "WHERE q.candidate_id = ? ORDER BY q.created_at DESC", (u["id"],))
-        store.run("UPDATE notices SET seen_at = ? WHERE user_id = ? AND kind != 'asked' AND seen_at IS NULL", (time.time(), u["id"]))
+        store.run("UPDATE notices SET seen_at = ? WHERE user_id = ? AND kind NOT IN ('asked', 'reminded') AND seen_at IS NULL", (time.time(), u["id"]))
         items = []
         for q in rows:
             role = store.q("SELECT title FROM roles WHERE referrer_id = ? AND id = ?", (q["referrer_id"], q["role_id"]), one=True) \
@@ -1417,16 +1427,58 @@ and you get your company's bonus.</p></div></section>"""
             items.append(f'<div class="ask"><div class="bar{" fit" if q["status"] == "referred" else ""}"><div class="who">'
                          f'<b><i>You asked</i> {e(q["ref_name"])} ({e(q["company"])})</b><span>{what}</span>{hint}</div></div>'
                          f'<div class="meta"><span class="st {e(q["status"])}">{e(CANDIDATE_STATUS.get(q["status"], q["status"]))}</span>'
-                         f'<span>Sent {ago(q["created_at"])}</span></div></div>')
+                         f'<span>Sent {ago(q["created_at"])}</span>{self.remind_button(u, q)}</div></div>')
+        msg = {"sent": "Reminder sent.", "early": "You can't send a reminder yet.", "max": "You've sent both reminders for that request."
+               }.get(self.query().get("reminded", ""), "")
         empty = ('<div class="empty"><b>You haven\'t asked for a referral yet.</b><br>You ask on a referrer\'s RefSort page. When someone '
                  'offers to refer you, or shares their page on LinkedIn, open their link and pick a role. There\'s no list of referrers to '
                  'browse: each one chooses who gets their link.</div>')
         body = (f'<section><h1>My requests</h1>'
-                f'<p class="muted">Where each one stands. We tell you when a referrer acts on one.</p><div class="bars">'
+                f'<p class="muted">Where each one stands. We tell you when a referrer acts on one.</p>{flash(msg if msg == "Reminder sent." else "", "" if msg == "Reminder sent." else msg)}<div class="bars">'
                 f'{"".join(items) or empty}</div></section>')
         if any(q["status"] == "referred" for q in rows):
             body += self.feedback_box(u, "referred", "You were referred. How did RefSort help?", "/referrals?tab=sent")
         self.send(page("My requests", body, u, here="/referrals?tab=sent"))
+
+    def remind_button(self, u, q):
+        """Up to REMIND_MAX reminders per open request, REMIND_GAP apart, starting REMIND_GAP after asking."""
+        if q["status"] not in ("new", "reviewing"):
+            return ""
+        first = e(first_name(q["ref_name"]))
+        left = REMIND_MAX - (q["reminders"] or 0)
+        if left <= 0:
+            return '<span class="muted">Reminded twice</span>'
+        wait = max(q["created_at"], q["reminded_at"] or 0) + REMIND_GAP - time.time()
+        if wait > 0:
+            days = max(1, round(wait / 86400))
+            return f'<span class="muted">You can remind {first} in {days} day{"s" if days != 1 else ""}</span>'
+        return (f'<form method="post" action="/me/requests/{q["id"]}/remind" class="inline"><input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+                f'<button class="btn ghost small">Remind {first}</button></form>'
+                f'<span class="muted small">{left} reminder{"s" if left != 1 else ""} left</span>')
+
+    def remind(self, rid, f):
+        u = self.need_user(f)
+        if not u:
+            return
+        q = store.q("SELECT q.*, r.name ref_name, r.email ref_email, r.notify_asks FROM requests q JOIN users r ON r.id = q.referrer_id "
+                    "WHERE q.id = ? AND q.candidate_id = ?", (rid, u["id"]), one=True)
+        if not q or q["status"] not in ("new", "reviewing"):
+            return self.redirect("/referrals?tab=sent")
+        if (q["reminders"] or 0) >= REMIND_MAX:
+            return self.redirect("/referrals?tab=sent&reminded=max")
+        if max(q["created_at"], q["reminded_at"] or 0) + REMIND_GAP > time.time():
+            return self.redirect("/referrals?tab=sent&reminded=early")
+        store.run("UPDATE requests SET reminders = COALESCE(reminders, 0) + 1, reminded_at = ? WHERE id = ?", (time.time(), rid))
+        notice(q["referrer_id"], rid, "reminded", emailed=True)
+        if q["notify_asks"]:
+            fit = json.loads(q["fit_json"]) if q["fit_json"] else {}
+            score = f" Fit score: {q['fit_score']}." if q["fit_state"] == "done" and q["fit_score"] is not None else ""
+            mailer.send(q["ref_email"], f"{u['name']} is waiting on their referral request",
+                        f"Hi {first_name(q['ref_name'])},\n\n{u['name']} sent you a reminder about their request for "
+                        f"{self.role_name(q['referrer_id'], q['role_id'], q['job_url'])}, sent {ago(q['created_at'])}.{score}\n\n"
+                        f"A quick answer helps, even if it's no:\n{self.base_url()}/dashboard/r/{rid}\n\n"
+                        f"Stop these emails: {self.base_url()}/emails\n")
+        self.redirect("/referrals?tab=sent&reminded=sent")
 
     # ---------- accounts ----------
     def auth_page(self, kind, err="", f=None, door=None):
@@ -3796,11 +3848,45 @@ def message_digest(now=None):
     return len(rows)
 
 
+def strong_fit_drip(now=None):
+    """Remind referrers of strong fits still waiting for an answer: one email at most every DRIP_GAP,
+    and each request in at most DRIP_MAX of them."""
+    now = now or time.time()
+    rows = store.q("""SELECT q.id, q.referrer_id, q.name, q.fit_score, q.role_id, q.job_url, q.created_at, q.fit_json,
+                             u.email, u.name ref_name
+                      FROM requests q JOIN users u ON u.id = q.referrer_id
+                      WHERE q.verdict = 'strong' AND q.fit_state = 'done' AND q.status IN ('new', 'reviewing')
+                        AND COALESCE(q.drips, 0) < ? AND q.created_at <= ? AND u.notify_asks = 1 AND u.email_verified = 1
+                        AND COALESCE(u.drip_at, 0) <= ?
+                      ORDER BY q.referrer_id, q.fit_score DESC, q.created_at""", (DRIP_MAX, now - DRIP_AGE, now - DRIP_GAP))
+    base = PUBLIC_URL or "http://127.0.0.1:8787"
+    by = defaultdict(list)
+    for r in rows:
+        by[r["referrer_id"]].append(r)
+    for rid, qs in by.items():
+        store.run("UPDATE users SET drip_at = ? WHERE id = ?", (now, rid))
+        store.run(f"UPDATE requests SET drips = COALESCE(drips, 0) + 1 WHERE id IN ({','.join('?' * len(qs))})", [q["id"] for q in qs])
+        show = qs[:5]
+        lines = []
+        for q in show:
+            role = ((json.loads(q["fit_json"]) if q["fit_json"] else {}).get("role") or {}).get("title") or "a role"
+            lines.append(f"- {q['name']}, {role} (fit {q['fit_score']}, asked {ago(q['created_at'])}): {base}/dashboard/r/{q['id']}")
+        more = f"\n...and {len(qs) - len(show)} more." if len(qs) > len(show) else ""
+        n = len(qs)
+        mailer.send(qs[0]["email"], f"{n} strong {'fit is' if n == 1 else 'fits are'} waiting for your answer",
+                    f"Hi {first_name(qs[0]['ref_name'])},\n\n{'This person fits' if n == 1 else 'These people fit'} one of your company's "
+                    f"open roles well and {'is' if n == 1 else 'are'} still waiting to hear from you:\n\n" + "\n".join(lines) + more +
+                    f"\n\nRefer them, or let them know it's a no. Either helps.\n\nAll your requests: {base}/referrals\n\n"
+                    f"RefSort reminds you about each strong fit twice at most.\nStop these emails: {base}/emails\n")
+    return len(by)
+
+
 def message_digest_loop():
     while True:
         try:
             send_status_emails()
             message_digest()
+            strong_fit_drip()
         except Exception as ex:  # never let the loop die
             sys.stderr.write(f"message digest failed: {ex}\n")
         time.sleep(60)

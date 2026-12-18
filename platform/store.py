@@ -158,7 +158,7 @@ CREATE TABLE IF NOT EXISTS notices (   -- what the bell shows; names and roles a
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL,            -- who is told
   request_id INTEGER NOT NULL,
-  kind TEXT NOT NULL,                  -- 'asked' (to the referrer), or the request's new status (to the candidate)
+  kind TEXT NOT NULL,                  -- 'asked' or 'reminded' (to the referrer), or the request's new status (to the candidate)
   created_at REAL NOT NULL,
   seen_at REAL,
   emailed_at REAL                      -- null while an email still has to go out
@@ -224,7 +224,7 @@ def db():
                                  # Someone's photo, if they shared one: a file name in photos/.
                                  ("users", "photo_file", "TEXT DEFAULT ''"),
                                  # Chat: whether candidates may message a referrer, and when the unread-message email last went.
-                                 ("users", "questions_on", "INTEGER DEFAULT 1"), ("users", "digest_at", "REAL DEFAULT 0"),
+                                 ("users", "questions_on", "INTEGER DEFAULT 1"), ("users", "digest_at", "REAL DEFAULT 0"), ("users", "drip_at", "REAL DEFAULT 0"), ("requests", "reminders", "INTEGER DEFAULT 0"), ("requests", "reminded_at", "REAL DEFAULT 0"), ("requests", "drips", "INTEGER DEFAULT 0"),
                                  # The referrer's own words on what it's like to work at their company, shown on their page.
                                  ("users", "work_note", "TEXT DEFAULT ''"),
                                  # Which side they last had open: refer or seek.
