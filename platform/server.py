@@ -965,7 +965,7 @@ class App(BaseHTTPRequestHandler):
         m = re.match(r"^/dashboard/r/(\d+)/message$", path)
         if m:
             return self.chat_from_ask(int(m.group(1)), f)
-        m = re.match(r"^/dashboard/r/(\d+)/(status|recheck|block|unblock|referred)$", path)
+        m = re.match(r"^/dashboard/r/(\d+)/(status|recheck|block|unblock|referred|role)$", path)
         if m:
             return self.request_action(int(m.group(1)), m.group(2), f)
         m = re.match(r"^/@([a-z0-9-]+)/ask$", path)
@@ -3132,7 +3132,7 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
             cols = "".join(f"<div><h4>{label}</h4>{ul(fit.get(k))}</div>" for label, k in
                            (("What fits", "strengths"), ("What doesn't", "gaps"), ("Worth checking", "flags"), ("We couldn't tell", "missing_info")) if fit.get(k))
             fit_html = f"""<div class="meter {e(vd)}"><i style="width:{sc}%"></i></div>
-<p style="font-size:19px;max-width:760px">{e(fit.get("summary"))}</p><p><b>Role</b> {role_line}</p>
+<p style="font-size:19px;max-width:760px">{e(fit.get("summary"))}</p><p><b>Role</b> {role_line}</p>{self.role_picker(u, r, csrf)}
 <div class="three four">{cols}</div>
 {f"<h4>{"Closest open roles" if m else "Roles they may fit better"}</h4><ul>{alts}</ul>" if alts else ""}<p class="muted small" style="margin-top:22px">{engine}</p>{f'<details class="how-scored"><summary>How the score adds up</summary><p class="muted small">{e(rubric)}. Each part is out of 3; ? means nothing on it in the resume.{f" Then {e(fit.get('edge'))}, a small plus that only orders people who already fit." if fit.get("edge") else ""}</p></details>' if rubric else ""}"""
         facts = [("Subject", e(r["subject"] or "")),
@@ -3193,6 +3193,37 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
             body += self.feedback_box(u, "referred_someone", "How easy was it to decide and refer with RefSort?", f"/dashboard/r/{rid}")
         self.send(page(r["name"], body, u, refresh=4 if pend else None, here="/referrals"))
 
+    def role_picker(self, u, r, csrf):
+        """An imported ask that named a kind of role: pick the one they meant, with a reply to ask them which."""
+        opts = fitcheck.role_options(r)
+        if r["source"] not in SOURCES or not opts or (r["role_id"] and not self.query().get("change")):
+            if r["source"] in SOURCES and r["role_said"] and r["role_id"]:
+                how = (f"Chosen from “{e(r['role_said'])}” in their message." if opts == [r["role_id"]] else
+                       f"They asked about “{e(r['role_said'])}”; you chose this role.")
+                return f'<p class="muted small">{how} <a href="/dashboard/r/{r["id"]}?change=1#which-role">Change</a></p>'
+            return ""
+        roles = {x["id"]: x for x in store.roles(u["id"])}
+        pick = [roles[i] for i in opts if i in roles]
+        if not pick:
+            return ""
+        if self.query().get("change"):
+            pick += [x for i, x in roles.items() if i not in opts]
+        radios = "".join(f'<label class="check"><input type="radio" name="role_id" value="{e(x["id"])}"{" checked" if x["id"] == r["role_id"] else ""} '
+                         f'required style="width:auto;margin-top:5px"><span><b>{e(x["title"])}</b> <span class="muted">· '
+                         f'{e(" · ".join(v for v in (x["team"], x["location"]) if v))}</span></span></label>' for x in pick)
+        first = first_name(r["name"])
+        titles = "\n".join(f"- {x['title']}" + (f" ({x['location']})" if x["location"] else "") for x in pick[:len(opts)])
+        reply = (f"Hi {first}, thanks for reaching out. There are a few {r['role_said']} roles open at {u['company']} right now:\n"
+                 f"{titles}\n\nWhich one should I refer you for? If you can, send the job link too.")
+        ask = (f'<p class="small" style="margin-top:18px">Not sure which one they mean? Send them this on {"LinkedIn" if r["source"] == "linkedin" else "email"}, then choose it here.</p>'
+               f'<div class="copy"><textarea id="which-{r["id"]}" rows="5" spellcheck="false">{e(reply)}</textarea>'
+               f'<button type="button" class="btn dark small" data-copy="which-{r["id"]}">Copy</button></div>'
+               '<script src="/assets/kit.js" defer></script>') if len(opts) > 1 else ""
+        return (f'<section class="card" id="which-role"><h3>Which role?</h3><p>They asked about “{e(r["role_said"])}”. '
+                f'{len(opts)} open role{"s" if len(opts) != 1 else ""} fit{"" if len(opts) != 1 else "s"} that.</p>'
+                f'<form method="post" action="/dashboard/r/{r["id"]}/role">{csrf}{radios}'
+                f'<button class="btn small" style="margin-top:10px">Check them for this role</button></form>{ask}</section>')
+
     def request_action(self, rid, action, f):
         u = self.need_user(f, referrer=True)
         if not u:
@@ -3217,6 +3248,9 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                 store.run("UPDATE requests SET status = 'referred' WHERE id = ?", (x["id"],))
                 status_changed(x, "referred")
                 self.mark_referred(u, x)
+        elif action == "role" and store.q("SELECT 1 FROM roles WHERE referrer_id = ? AND id = ?", (u["id"], f.get("role_id", "")), one=True):
+            store.run("UPDATE requests SET role_id = ?, fit_state = 'pending' WHERE id = ?", (f["role_id"], rid))
+            threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()
         elif action == "recheck":
             store.run("UPDATE requests SET fit_state = 'pending' WHERE id = ?", (rid,))
             threading.Thread(target=fitcheck.run, args=(rid,), daemon=True).start()

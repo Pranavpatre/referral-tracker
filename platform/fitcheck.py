@@ -57,6 +57,86 @@ def resolve_role(referrer_id, role_id, job_url):
     return None, "They did not pick a role or send a job link."
 
 
+# ---------- the role someone named in a LinkedIn or Gmail message ----------
+# "Is there a growth role in your company?" names no job post. Find the open roles that fit the words they used:
+# one fits, and that's the role; several fit, and the referrer asks them which one.
+
+ROLE_NOUN = r"(?:role|roles|position|positions|opening|openings|job|jobs|opportunity|opportunities|vacancy|vacancies|profile|req)"
+MENTION_RES = (re.compile(r"((?:[a-z0-9+#&/.-]+\s+){1,4})" + ROLE_NOUN + r"\b"),                   # "the growth marketing role"
+               re.compile(ROLE_NOUN + r"\s+(?:of|as|for)\s+(?:an?\s+|the\s+)?((?:[a-z0-9+#&/.-]+\s*){1,5})"))       # "role of a growth manager"
+FUNCTION_WORDS = set("""a an the for in at about of to with on into from your my our his her their this that these those any some
+is are was be been there here i me we you it its and or but if as so which what who open opening current available
+suitable relevant right good similar same new other another kind type such""".split())
+VAGUE = set("""senior junior lead staff principal head associate intern internship entry level mid full time fulltime part
+contract remote hybrid onsite referral refer referred kindly please company companies""".split())
+SHORT_FORMS = {"pm": "product manager", "apm": "associate product manager", "tpm": "technical program manager",
+               "swe": "software engineer", "sde": "software engineer", "em": "engineering manager", "ds": "data scientist",
+               "ml": "machine learning", "bd": "business development", "hr": "people", "fe": "frontend", "be": "backend"}
+MAX_OPTIONS = 10
+
+
+def _stem(w):
+    return w[:6] if len(w) > 6 else w
+
+
+def role_mentions(text):
+    """The words someone used to name a role ("growth", "product designer"), from phrases like "a growth role"."""
+    low = (text or "").lower()
+    said, words = [], set()
+    for k, rx in enumerate(MENTION_RES):
+        for m in rx.finditer(low):
+            run = m.group(1).split()
+            run = run[::-1] if k == 0 else run  # read away from the role noun, stop at the first small word
+            kept = []
+            for w in run:
+                w = w.strip(".,;:!?()\"'")
+                if not w or w in FUNCTION_WORDS:
+                    break
+                kept.append(w)
+            kept = kept[::-1] if k == 0 else kept
+            kept = [x for w in kept for x in SHORT_FORMS.get(re.sub(r"-?\d+$", "", w), w).split()]
+            ws = [w for w in kept if w not in VAGUE and w not in STOP and len(w) > 1 and not w.isdigit()]
+            if ws:
+                said.append(" ".join(ws))
+                words |= {_stem(w) for w in ws}
+    return words, ", ".join(dict.fromkeys(said))[:200]
+
+
+def guess_role(referrer_id, text):
+    """(ids, said): the open roles whose title (or team) carries the words they used. Best matches only."""
+    words, said = role_mentions(text)
+    if not words:
+        return [], said
+    scored = []
+    for r in store.roles(referrer_id):
+        title = {_stem(w) for w in _words(r["title"])}
+        team = {_stem(w) for w in _words(r["team"])}
+        score = 2 * len(words & title) + len((words - title) & team)
+        if score:
+            scored.append((score, r["id"]))
+    if not scored:
+        return [], said
+    best = max(sc for sc, _ in scored)
+    return [i for sc, i in scored if sc == best], said
+
+
+def place_role(req):
+    """For an imported ask with no role and no link: take the one role their words fit, or keep the few they might mean."""
+    if req["source"] not in ("linkedin", "gmail") or req["role_id"] or req["job_url"]:
+        return req
+    ids, said = guess_role(req["referrer_id"], f"{req['subject'] or ''}\n{req['cover_letter'] or ''}")
+    store.run("UPDATE requests SET role_id = ?, role_said = ?, role_options = ? WHERE id = ?",
+              (ids[0] if len(ids) == 1 else "", said, json.dumps(ids[:MAX_OPTIONS] if len(ids) <= MAX_OPTIONS else []), req["id"]))
+    return store.q("SELECT * FROM requests WHERE id = ?", (req["id"],), one=True)
+
+
+def role_options(req):
+    try:
+        return json.loads(req["role_options"] or "[]")
+    except ValueError:
+        return []
+
+
 SHORT_DESC = 400  # a listed role with less text than this has no real description: the candidate pastes the job post
 
 
@@ -600,7 +680,9 @@ def _basic_fit(req, role, others, text, note, resume=""):
     if len(cw) < 15:
         missing.append("more detail on their experience")
     if not role:
-        missing.append("which open role they want" if not req["job_url"] else "a role that is still open (their link isn't)")
+        n = len(role_options(req))
+        missing.append(f"which of the {n} “{req['role_said']}” roles they want" if n > 1 else
+                       "which open role they want" if not req["job_url"] else "a role that is still open (their link isn't)")
     main = _basic_match(req, role, cw, text) if role else None
     alts = []
     for r in others:
@@ -613,7 +695,7 @@ def _basic_fit(req, role, others, text, note, resume=""):
                 missing.append({"function": "what they do now", "level": "their title or years of experience"}[d])
     summary = (f"{req['name']}, {req['current_title'] or 'title not given'}"
                f"{' at ' + req['current_company'] if req['current_company'] else ''}"
-               f" — asking about {role['title'] if role else 'an unidentified role'}.")
+               f" — asking about {role['title'] if role else ('a “' + req['role_said'] + '” role') if req['role_said'] else 'an unidentified role'}.")
     return _assemble(req, role, note, main, alts, summary, missing)
 
 # ---------- entry point ----------
@@ -637,13 +719,29 @@ def refresh_all():
     """On start: catch up with checks that are older than the roles, or that a restart cut short."""
     for u in store.q("SELECT id FROM users WHERE gives_referrals = 1"):
         refresh(u["id"])
+    # Imported asks from before roles were guessed from their words: guess once (the basic check, no AI cost).
+    for r in store.q("SELECT id FROM requests WHERE source IN ('linkedin', 'gmail') AND role_id = '' AND job_url = '' "
+                     "AND (role_options IS NULL OR role_options = '') AND EXISTS (SELECT 1 FROM roles WHERE referrer_id = requests.referrer_id)"):
+        try:
+            if _claude_available():
+                place_role(store.q("SELECT * FROM requests WHERE id = ?", (r["id"],), one=True))
+            else:
+                run(r["id"])
+        except Exception as ex:
+            print(f"role guess {r['id']} failed: {ex}", flush=True)
 
 
 def run(request_id):
     began = time.time()
     req = store.q("SELECT * FROM requests WHERE id = ?", (request_id,), one=True)
     referrer = store.q("SELECT * FROM users WHERE id = ?", (req["referrer_id"],), one=True)
+    req = place_role(req)
     role, note = resolve_role(referrer["id"], req["role_id"], req["job_url"])
+    opts = role_options(req)
+    if role and req["role_said"] and opts == [role["id"]]:
+        note = f"They asked about “{req['role_said']}”: this is the only open role that fits."
+    elif not role and len(opts) > 1:
+        note = f"Not sure yet: {len(opts)} open roles fit “{req['role_said']}”. Pick one below, or ask them which."
     role, note = with_pasted(req, role, note)
     resume_bytes = b""
     if req["resume_file"]:
