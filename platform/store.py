@@ -200,7 +200,7 @@ def db():
                                  # How many new requests a referrer takes in any 7 days (0: no limit).
                                  ("users", "ask_limit", "INTEGER DEFAULT 10"),
                                  # The job post a candidate pasted, when RefSort has no full description of the role.
-                                 ("requests", "job_desc", "TEXT DEFAULT ''"), ("requests", "job_title", "TEXT DEFAULT ''"),
+                                 ("requests", "job_desc", "TEXT DEFAULT ''"), ("requests", "job_title", "TEXT DEFAULT ''"), ("requests", "role_said", "TEXT DEFAULT ''"), ("requests", "role_options", "TEXT DEFAULT ''"),
                                  # The LinkedIn account that confirmed someone's name, and the name it gave: the tick on their photo.
                                  ("users", "li_proof", "TEXT DEFAULT ''"), ("users", "li_name", "TEXT DEFAULT ''"),
                                  # Where someone was headed when they signed up, kept across the email confirmation.
