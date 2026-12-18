@@ -197,6 +197,10 @@ def db():
                                  ("users", "google_sub", "TEXT"), ("users", "has_password", "INTEGER DEFAULT 1"),
                                  # Sign in with LinkedIn (name, email and photo).
                                  ("users", "linkedin_sub", "TEXT"),
+                                 # How many new requests a referrer takes in any 7 days (0: no limit).
+                                 ("users", "ask_limit", "INTEGER DEFAULT 10"),
+                                 # The job post a candidate pasted, when RefSort has no full description of the role.
+                                 ("requests", "job_desc", "TEXT DEFAULT ''"), ("requests", "job_title", "TEXT DEFAULT ''"),
                                  # The LinkedIn account that confirmed someone's name, and the name it gave: the tick on their photo.
                                  ("users", "li_proof", "TEXT DEFAULT ''"), ("users", "li_name", "TEXT DEFAULT ''"),
                                  # Where someone was headed when they signed up, kept across the email confirmation.

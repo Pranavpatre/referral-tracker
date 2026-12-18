@@ -16,7 +16,7 @@ def bell(s,p="/account"):
 post=lambda p,s,c,**f: send(p,dict(f,csrf=c),sid=s)
 n,b=bell(rs); ok(n==0 and "Nothing yet" in b,"empty bell")
 did,ds,dc=user("dev@example.com",1,0)
-x=send("/@ravi/ask",dict(csrf=dc,role_id="1",consent="1"),ds,files={"resume":("r.pdf",PDF)}); n,b=bell(rs)
+store.run("UPDATE users SET li_name=name WHERE id=?",(did,)); x=send("/@ravi/ask",dict(csrf=dc,role_id="1",consent="1",job_desc="Builds things. "*20),ds,files={"resume":("r.pdf",PDF)}); n,b=bell(rs)
 ok(n==1 and "Dev Person</b> asked you for a referral" in b and len(mails)==1 and mails[0][0]=="ravi@example.com" and "Dev Person" in mails[0][1],"sending the real form rings the referrer's bell and emails them once")
 store.delete_user(did); mails.clear()
 q=ask(); n,b=bell(rs)

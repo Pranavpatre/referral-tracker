@@ -37,8 +37,6 @@ b=get("/profile?as=referrer",f"sid={sid}")[1]; ok(f1 in b and "Remove my photo" 
 csrf=store.session(sid)["csrf"]; base=dict(csrf=csrf,name="Lin Kedin",linkedin_url="https://www.linkedin.com/in/lin",company="Acme",**{"as":"referrer"})
 s,_,h=post("/profile",sid,base); ok(s==303 and row("lin@gmail.com")["photo_file"]==f1,"kept on save")
 b=get("/@lin")[1]; ok(f'src="/photos/{f1}"' in b and raw("/photos/"+f1)[0]==200 and raw("/photos/"+f1)[2]=="image/jpeg", "public page shows it")
-ok(f1 in get("/find?type=people",f"sid={sid}")[1], "shown in the referrer list")
-store.run("INSERT INTO broadcasts (user_id,title,job_url,created_at,closed) VALUES (?,?,?,?,0)",(u["id"],"Role X","https://x.com/j",time.time())); ok(f1 in get("/broadcasts",f"sid={sid}")[1], "shown on broadcasts")
 s,b,_=post("/profile",sid,base,{"photo":("x.png",pic(300,200,"PNG"))}); f2=row("lin@gmail.com")["photo_file"]
 ok(s==200 and f2!=f1 and not p.exists() and raw("/photos/"+f1)[0]==404 and f2 in b,"upload replaces it and deletes the old file")
 for nm,d in (("gif",pic(50,50,"GIF")),("html",b"<script>alert(1)</script>"),("svg",b"<svg xmlns='http://www.w3.org/2000/svg'/>"),("cut",pic()[:200])):
