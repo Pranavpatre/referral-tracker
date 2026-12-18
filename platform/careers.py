@@ -130,6 +130,23 @@ def _from_site(domain):
     return found
 
 
+def board_in_page(url):
+    """(ats, board) for a careers page that lists its jobs from one of the five boards, or None.
+
+    Many companies show roles on their own page (careers.cred.club) and link each one to Lever or Greenhouse."""
+    url = url.strip()
+    url = "https://" + url.split("://", 1)[-1]
+    found = {}
+    for m in BOARD_RE.finditer(_get(url)):
+        ats, slug = fetch_jobs.detect(m.group(0))
+        if ats and slug and SLUG_RE.fullmatch(slug.lower()) and slug.lower() not in ("embed", "jobs", "v1"):
+            found[(ats, slug.lower())] = found.get((ats, slug.lower()), 0) + 1
+    for ats, slug in sorted(found, key=lambda k: -found[k])[:3]:  # the board most of the page links to
+        if _count(ats, slug)[0]:
+            return ats, slug
+    return None
+
+
 def _slugs(company, domain):
     words = [w for w in store._words(company) if w not in ("inc", "llc", "ltd", "corp", "co", "the", "pvt", "limited")]
     whole = ["".join(words), "-".join(words), "_".join(words)] if words else []

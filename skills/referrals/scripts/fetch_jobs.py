@@ -118,7 +118,22 @@ def fetch_ashby(token):
     return out
 
 
+SR_DETAILS = 300  # roles whose full posting is read, one call each; past that only title and team
+SR_SECTIONS = ("jobDescription", "qualifications", "additionalInformation")  # the company blurb is the same on every role
+
+
+def _sr_description(token, posting_id):
+    try:
+        d = get_json(f"https://api.smartrecruiters.com/v1/companies/{token}/postings/{posting_id}")
+    except Exception:  # one role failing keeps the rest
+        return ""
+    secs = (d.get("jobAd") or {}).get("sections") or {}
+    parts = [f"{secs[k].get('title') or ''}\n{secs[k].get('text') or ''}" for k in SR_SECTIONS if (secs.get(k) or {}).get("text")]
+    return strip_html("\n".join(parts))
+
+
 def fetch_smartrecruiters(token):
+    from concurrent.futures import ThreadPoolExecutor
     out, offset = [], 0
     while True:
         data = get_json(f"https://api.smartrecruiters.com/v1/companies/{token}/postings?limit=100&offset={offset}")
@@ -136,6 +151,12 @@ def fetch_smartrecruiters(token):
         offset += len(content)
         if not content or offset >= data.get("totalFound", 0):
             break
+    # The list has no descriptions: read each posting, 8 at a time.
+    ids = [j["id"][3:] for j in out[:SR_DETAILS] if re.fullmatch(r"[0-9A-Za-z-]{1,64}", j["id"][3:])]
+    with ThreadPoolExecutor(8) as pool:
+        texts = dict(zip(ids, pool.map(lambda i: _sr_description(token, i), ids)))
+    for j in out:
+        j["description"] = texts.get(j["id"][3:], "")
     return out
 
 

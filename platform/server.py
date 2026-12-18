@@ -2431,6 +2431,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         # Setting up (or from the set-up list): the answer belongs on Requests, not on the long account form.
         back = self.dashboard if welcome or f.get("back") == "requests" else self.profile_page
         ats, token = fetch_jobs.detect(u["careers_url"])
+        if not ats:  # the company's own page: look for the board its job links go to
+            ats, token = careers.board_in_page(u["careers_url"]) or (None, None)
         # The server only ever calls the five boards' own APIs; the board name goes into their URL, so keep it plain.
         if ats and not (re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", token or "") and token.strip(".")):
             ats = None
