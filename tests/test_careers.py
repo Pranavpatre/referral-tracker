@@ -31,9 +31,9 @@ calls = []
 careers._search = lambda q: calls.append(q) or ["https://www.example-unrelated.com/x", "https://jobs.ashbyhq.com/notion/abc"]
 d = sugg(ck, {"company": "Qqzz Notion Labs"})
 ok(calls and "Notion Labs" in calls[0] and d["url"] == "https://jobs.ashbyhq.com/notion", "Firecrawl result with a board link wins")
-careers._search = lambda q: ["https://www.postman.com/company/careers/"]
-d = sugg(ck, {"company": "Postman", "email": "p@postman.com"})
-ok(d["url"] == "https://www.postman.com/company/careers/" and "can't read roles" in d["note"], "careers page offered when no board")
+careers._search = lambda q: ["https://www.qqzxwidgetco.test/company/careers/"]
+d = sugg(ck, {"company": "Qqzx Widgetco", "email": "p@gmail.com"})
+ok(d["url"] == "https://www.qqzxwidgetco.test/company/careers/" and "will read the roles on it" in d["note"], "careers page offered when no board")
 calls.clear(); careers._search = lambda q: calls.append(q) or []
 d = sugg(ck, {"company": "Stripe", "email": "s@stripe.com"})
 ok(d["url"] == "https://job-boards.greenhouse.io/stripe" and not calls, "free checks find Stripe without calling Firecrawl")

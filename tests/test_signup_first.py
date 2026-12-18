@@ -59,7 +59,7 @@ b = req("/referrals", sid=ns)[1]; ok(all(x in b for x in ("Three steps to your f
 ok(b.count('id="page-link"') == 1 and "Finish setting up" not in b, "the steps once, not twice")
 ok(">Requests</span>" in nav("/referrals", ns) and ">Broadcast role</span>" in nav("/referrals", ns), "menu in plain words")
 nid = store.session(ns)["id"]; store.run("UPDATE users SET careers_url='https://example.test/jobs' WHERE id=?", (nid,))
-b = req("/profile/roles", sid=ns, data=dict(csrf=store.session(ns)["csrf"], back="requests"))[1]; ok("read roles from that careers page" in b and "Three steps" in b and "Change my careers page link" in b, "careers page we can't read: says so on Requests, not the account form")
+b = req("/profile/roles", sid=ns, data=dict(csrf=store.session(ns)["csrf"], back="requests"))[1]; ok("find roles on that careers page" in b and "Three steps" in b and "Change my careers page link" in b, "careers page we can't read: says so on Requests, not the account form")
 ok("Ask Nia for a referral<" not in req("/@nia", sid=ns)[1] and "open roles aren't here yet" in req("/@nia", sid=ns)[1], "own page: no Ask yourself button, says what to load")
 # finding someone by a role at their company, and Find suggesting them
 store.save_roles(ref, [dict(id="1", title="Backend Engineer", team="Eng", location="Pune", url="https://x.test/1", description=""), dict(id="2", title="Accountant", team="Finance", location="Pune", url="https://x.test/2", description="")])

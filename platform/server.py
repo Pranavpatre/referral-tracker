@@ -2416,8 +2416,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         url, ats, n, how = hit
         note = (f"Found for {company}: a {ats.title()} board with {n} open roles. Check it's your company's, then save. "
                 "If it isn't, replace it with the right link." if ats else
-                f"Found {company}'s careers page. RefSort can't read roles from it directly: if it links to a Greenhouse, "
-                "Lever, Ashby, SmartRecruiters or Workable board, paste that link instead.")
+                f"Found {company}'s careers page. Check it's your company's, then save: RefSort will read the roles on it.")
         self.send(json.dumps({"url": url, "note": note}), ctype="application/json")
 
     def roles_refresh(self, f, welcome=False, saved=False):
@@ -2433,21 +2432,32 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         ats, token = fetch_jobs.detect(u["careers_url"])
         if not ats:  # the company's own page: look for the board its job links go to
             ats, token = careers.board_in_page(u["careers_url"]) or (None, None)
-        # The server only ever calls the five boards' own APIs; the board name goes into their URL, so keep it plain.
+        jobs, source = None, ats
+        if not ats:  # last resort: Firecrawl reads the page in a browser (costs credits, so a few a day)
+            if limited("pageread", u["id"], 3, 86400):
+                return back(err="Your careers page was read 3 times today. Try again tomorrow, or paste a link to the job board it uses.")
+            hit = careers.read_page(u["careers_url"])
+            if hit and hit[0] == "board":
+                ats, token = hit[1], hit[2]
+                source = ats
+            elif hit:
+                jobs, source = hit[1], "your careers page"
+        # The server only ever calls the boards' own APIs; the board name goes into their URL, so keep it plain.
         if ats and not (re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", token or "") and token.strip(".")):
             ats = None
-        if not ats:
-            return back(err="We can't read roles from that careers page. Open a job on it and check the address: if it goes to Greenhouse, "
-                            "Lever, Ashby, SmartRecruiters or Workable, use that link instead. People can still ask you with a job link.")
-        try:
-            jobs = fetch_jobs.FETCHERS[ats](token)
-        except Exception as ex:
-            return back(err=f"Couldn't load roles from {ats}: {ex}")
+        if jobs is None and not ats:
+            return back(err="We couldn't find roles on that careers page. If its jobs open on Greenhouse, Lever, Ashby, SmartRecruiters, "
+                            "Workable or Workday, paste that link instead. People can still ask you with a job link.")
+        if jobs is None:
+            try:
+                jobs = fetch_jobs.FETCHERS[ats](token)
+            except Exception as ex:
+                return back(err=f"Couldn't load roles from {ats}: {ex}")
         first = not store.roles(u["id"])
         store.save_roles(u["id"], jobs)
         threading.Thread(target=fitcheck.refresh, args=(u["id"], first), daemon=True).start()
         self.reload_user()
-        back(msg=("Profile created. " if welcome else "Saved. " if saved else "") + f"Loaded {len(jobs)} open roles from {ats}.")
+        back(msg=("Profile created. " if welcome else "Saved. " if saved else "") + f"Loaded {len(jobs)} open roles from {source}.")
 
     # ---------- referrer dashboard ----------
     def dashboard(self, msg="", err=""):
