@@ -1038,19 +1038,14 @@ class App(BaseHTTPRequestHandler):
             return self.redirect("/referrals?tab=requests" if side_of(u) == "refer" else "/referrals?tab=sent")
         refer, seek = (("/profile?as=referrer", "/profile?as=candidate&amp;next=/get-referred") if u else
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
-        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
+        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">Referral matchmaker</span>
 <h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
-<p>A referral is when someone who works at a company puts your name forward for a job there. People ask for them in LinkedIn DMs,
-where most are never opened. RefSort puts every request in one list, checked against the company's real open roles and sorted by fit, so:</p>
-<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns their company's bonus</li>
-<li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
+<p class="which">Which side are you on?</p></section>
 <section class="choose"><a class="side refer" href="{refer}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I work at a company</span><h2>Refer</h2>
-<p>Get one link to send everyone who asks you for a referral. See who fits your company's open roles, refer the best and earn your company's bonus.</p>
-<p class="how-line">Make your page <i>→</i> share the link <i>→</i> see who fits</p>
+<p>One clean page for every referral request.<br>Sorted by fit, so the strong fits come first.</p>
 <span class="go">Start referring <span class="arr">→</span></span></a>
 <a class="side seek" href="{seek}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
-<p>Find an employee who takes referral requests and send yours with your resume. It's checked against the real job, so if you fit, they see you first.</p>
-<p class="how-line">Add your resume <i>→</i> pick a person and a role <i>→</i> ask</p>
+<p>Requests that get seen, not lost in DMs.<br>You're told the moment yours moves.</p>
 <span class="go">Get referred <span class="arr">→</span></span></a></section></div>
 {self.EXAMPLE}{self.WINS}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
