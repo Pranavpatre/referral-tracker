@@ -92,7 +92,7 @@ st, body, _ = profile(se, ce, "Hooli", "eve@yahoo.com", 6); ok("personal address
 # multiple companies known for a domain: asked during onboarding
 store.run("INSERT INTO domains VALUES ('foo.io','foo labs','Foo Labs','approved',?,?)", (time.time(), time.time()))
 f_, sf, cf = user("fay@foo.io"); store.confirm_work_emails()
-s_, body, _ = get("/profile?as=referrer", sf); ok('list="known-companies"' in body and "Globex" in body and "Foo Labs" in body, "onboarding offers both companies")
+s_, body, _ = get("/profile?as=referrer&all=1", sf); ok('list="known-companies"' in body and "Globex" in body and "Foo Labs" in body, "onboarding offers both companies")
 # Gmail row hidden
 s_, body, _ = get("/dashboard", sa); ok("Connect Gmail" not in body and "not set up on this server" not in body, "Gmail import hidden")
 

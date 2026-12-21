@@ -2,8 +2,8 @@
 exec(open('test_bcast.py').read().split("# 1. delete account")[0].replace("8803", "8842"))
 import json as _j
 rid, rs, rc = user("ref@acme.example", 0, 1, None, "Acme")
-b = txt(send("/profile?as=referrer", sid=rs))
-ok('name="questions_on"' in b and 'name="questions_on" id="questions_on" value="1" checked' not in b and "Off by default" in b, "new referrer: messages off by default, said so")
+b = txt(send("/start?as=referrer&step=6", sid=rs))
+ok('name="questions_on"' in b and 'name="questions_on" value="1" checked' not in b and "Off by default" in b, "new referrer: messages off by default, said so")
 cid, cs, cc = user("cand@example.com", 1, 0)
 b = txt(send("/profile?as=candidate", sid=cs))
 ok("never used to train AI models" in b and 'href="/privacy"' in b, "resume upload says what happens to it, with a privacy link")

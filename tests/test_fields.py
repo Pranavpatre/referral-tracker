@@ -30,7 +30,7 @@ def mk(email, done=0, gives=0, company="", handle=None):
 pdf = b"%PDF-1.4 test"
 # candidate
 uid, ck = mk("c@x.com")
-s, html = req("/profile?as=candidate", ck); L = labels(html)
+s, html = req("/profile?as=candidate&all=1", ck); L = labels(html)
 ok("Team" not in L and "Company" not in L and "Location" not in L, f"candidate form: no Team/Company/Location in About you")
 ok("How you want to work" in html and html.count('type="checkbox" name="work_mode"') == 3 and "City" in L and "Notice period" in L and 'list="india-cities"' in html and "Pune" in html
    and "/assets/profile.js" in html, "candidate form: work mode, city list, notice period")
@@ -41,7 +41,7 @@ u = store.q("SELECT * FROM users WHERE id=?", (uid,), one=True)
 ok(u["profile_done"] == 1 and u["seek_location"] == "Bangalore" and u["work_mode"] == "onsite" and u["notice_period"] == "30 days" and not u["gives_referrals"], "candidate saved with location and notice")
 # referrer
 rid, rck = mk("r@acme.com")
-s, html = req("/profile?as=referrer", rck); L = labels(html)
+s, html = req("/profile?as=referrer&all=1", rck); L = labels(html)
 ok("Team" not in L and "Company" in L and "Location" in L and "Notice period" not in L, "referrer form: Company and Location, no Team")
 csrf = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
 s, body = req("/profile", rck, {"csrf": csrf, "as": "referrer", "name": "Ref Er", "linkedin_url": "https://www.linkedin.com/in/re",
@@ -63,7 +63,7 @@ b = store.q("SELECT * FROM users WHERE id=?", (bid,), one=True)
 ok(b["company"] == "Acme" and b["careers_url"] and b["bio"] == "My page text" and b["gives_referrals"] == 1 and b["work_mode"] == "remote" and b["seek_location"] == "",
    "both: keeps referrer page; remote drops the city")
 hid, hck = mk("h@x.com")
-csrf = re.search(r'name="csrf" value="([^"]+)"', req("/profile?as=candidate", hck)[1]).group(1)
+csrf = re.search(r'name="csrf" value="([^"]+)"', req("/profile?as=candidate&all=1", hck)[1]).group(1)
 req("/profile", hck, {"csrf": csrf, "as": "candidate", "name": "Hy Brid", "linkedin_url": "https://www.linkedin.com/in/hb",
           "seeking": "QA", "work_mode": "hybrid", "seek_location": "Pune"}, {"resume": ("r.pdf", pdf)})
 h = store.q("SELECT work_mode, seek_location FROM users WHERE id=?", (hid,), one=True)

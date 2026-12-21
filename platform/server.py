@@ -379,7 +379,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
 
 # Screens for usage counts: one name per kind of page, so /@ann and /@bob both count as /@:handle.
 SCREENS = {"/", "/refer", "/get-referred", "/signup", "/login", "/check-email", "/verify", "/verify-work", "/forgot", "/reset",
-           "/profile", "/me/requests", "/dashboard", "/dashboard/reply-kit", "/privacy", "/terms",
+           "/profile", "/start", "/me/requests", "/dashboard", "/dashboard/reply-kit", "/privacy", "/terms",
            "/referrals", "/account", "/emails", "/contact"}
 BOT_RE = re.compile(r"bot|crawl|spider|slurp|preview|curl|wget|python|headless|facebookexternalhit|monitor|fly-", re.I)
 
@@ -400,7 +400,7 @@ def is_admin(u):
     return bool(u and u["email_verified"] and u["email"].lower() in ADMIN_EMAILS)
 
 
-PRIVATE_PATHS = ("/account", "/profile", "/referrals", "/dashboard", "/messages", "/me/", "/admin", "/find", "/emails", "/import",
+PRIVATE_PATHS = ("/account", "/profile", "/start", "/referrals", "/dashboard", "/messages", "/me/", "/admin", "/find", "/emails", "/import",
                  "/gmail", "/login", "/signup", "/forgot", "/reset", "/verify", "/check-email", "/auth", "/unsubscribe")
 
 
@@ -936,6 +936,8 @@ class App(BaseHTTPRequestHandler):
                 return self.reset_page()
             if path == "/profile":
                 return self.profile_page()
+            if path == "/start":
+                return self.onboard()
             if path == "/go":  # a pasted referrer link, with or without the site's address
                 m = re.search(r"@([a-z0-9-]{1,60})", (self.query().get("link") or "").lower())
                 return self.redirect(f"/@{m.group(1)}" if m else "/referrals?tab=sent")
@@ -997,6 +999,8 @@ class App(BaseHTTPRequestHandler):
             return
         if path == "/profile":
             return self.profile_submit(f, files)
+        if path == "/start":
+            return self.onboard_submit(f, files)
         if path == "/verify/manual":
             return self.manual_check(f)
         if path == "/profile/photo/linkedin":
@@ -1197,13 +1201,16 @@ and you get your company's bonus.</p></div></section>"""
         if own and total:
             fit_note = '<p class="role-filter">Each candidate sees the roles that fit them first.</p>'
         elif total:
-            where = (me["seek_location"] or me["location"] or "").strip()
+            # Someone who'd move for the right role isn't held to their city.
+            where = "" if me["relocate"] == "yes" else (me["seek_location"] or me["location"] or "").strip()
             mine, best, others = functions.fitting_roles(roles, me["seeking"] or me["title"], me["team"] if not me["seeking"] else "", where)
             what, edit = e(functions.label(mine)), '<a href="/account">Edit your profile</a>'
             if best:
                 fit_note = f'Chosen from your profile: {what}{", " + e(where) if where else ""}. '
                 if where and not any(functions.near(where, x["location"]) for x in best):
                     fit_note += f'None of these are in {e(where)} right now. '
+                elif not where and me["relocate"] == "yes":
+                    fit_note += 'You\'re open to moving, so every city counts. '
                 elif not where:
                     fit_note += 'Add your location to see the ones near you first. '
             elif mine and not qy:
@@ -1414,7 +1421,7 @@ and you get your company's bonus.</p></div></section>"""
 {field("Current job title", "current_title", v("current_title", "title"))}
 {field("Years of experience", "years_exp", v("years_exp"))}
 {field("Where you want to work", "location", f.get("location", seek_where(u)), hint="e.g. Remote, Hybrid, or Onsite · Pune")}
-{field("Expected pay", "expected_pay", f.get("expected_pay", ""))}
+{field("Expected pay", "expected_pay", f.get("expected_pay", u["expected_pay"] or ""))}
 {field("Notice period", "notice_period", v("notice_period"))}
 {field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url")}
 <p class="small muted">Your name and LinkedIn come from <a href="/profile">your account</a>.</p></div></details>
@@ -2414,9 +2421,12 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if first and not mode:
             return self.send(page("Welcome", f"""<section class="card narrow"><span class="eyebrow">Almost there</span>
 <h1>What brings you to RefSort?</h1>{note}<div class="choose-role">
-<a class="side" href="/profile?as=candidate"><b>I want to get referred</b><span>Make a profile to ask employees for referrals.</span></a>
-<a class="side" href="/profile?as=referrer"><b>I want to refer people</b><span>Make a page where candidates ask you, sorted by fit.</span></a>
+<a class="side" href="/start?as=candidate"><b>I want to get referred</b><span>Make a profile to ask employees for referrals.</span></a>
+<a class="side" href="/start?as=referrer"><b>I want to refer people</b><span>Make a page where candidates ask you, sorted by fit.</span></a>
 </div><p class="muted small">You can do both: switch any time under Account.</p></section>{self.delete_box(u, quiet=True, err=err)}""", u, here="/account"), 400 if err else 200)
+        if first and mode and self.command == "GET" and not f and not self.query().get("all"):
+            keep = {k: x for k, x in self.query().items() if k in ("photo", "confirmed")}
+            return self.redirect("/start?" + urllib.parse.urlencode({"as": mode, **({"next": nxt} if nxt else {}), **keep}))
         if first and asker:
             top = "<span class=\"eyebrow\">Your profile</span><h1>Create your profile</h1><p class=\"muted\">You fill this in once. It goes with every referral request you send, and only the people you ask see it.</p>"
         elif first:
@@ -2530,6 +2540,264 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         body += '<script src="/assets/careers.js?v=2" defer></script><script src="/assets/profile.js?v=4" defer></script>'
         self.send(page("Account", body, u, here="/profile?as=referrer" if mode == "referrer" and not u["gives_referrals"] else "/account",
                        side="seek" if asker else "refer"), 400 if err else 200)
+
+    # ---------- first-time set-up, one question a screen ----------
+    def onb_steps(self, u, side):
+        """The questions a new person answers, in order. Confirming LinkedIn is asked only when it's on and not done yet."""
+        if side == "referrer":
+            return ["name", "company", "title", "work", "roles", "who"]
+        # Kept once they've reached it, so confirming on that step doesn't make it disappear under them.
+        li = linkedin_signin() and (not tick(u["name"], u["li_name"]) or (u["onb_step"] or 0) >= 6)
+        return ["resume", "name", "role", "where", "start", "pay"] + (["linkedin"] if li else [])
+
+    def onboard(self, err="", f=None):
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        qy = self.query()
+        side = qy.get("as") if qy.get("as") in ("candidate", "referrer") else ""
+        if u["profile_done"]:
+            return self.redirect("/account")
+        if not side:
+            return self.redirect("/profile")
+        steps = self.onb_steps(u, side)
+        try:
+            n = int((f or {}).get("step") or qy.get("step") or 0)
+        except ValueError:
+            n = 0
+        n = min(max(n or (u["onb_step"] or 0) + 1, 1), len(steps))
+        key, f = steps[n - 1], f or {}
+        v = lambda k: f.get(k, u[k] or "")
+        nxt = safe_next(f.get("next") or qy.get("next", "") or u["signup_next"] or "")
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+        optional = key in ("work", "who", "pay", "linkedin")
+        cta, extra, files_form = "Continue", "", key == "resume"
+        how = qy.get("photo")
+        msg = ("Email confirmed." if qy.get("confirmed") else
+               "Confirmed. Your photo now has a tick." if how in ("verified", "saved") else "")
+        if not err and how == "other-name":
+            err = ""
+            extra_err = self.mismatch_help(u, f"/start?as={side}&step={n}&photo=other-name")
+        else:
+            extra_err = ""
+            err = err or {"taken": "That LinkedIn account already confirms someone else on RefSort.",
+                          "cancelled": "LinkedIn was cancelled, so nothing changed.",
+                          "failed": "Couldn't reach LinkedIn. Try again."}.get(how, "")
+        if key == "resume":
+            have = u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists()
+            h1, sub = "Start with your resume", "We read your current role from it and suggest the roles to ask for. You can change everything after."
+            body = (f'<label class="drop">{"<b>Yours now: " + e(u["resume_name"] or "resume.pdf") + "</b><span>Choose a file to replace it</span>" if have else "<b>Choose your resume</b><span>PDF, up to 5 MB</span>"}'
+                    f'<input type="file" name="resume" accept="application/pdf,.pdf"{"" if have else " required"}></label>'
+                    '<p class="note">Only the referrers you ask see it. It\'s checked automatically against the role'
+                    + (", by AI (Claude)" if fitcheck._claude_available() else "")
+                    + '; it\'s never used to train AI models, and you can delete it any time. <a href="/privacy" target="_blank">How we handle your resume</a></p>')
+        elif key == "name":
+            h1 = "Is this you?" if side == "candidate" else "Let's make your referral page"
+            sub = ("Fix anything that's wrong." if side == "candidate" else
+                   "One link for everyone who asks you for a referral. First, is this you?")
+            body = (field("Your name", "name", v("name"), req=True, attrs="autocomplete=name")
+                    + field("LinkedIn profile link", "linkedin_url", v("linkedin_url"), "url", req=True,
+                            hint=("So the people you ask can see who you are. " if side == "candidate" else "Your page address comes from it. ")
+                            + "e.g. https://www.linkedin.com/in/your-name"))
+        elif key == "role":
+            h1 = "What role do you want next?"
+            sub = (f'Based on your resume: <b>{e(u["title"])}</b>.' if u["title"] else "Pick the closest one, or type it.")
+            body = role_select(v("seeking"), f.get("seeking_other", ""), u["title"] or "")
+        elif key == "where":
+            h1, sub = "Where do you want to work?", "Roles near you, or open to you, show first on a referrer's page."
+            modes = work_modes(f.get("work_mode") if f else u["work_mode"])
+            moves = f.get("relocate", u["relocate"] or "")
+            body = (f'<div class="picks" role="group" aria-labelledby="how-label"><span id="how-label">How</span><div>' + "".join(
+                        f'<label><input type="checkbox" name="work_mode" value="{k}"{" checked" if k in modes else ""}><span>{l}</span></label>'
+                        for k, l in WORK_MODES.items()) + '</div><small>Pick all that suit you.</small></div>'
+                    f'<div id="seek_city">{field("City", "seek_location", v("seek_location"), attrs="list=india-cities autocomplete=off", hint="Pick a city, or type any other.")}'
+                    f'<datalist id="india-cities">{"".join(f"<option value=\"{c}\">" for c in INDIA_CITIES)}</datalist>'
+                    '<div class="picks big" role="group" aria-labelledby="move-label"><span id="move-label">Open to moving for the right role?</span><div>'
+                    + "".join(f'<label><input type="radio" name="relocate" value="{k}"{" checked" if moves == k else ""}><span><b>{a}</b><small>{b}</small></span></label>'
+                              for k, a, b in (("no", "No", "Only roles in or near my city"), ("yes", "Yes", "I'd move for the right role")))
+                    + '</div></div></div>')
+        elif key == "start":
+            h1, sub = "How soon could you start?", "Referrers ask this first."
+            body = (field("Years of experience", "years_exp", v("years_exp"), attrs="inputmode=decimal maxlength=20")
+                    + '<div class="picks" role="group" aria-labelledby="np-label"><span id="np-label">Notice period</span><div>'
+                    + "".join(f'<label><input type="radio" name="notice_period" value="{x}"{" checked" if v("notice_period") == x else ""}><span>{x}</span></label>'
+                              for x in ("Immediately", "15 days", "30 days", "60 days", "90 days")) + '</div></div>')
+        elif key == "pay":
+            h1, sub = "What pay are you looking for?", "We fill it in on every request, and you can change it for one. Only the referrers you ask see it."
+            body = field("Expected pay", "expected_pay", v("expected_pay"), attrs="maxlength=60 placeholder=\"e.g. 30 LPA, or $140k a year\"",
+                         hint="Optional. Leave it blank if you'd rather say it in the conversation.")
+        elif key == "linkedin" and tick(u["name"], u["li_name"]):
+            h1, sub, body = "LinkedIn confirmed", "Your name matches, and your photo has a tick.", ""
+        elif key == "linkedin":
+            h1, sub = "Confirm your LinkedIn", LI_GATE.replace(" and you can do it now or later", "")
+            body = (f'<p class="center"><button class="btn google" form="li-photo" name="verify" value="1">{LINKEDIN_LOGO}Confirm with LinkedIn</button></p>'
+                    f'<p class="note">LinkedIn tells us your name, and we check it matches <b>{e(u["name"])}</b>. Nothing is posted, and we don\'t see your '
+                    'connections or messages. You can also do this later, before your first request.</p>')
+            extra = f'<form method="post" action="/profile/photo/linkedin" id="li-photo">{csrf}<input type="hidden" name="as" value="candidate"></form>'
+        elif key == "company":
+            personal = store.personal_email(u["email"])
+            known = store.domain_companies(u["work_email"] or ("" if personal else u["email"]))
+            h1, sub = "Where do you work?", "Candidates ask you for roles here."
+            body = (field("Company", "company", v("company") or (known[0] if len(known) == 1 else ""), req=True,
+                          attrs='list="known-companies" autocomplete=organization' if known else "autocomplete=organization",
+                          hint=("People with your email's domain are at: " + ", ".join(known[:5]) + ".") if len(known) > 1 else "")
+                    + ('<datalist id="known-companies">' + "".join(f'<option value="{e(c)}">' for c in known) + '</datalist>' if known else ""))
+        elif key == "title":
+            h1, sub = "What's your job title?", "Shown on your page, so candidates know who they're asking."
+            body = field("Job title", "title", v("title"), req=True, attrs="autocomplete=organization-title", hint="e.g. Senior Software Engineer")
+        elif key == "work":
+            personal = store.personal_email(u["email"])
+            h1 = f'Confirm your work email'
+            sub = f'It\'s how candidates know you really work at {e(u["company"] or "your company")}. Your page shows only the domain, like @acme.com.'
+            body = (field("Work email", "work_email", f.get("work_email", u["work_email"] or ("" if personal else u["email"])), "email",
+                          attrs="autocomplete=email", hint="We email a link to confirm it.")
+                    + '<p class="note warn">Until you confirm one, candidates see <b>"Not yet verified"</b> on your page, and it stays out of search. '
+                    'Gmail, Outlook and other personal addresses can\'t confirm where you work.</p>')
+            cta = "Send me the link"
+        elif key == "roles":
+            h1 = f'Find {e(u["company"] or "your company")}\'s open roles'
+            sub = "Every request is checked against a real role, so you see who fits first."
+            body = (f'<input type="hidden" name="company" value="{e(u["company"] or "")}">'
+                    + field("Careers page", "careers_url", v("careers_url"), "url", attrs='id="careers_url"',
+                            hint="Your company's public jobs page. We look it up from your company name; check it's right.")
+                    + '<p class="note">We load the roles when you finish. No careers page? Leave it empty: people can still ask with a job link.</p>')
+        else:  # who
+            h1, sub = "Who can you refer?", "A line on your page helps the right people ask. Optional."
+            body = (field("Who you can refer", "refer_for", v("refer_for"), "textarea", attrs="rows=3",
+                          hint="e.g. Backend, data and platform roles in India and remote.")
+                    + f'<label class="check"><input type="checkbox" name="questions_on" value="1"{" checked" if f.get("questions_on") else ""}>'
+                    ' Let candidates message me with questions</label><small>Off by default. One message each until you reply. You can turn it on any time.</small>')
+            cta = "Make my page"
+        if key == ("linkedin" if "linkedin" in steps else "pay") and side == "candidate":
+            cta = "Finish"
+        pct = int(100 * (n - 1) / len(steps))
+        back = f'<a class="back" href="/start?as={side}&step={n - 1}">← Back</a>' if n > 1 else "<span></span>"
+        skip = f'<button class="link" name="skip" value="1" formnovalidate>Skip for now</button>' if optional else ""
+        scripts = ('<script src="/assets/profile.js?v=4" defer></script>' if key in ("role", "where") else
+                   '<script src="/assets/careers.js?v=2" defer></script>' if key == "roles" else "")
+        note = flash(msg, err) + (f'<div class="flash error">{extra_err}</div>' if extra_err else "")
+        html = (f'<section class="onb"><div class="onb-bar" role="progressbar" aria-label="Set-up" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct}">'
+                f'<i style="width:{max(pct, 4)}%"></i></div><p class="onb-step">Step {n} of {len(steps)}</p>'
+                f'<h1>{h1}</h1><p class="onb-sub">{sub}</p>{note}{extra}'
+                f'<form method="post" action="/start" class="grid"{" enctype=multipart/form-data" if files_form else ""}>{csrf}'
+                f'<input type="hidden" name="as" value="{side}"><input type="hidden" name="step" value="{n}"><input type="hidden" name="next" value="{e(nxt)}">'
+                f'{body}<div class="onb-foot">{back}<div>{skip}<button class="btn">{cta}</button></div></div></form></section>'
+                + f'<p class="small muted onb-all">Rather see every question at once? <a href="/profile?as={side}&all=1">Fill it in on one page</a>.</p>'
+                + self.delete_box(u, quiet=True) + scripts)
+        self.send(page("Set up", html, u, here="/account"), 400 if err else 200)
+
+    def onboard_submit(self, f, files=None):
+        u = self.need_user(f, profile=False)
+        if not u:
+            return
+        if u["profile_done"]:
+            return self.redirect("/account")
+        side = f.get("as") if f.get("as") in ("candidate", "referrer") else ""
+        if not side:
+            return self.redirect("/profile")
+        steps = self.onb_steps(u, side)
+        try:
+            n = min(max(int(f.get("step") or 1), 1), len(steps))
+        except ValueError:
+            n = 1
+        key, skip = steps[n - 1], bool(f.get("skip"))
+        self.path = f"/start?as={side}&step={n}"  # an error re-shows this step
+        bad = lambda msg: self.onboard(err=msg, f=f)
+        set_ = lambda sql, args: store.run(f"UPDATE users SET {sql} WHERE id = ?", (*args, u["id"]))
+        if key == "resume":
+            cv = (files or {}).get("resume")
+            have = u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists()
+            if not cv and not have:
+                return bad("Add your resume as a PDF.")
+            if cv:
+                if not cv[1].startswith(b"%PDF"):
+                    return bad("Your resume must be a PDF.")
+                if len(cv[1]) > MAX_UPLOAD:
+                    return bad("The resume is larger than 5 MB.")
+                stored = f"p-{secrets.token_hex(12)}.pdf"
+                (store.data_dir() / "resumes" / stored).write_bytes(cv[1])
+                if have:
+                    (store.data_dir() / "resumes" / u["resume_file"]).unlink(missing_ok=True)
+                title = titles.from_resume(fitcheck.pdf_text(cv[1]))
+                set_("resume_file = ?, resume_name = ?, title = ?", (stored, Path(cv[0]).name[:200], title or u["title"] or ""))
+        elif key == "name":
+            li = norm_linkedin(f.get("linkedin_url"))
+            f["linkedin_url"] = li
+            if not (f.get("name") or "").strip():
+                return bad("Your name is required.")
+            if not LINKEDIN_RE.match(li):
+                return bad("Add your LinkedIn profile link, like https://www.linkedin.com/in/your-name.")
+            set_("name = ?, linkedin_url = ?", (f["name"].strip()[:120], li))
+        elif key == "role":
+            want = f.get("seeking", "")
+            if want.lower() == "other":
+                want = titles.known_role(f.get("seeking_other", "")) or (f.get("seeking_other") or "")[:100]
+            if not want.strip():
+                return bad("Pick the role you want next, or type it.")
+            set_("seeking = ?", (want.strip()[:300],))
+        elif key == "where":
+            modes = work_modes(f.get("work_mode"))
+            if not modes:
+                return bad("Pick at least one way you want to work.")
+            city = (f.get("seek_location") or "").strip()[:120] if goes_in(modes) else ""
+            if goes_in(modes) and not city:
+                return bad("Add the city you want to work in.")
+            set_("work_mode = ?, seek_location = ?, relocate = ?", (",".join(modes), city, f.get("relocate") if f.get("relocate") in ("yes", "no") else ""))
+        elif key == "start":
+            if not f.get("notice_period"):
+                return bad("Pick your notice period.")
+            set_("years_exp = ?, notice_period = ?", ((f.get("years_exp") or "")[:20], f["notice_period"][:60]))
+        elif key == "pay" and not skip:
+            set_("expected_pay = ?", ((f.get("expected_pay") or "").strip()[:60],))
+        elif key == "company":
+            if not (f.get("company") or "").strip():
+                return bad("Add your company so people know where you can refer them.")
+            set_("company = ?", (f["company"].strip()[:120],))
+        elif key == "title":
+            if not (f.get("title") or "").strip():
+                return bad("Add your job title.")
+            set_("title = ?", (f["title"].strip()[:120],))
+        elif key == "work" and not skip:
+            we = (f.get("work_email") or "").strip().lower()
+            if we:
+                if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", we):
+                    return bad("That work email doesn't look right.")
+                if store.personal_email(we) and not is_admin(u):
+                    return bad("That's a personal address, so it can't show where you work. Use your work email, like you@yourcompany.com, or skip this for now.")
+                if we != (u["work_email"] or "").lower():
+                    same = we == u["email"].lower() and u["email_verified"]
+                    set_("work_email = ?, work_verified = ?", (we, 1 if same else 0))
+                    if not same:
+                        self.send_work_verify(self.reload_user())
+        elif key == "roles":
+            url = (f.get("careers_url") or "").strip()
+            if url and not safe_url(url):
+                return bad("The careers page link must start with https://.")
+            set_("careers_url = ?", (url[:500],))
+        elif key == "who" and not skip:
+            set_("refer_for = ?, questions_on = ?", ((f.get("refer_for") or "")[:1000], 1 if f.get("questions_on") else 0))
+        elif key == "who":
+            set_("questions_on = 0", ())
+        set_("onb_step = MAX(onb_step, ?)", (n,))
+        if n < len(steps):
+            return self.redirect(f"/start?as={side}&step={n + 1}")
+        return self.onboard_finish(self.reload_user(), side, safe_next(f.get("next", "")))
+
+    def onboard_finish(self, u, side, nxt):
+        """The last answer is in: the profile is done, and a referrer's page goes up (with its roles, if a careers page was given)."""
+        if side == "candidate":
+            store.run("UPDATE users SET profile_done = 1, side = 'seek' WHERE id = ?", (u["id"],))
+            if nxt and not nxt.startswith(("/dashboard", "/referrals")):
+                return self.redirect(nxt)
+            return self.redirect("/referrals?tab=sent&ready=1")
+        handle = u["handle"] or make_handle(u["linkedin_url"], u["name"], u["id"])
+        store.run("UPDATE users SET gives_referrals = 1, handle = ?, profile_done = 1, side = 'refer' WHERE id = ?", (handle, u["id"]))
+        self.check_company(u["id"])
+        u = self.reload_user()
+        self.new_page = True  # Requests opens with the share pop-up, this once
+        if u["careers_url"]:
+            return self.roles_refresh({"csrf": u["csrf"]}, welcome=True)
+        return self.redirect("/referrals?new=1")
 
     def profile_submit(self, f, files=None):
         files = files or {}

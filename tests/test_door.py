@@ -8,7 +8,7 @@ ok('property="og:' in b or "name=\"description\"" in b,"link previews still work
 s,_,h=req("/signup",data=dict(email="n@gmail.com",password="password123",next="/@ref-acme")); sid=re.search("sid=([^;]+)",h["Set-Cookie"]).group(1)
 ok("Finish your profile" in req("/@ref-acme",sid=sid)[1],"signed up, no profile yet: finish it")
 store.run("UPDATE users SET email_verified=1 WHERE email='n@gmail.com'")
-b=req("/profile?next=/@ref-acme",sid=sid)[1]; ok("Create your profile" in b,"goes straight to the job seeker form")
+s,_,h=req("/profile?next=/@ref-acme",sid=sid); ok(s==303 and h["Location"].startswith("/start?as=candidate"),"goes straight to the job seeker set-up")
 (store.data_dir()/"resumes"/"p.pdf").write_bytes(b"%PDF"); store.run("UPDATE users SET resume_file='p.pdf' WHERE email='n@gmail.com'")
 s,_,h=req("/profile",sid=sid,data={"csrf":store.session(sid)["csrf"],"name":"N","linkedin_url":"https://www.linkedin.com/in/nn","seeking":"Growth Manager","work_mode":"hybrid","seek_location":"Bangalore","next":"/@ref-acme","as":"candidate"})
 ok(s==303 and h["Location"].replace("%40","@")=="/@ref-acme","then lands back on the page")

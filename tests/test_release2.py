@@ -18,9 +18,10 @@ nid = store.q("SELECT id FROM users WHERE email='new@x.example'", one=True)["id"
 ok("wait.js" in txt(send("/check-email", sid=ns)) and _j.loads(send("/check-email/status", sid=ns)[1])["next"] == "", "check-email waits")
 store.run("UPDATE users SET email_verified=1 WHERE id=?", (nid,))
 ok("/profile?next=/%40ref-person" in _j.loads(send("/check-email/status", sid=ns)[1])["next"].replace("%2F", "/"), "and moves on once confirmed, intent kept")
-b = txt(send("/profile", sid=ns))
-ok("What brings you to RefSort?" not in b and "Create your profile" in b and "Last step" not in b, "intent kept on a later visit: no second choice, no false step count")
-ok(b.index('name="resume"') < b.index('name="linkedin_url"') and "Upload your resume first" in b, "resume first, with why")
+r_ = send("/profile", sid=ns)
+ok(r_[0] == 303 and r_[2]["Location"].startswith("/start?as=candidate"), "intent kept on a later visit: no second choice, no false step count")
+b = txt(send(r_[2]["Location"], sid=ns))
+ok("Start with your resume" in b and "Step 1 of" in b, "resume first, with why")
 # ask form preview and the thanks page
 cid, cs, cc = user("cand@example.com", 1, 0)
 store.run("UPDATE users SET resume_file='c.pdf', resume_name='c.pdf' WHERE id=?", (cid,))

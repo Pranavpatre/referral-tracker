@@ -17,7 +17,8 @@ b = req("/signup", data=dict(email="bad", password="password123", next="/@ref-ac
 for nxt, word in (("/dashboard", "referrer"), ("/get-referred", "candidate")):
     em = word + "@x.com"; _, _, hd = req("/signup", data=dict(email=em, password="password123", next=nxt)); sid = hd["Set-Cookie"].split("sid=")[1].split(";")[0]
     store.run("UPDATE users SET email_verified=1 WHERE email=?", (em,))
-    ok(f'name="as" value="{word}"' in req("/profile?next=" + nxt, sid=sid)[1], f"{word}: own profile form")
+    loc = req("/profile?next=" + nxt, sid=sid)[2]["Location"]
+    ok(loc.startswith(f"/start?as={word}") and f'name="as" value="{word}"' in req(loc, sid=sid)[1], f"{word}: own set-up")
     h = req("/", sid=sid)[1]; ok("/profile?as=referrer" in h and "/signup" not in h, f"{word}: homepage buttons open the profile, not sign-up again")
 s, _, hd = req("/get-referred", sid=sref); ok(s == 303 and hd["Location"] == "/referrals?tab=sent", "signed in: the old address opens My requests")
 ok(req("/find?q=Acme", sid=sref)[2]["Location"] == "/referrals?tab=sent", "an old search link opens My requests: there's no search")
@@ -48,7 +49,7 @@ server.CONTACT = ""; ok(req("/contact")[0] == 404, "no address set, no contact p
 # first-time screens: no menu before the profile is done, plain next steps after it
 req("/signup", data=dict(email="new@x.com", password="password123", next="/dashboard")); store.run("UPDATE users SET email_verified=1 WHERE email='new@x.com'")
 ns = store.new_session(store.q("SELECT id FROM users WHERE email='new@x.com'", one=True)["id"]); nav = lambda p_, sid: req(p_, sid=sid)[1].split("</header>")[0]
-n = nav("/profile?next=/dashboard", ns); ok("Log out" in n and "/broadcasts" not in n and "/account" not in n, "still setting up: only Log out in the menu")
+n = nav("/start?as=referrer", ns); ok("Log out" in n and "/broadcasts" not in n and "/account" not in n, "still setting up: only Log out in the menu")
 f = dict(csrf=store.session(ns)["csrf"], name="Nia Example", linkedin_url="https://www.linkedin.com/in/nia", company="Initech", next="/dashboard"); f["as"] = "referrer"
 ok(req("/profile", sid=ns, data=f)[2]["Location"] == "/referrals?new=1", "new referrer lands on Requests")
 b = req("/referrals", sid=ns)[1]; ok(all(x in b for x in ("Three steps to your first request", "Initech's open roles", "Share your page link", "already asked you", 'name="export"')), "new referrer: three steps in order")

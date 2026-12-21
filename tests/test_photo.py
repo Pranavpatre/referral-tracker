@@ -33,7 +33,7 @@ sid=signin("l1","lin@gmail.com",OK); u=row("lin@gmail.com"); f1=u["photo_file"]
 ok(bool(f1), "LinkedIn sign-up fills the photo")
 p=store.data_dir()/"photos"/f1; im=Image.open(p); ok(im.size==(480,480) and im.format=="JPEG" and b"SECRETCAM" not in p.read_bytes() and not im.getexif(), "small square JPEG, hidden details gone")
 ok(raw("/photos/"+f1)[0]==404 and raw("/photos/"+f1,sid)[0]==200, "before the page is live only the owner sees it")
-b=get("/profile?as=referrer",f"sid={sid}")[1]; ok(f1 in b and "Remove my photo" in b and "Use my LinkedIn photo" in b, "shown on the referrer form")
+b=get("/profile?as=referrer&all=1",f"sid={sid}")[1]; ok(f1 in b and "Remove my photo" in b and "Use my LinkedIn photo" in b, "shown on the referrer form")
 csrf=store.session(sid)["csrf"]; base=dict(csrf=csrf,name="Lin Kedin",linkedin_url="https://www.linkedin.com/in/lin",company="Acme",**{"as":"referrer"})
 s,_,h=post("/profile",sid,base); ok(s==303 and row("lin@gmail.com")["photo_file"]==f1,"kept on save")
 b=get("/@lin")[1]; ok(f'src="/photos/{f1}"' in b and raw("/photos/"+f1)[0]==200 and raw("/photos/"+f1)[2]=="image/jpeg", "public page shows it")
