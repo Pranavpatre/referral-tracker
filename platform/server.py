@@ -431,8 +431,11 @@ def unverified_note(r):
     """What candidates see on a page whose owner hasn't confirmed a work email."""
     if works_there(r):
         return ""
-    co = e(r["company"] or "the company")
-    return (f'<p class="notice unverified"><b>Not yet verified.</b> RefSort hasn\'t confirmed {e(first_name(r["name"]) or "this person")} '
+    co, who = e(r["company"] or "the company"), e(first_name(r["name"]) or "this person")
+    if verified(r):  # LinkedIn confirms the name, never the employer
+        return (f'<p class="notice unverified"><b>Name confirmed with LinkedIn.</b> RefSort hasn\'t confirmed {who} works at {co} yet. '
+                'Share your resume only if you\'re comfortable.</p>')
+    return (f'<p class="notice unverified"><b>Not yet verified.</b> RefSort hasn\'t confirmed {who} '
             f'works at {co}. Share your resume only if you\'re comfortable.</p>')
 
 
