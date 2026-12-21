@@ -148,6 +148,8 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
                         ("favicon-180.png", "image/png"), ("bell.js", "text/javascript; charset=utf-8"), ("party.js", "text/javascript; charset=utf-8"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
                         ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
+                        ("barlow-700.woff2", "font/woff2"), ("barlow-800.woff2", "font/woff2"), ("plex-500.woff2", "font/woff2"), ("plex-600.woff2", "font/woff2"),
+                        ("flow-share-link.jpg", "image/jpeg"), ("flow-fit-check.jpg", "image/jpeg"), ("flow-ranked-shortlist.jpg", "image/jpeg"), ("flow-referrer-page.jpg", "image/jpeg"),
                         ("kit.js", "text/javascript; charset=utf-8"), ("careers.js", "text/javascript; charset=utf-8"), ("profile.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
                         ("heat.js", "text/javascript; charset=utf-8"), ("wait.js", "text/javascript; charset=utf-8")]
 }
@@ -1201,30 +1203,40 @@ class App(BaseHTTPRequestHandler):
 <li>Uses Go and Postgres, both must-haves for the role</li><li>Already in Bengaluru, where the team is</li></ul></div>
 <div><h4>What doesn't</h4><ul><li>No sign of leading a team, which the role prefers</li><li>Kafka isn't on the resume</li></ul></div></div>
 <p class="demo-next"><b>We couldn't tell</b> Notice period. Ask before you refer.</p></div></section>"""
-    HOW = """<section class="how" aria-labelledby="how-h"><span class="eyebrow">How it works</span><h2 id="how-h">From unread inbox to your top fits in four steps.</h2>
-<ol class="how-steps"><li><b>Share one link</b><span>Put refsort.com/@you in your LinkedIn bio or your DM replies. Safeguards are on from the start: 10 asks a week, a pause switch, and decline without a reply.</span></li>
-<li><b>Every ask is checked</b><span>People send a resume, a short note, their expected pay and the job link. RefSort checks it against the role's must-haves, seniority and location, and writes out strengths and gaps.</span></li>
-<li><b>Refer the best first</b><span>Read a ranked list instead of chat threads. Take the top fits and submit them in your company's own referral portal.</span></li>
-<li><b>Better bonus odds</b><span>People who fit the role are more likely to be hired, so more of your referrals can turn into a bonus. Bonuses are paid by your employer, under its own policy.</span></li></ol></section>"""
+    HOW = """<section class="sp-bar ink" aria-labelledby="how-h"><h2 id="how-h">From unread inbox to your top fits in four steps.</h2><span class="sp-code">How it works</span></section>
+<section class="sp-steps">
+<article><p class="sp-row"><span class="sp-code">01 · Your link</span><span class="pill mint">10 asks / wk</span></p>
+<img src="/assets/flow-share-link.jpg" alt="RefSort screen with a referral link, refsort.com/@maya-iyer, ready to copy" loading="lazy" width="1100" height="687">
+<h3>Share one link</h3><p>Put refsort.com/@you in your LinkedIn bio or your DM replies. Safeguards are on from the start: 10 asks a week, a pause switch, and decline without a reply.</p></article>
+<article><p class="sp-row"><span class="sp-code">02 · Fit check</span><span class="pill green">Strong fit</span></p>
+<img src="/assets/flow-fit-check.jpg" alt="A checked request showing what fits, what couldn't be told and the referrer's decision buttons" loading="lazy" width="1100" height="1169">
+<h3>Every ask is checked</h3><p>People send a resume, a short note, their expected pay and the job link. RefSort checks it against the role's must-haves, seniority and location, and writes out strengths and gaps.</p></article>
+<article><p class="sp-row"><span class="sp-code">03 · Shortlist</span><span class="pill ink">Best fit first</span></p>
+<img src="/assets/flow-ranked-shortlist.jpg" alt="The requests list, sorted from a strong fit of 100 down to no match" loading="lazy" width="1100" height="1036">
+<h3>Refer the best first</h3><p>Read a ranked list instead of chat threads. Take the top fits and submit them in your company's own referral portal.</p></article>
+<article><p class="sp-row"><span class="sp-code">04 · Role match</span><span class="pill amber">Bonus</span></p>
+<img src="/assets/flow-referrer-page.jpg" alt="A referrer's public page with the open roles that best fit the visitor" loading="lazy" width="1100" height="720">
+<h3>Better bonus odds</h3><p>People who fit the role are more likely to be hired, so more of your referrals can turn into a bonus. Bonuses are paid by your employer, under its own policy.</p></article></section>"""
 
-    WINS = """<section class="aud" aria-labelledby="aud-h"><h2 id="aud-h">One product. Better outcomes on both sides.</h2><div class="aud-cards">
-<div class="aud-card refer"><span class="eyebrow">For referrers</span><h3>Refer strong fits, not whoever pings loudest.</h3>
+    WINS = """<section class="sp-bar mint"><h2>One product. Better outcomes on both sides.</h2></section>
+<section class="sp-aud">
+<article class="refer"><span class="sp-code">For referrers</span><h3>Refer strong fits, not whoever pings loudest.</h3>
 <ul><li>One bio link instead of scattered LinkedIn DMs and email threads</li><li>Every ask scored, with strengths and gaps written out</li>
-<li>A weekly limit (10 by default), one-click pause and silent declines</li></ul><a class="btn" href="{REFER}">Start referring →</a></div>
-<div class="aud-card seek"><span class="eyebrow">For job seekers</span><h3>Get seen, not buried.</h3>
+<li>A weekly limit (10 by default), one-click pause and silent declines</li></ul><a class="sp-btn ink" href="{REFER}">Start referring →</a></article>
+<article class="seek"><span class="sp-code">For job seekers</span><h3>Get seen, not buried.</h3>
 <ul><li>One structured ask: resume, note, expected pay and job link</li><li>Checked against the real opening before the referrer reads it</li>
-<li>Strong fits rise to the top instead of sinking in an inbox</li></ul><a class="btn ghost" href="{SEEK}">Get referred →</a></div></div>
-<p class="aud-co"><b>For companies:</b> better hires, matched to the role's must-haves and vouched for by employees who know them.</p></section>"""
+<li>Strong fits rise to the top instead of sinking in an inbox</li></ul><a class="sp-btn paper" href="{SEEK}">Get referred →</a></article></section>
+<section class="sp-co"><p><b>For companies:</b> better hires, matched to the role's must-haves and vouched for by employees who know them.</p></section>"""
 
-    FAQ = """<section class="faq" aria-labelledby="faq-h"><span class="eyebrow">Before you sign up</span><h2 id="faq-h">Questions referrers ask first</h2>
+    FAQ = """<section class="sp-faq" aria-labelledby="faq-h"><span class="sp-code">Before you sign up</span><h2 id="faq-h">Questions referrers ask first</h2><div class="sp-qs">
 <details><summary>Is RefSort free?</summary><p>Yes. Making your referral page and sending a request through someone's link are both free.</p></details>
 <details><summary>Does using RefSort conflict with my company's referral policy?</summary><p>No money changes hands on RefSort. It only takes in and checks requests; you decide who to refer and submit them in your company's own referral portal, under its policy. RefSort isn't affiliated with any employer.</p></details>
 <details><summary>How do I control how many requests I get?</summary><p>You set a weekly limit (10 by default), and each job seeker can have 3 open requests at a time. One switch pauses your page and hides the ask form, and you can decline without writing a reply.</p></details>
 <details><summary>How does the fit check work, and what about bonuses?</summary><p>Each request is checked against the job's must-haves, seniority and location, with the strengths and gaps written out. You make the call. Referral bonuses are set and paid only by your employer, under its own eligibility and probation rules.</p></details>
-<details><summary>Who can see resumes and details?</summary><p>An ask is private: only the referrer it was sent to, and the person who sent it, can see it, its resume and their photo. More on our <a href="/privacy">privacy page</a>.</p></details></section>"""
+<details><summary>Who can see resumes and details?</summary><p>An ask is private: only the referrer it was sent to, and the person who sent it, can see it, its resume and their photo. More on our <a href="/privacy">privacy page</a>.</p></details></div></section>"""
 
-    CLOSE = """<section class="close-band"><h2>Stop digging through unread referral DMs.</h2><p>RefSort — Your referral assistant.</p>
-<a class="btn" href="{REFER}">Make my free referral page →</a></section>"""
+    CLOSE = """<section class="sp-close"><div><h2>Stop digging through unread referral DMs.</h2><span class="sp-code">RefSort — Your referral assistant.</span></div>
+<a class="sp-btn ink big" href="{REFER}">Make my free referral page →</a></section>"""
 
     def home(self):
         u = self.user()
@@ -1234,16 +1246,21 @@ class App(BaseHTTPRequestHandler):
             return self.redirect("/referrals?tab=requests" if side_of(u) == "refer" else "/referrals?tab=sent")
         refer, seek = (("/profile?as=referrer", "/profile?as=candidate&amp;next=/get-referred") if u else
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
-        body = f"""<div class="landing"><div class="home-fold hero2"><section class="choose-hero"><span class="eyebrow">RefSort — Your referral assistant.</span>
-<h1><span class="h-line">Turn messy referral DMs</span> <span class="h-line">into a role-sorted shortlist.</span></h1>
-<p class="hero-sub">One link for your bio. Every ask checked against real open roles — so you refer strong fits in minutes and stop leaving bonuses on the table.</p>
-<p class="cta"><a class="btn big" href="{refer}">Make my free referral page →</a></p>
-<p class="alt">Looking for a referral? <a href="{seek}">Get referred →</a></p>
-<p class="micro">Free for referrers · You still submit in your own company portal</p></section>
-<aside class="inbox" aria-label="Example of a sorted list, with made-up roles"><p class="inbox-h">6 asks sorted <small>Example</small></p>
-<div class="ask-row strong"><b>Senior Product Manager</b><span class="verdict strong">Strong fit</span><small>Must-haves met · Seniority match · Location match</small></div>
-<div class="ask-row partial"><b>Growth Lead</b><span class="verdict possible">Partial fit</span><small>Strong channel depth · Missing B2B requirement</small></div>
-<div class="ask-row weak"><b>Backend Engineer</b><span class="verdict weak">Weak fit</span><small>Stack mismatch · Junior vs. staff scope</small></div></aside></div>
+        body = f"""<div class="landing sp"><section class="sp-hero">
+<div class="sp-copy"><div><span class="sp-code">RefSort — Your referral assistant.</span>
+<h1>Turn messy referral DMs into a role-sorted shortlist.</h1>
+<p class="sp-sub">One link for your bio. Every ask checked against real open roles — so you refer strong fits in minutes and stop leaving bonuses on the table.</p></div>
+<div><p class="sp-ctas"><a class="sp-btn ink big" href="{refer}">Make my free referral page →</a><a class="sp-btn paper big" href="{seek}">Get referred →</a></p>
+<p class="sp-code micro">Free for referrers · You still submit in your own company portal</p></div></div>
+<aside class="sp-demo" aria-label="Example of a sorted list, with made-up roles"><div class="sp-row">
+<div class="stub"><b>98% fit</b><span>Seen first<br>Role matched</span></div><span class="pill paper">Example</span></div>
+<div class="sp-win"><input type="radio" name="sp-view" id="sp-v1" checked><input type="radio" name="sp-view" id="sp-v2">
+<div class="sp-chrome"><span class="sp-code"><i></i>6 asks sorted</span><span class="sp-tabs"><label for="sp-v1">Shortlist</label><label for="sp-v2">DMs</label></span></div>
+<div class="sp-list"><div class="ask"><b>Senior Product Manager</b><span class="pill green">Strong fit</span><small>Must-haves met · Seniority match · Location match</small></div>
+<div class="ask"><b>Growth Lead</b><span class="pill amber">Partial fit</span><small>Strong channel depth · Missing B2B requirement</small></div>
+<div class="ask"><b>Backend Engineer</b><span class="pill grey">Weak fit</span><small>Stack mismatch · Junior vs. staff scope</small></div></div>
+<div class="sp-dms"><p class="sp-row"><span class="sp-code err">Page 4 · unread inbox</span><span class="sp-code">47 DMs</span></p>
+<p>Strong fits buried under scattered LinkedIn DMs with no role link or resume.</p></div></div></aside></section>
 {self.HOW}{self.WINS.replace("{REFER}", refer).replace("{SEEK}", seek)}{self.FAQ}{self.CLOSE.replace("{REFER}", refer)}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
