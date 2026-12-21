@@ -216,6 +216,8 @@ def db():
                                  ("requests", "job_desc", "TEXT DEFAULT ''"), ("requests", "job_title", "TEXT DEFAULT ''"), ("requests", "role_said", "TEXT DEFAULT ''"), ("requests", "role_options", "TEXT DEFAULT ''"),
                                  # The LinkedIn account that confirmed someone's name, and the name it gave: the tick on their photo.
                                  ("users", "li_proof", "TEXT DEFAULT ''"), ("users", "li_name", "TEXT DEFAULT ''"),
+                                 # A LinkedIn name that didn't match, kept so the person can ask for a manual check (and when they did).
+                                 ("users", "li_seen_sub", "TEXT DEFAULT ''"), ("users", "li_seen_name", "TEXT DEFAULT ''"), ("users", "li_check_at", "REAL DEFAULT 0"),
                                  # Where someone was headed when they signed up, kept across the email confirmation.
                                  ("users", "signup_next", "TEXT DEFAULT ''"),
                                  # Candidate profile: a resume kept for every ask, a portfolio, a short brief, the role wanted.
