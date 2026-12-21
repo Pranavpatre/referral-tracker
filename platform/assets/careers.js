@@ -16,8 +16,10 @@
     asked = name;
     hint.textContent = "Looking up " + name + "'s careers page…";
     var q = "company=" + encodeURIComponent(name) + (email && email.value ? "&email=" + encodeURIComponent(email.value.trim()) : "");
-    fetch("/profile/careers/suggest?" + q, { credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
+    var stop = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (stop) stop.abort(); }, 20000);  // never leave "Looking up…" hanging
+    fetch("/profile/careers/suggest?" + q, { credentials: "same-origin", signal: stop ? stop.signal : undefined })
+      .then(function (r) { clearTimeout(timer); return r.json(); })
       .then(function (d) {
         if (company.value.trim() !== name) return; // they changed the company meanwhile
         if (d.url && (!box.value.trim() || box.value.trim() === suggested)) {
@@ -26,7 +28,15 @@
         }
         hint.textContent = d.note || original;
       })
-      .catch(function () { hint.textContent = original; asked = ""; });
+      .catch(function () {
+        clearTimeout(timer);
+        asked = "";
+        hint.textContent = "Couldn't look it up. Paste your careers page link, or ";
+        var again = document.createElement("button");
+        again.type = "button"; again.className = "link"; again.textContent = "try again";
+        again.onclick = lookup;
+        hint.appendChild(again);
+      });
   }
 
   company.addEventListener("change", lookup);
