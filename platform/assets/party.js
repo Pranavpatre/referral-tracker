@@ -4,7 +4,7 @@
   if (!box || !box.showModal) return;
   box.showModal();
   // Reloading, or coming back to this page, doesn't celebrate again.
-  if (/[?&]new=1/.test(location.search)) history.replaceState(null, "", location.pathname);
+  if (/[?&](new|ready)=1/.test(location.search)) history.replaceState(null, "", location.pathname + location.search.replace(/[?&](new|ready)=1/, "").replace(/^&/, "?"));
   box.addEventListener("click", function (ev) { if (ev.target === box) box.close(); });
 
   // Both buttons copy their text, as edited here, and open LinkedIn: the profile to paste it into, or a new post with it filled in.
