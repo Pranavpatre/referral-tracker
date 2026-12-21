@@ -30,7 +30,7 @@ for em, nxt in (("candidate@x.com", "/get-referred"), ("plain@x.com", "")):
     to = req("/profile", sid=sid, data={"csrf": store.session(sid)["csrf"], "name": "Cara Example", "linkedin_url": "https://www.linkedin.com/in/cara", "seeking": "Engineer", "next": nxt, "as": "candidate"})[2]["Location"]
     if to == "/get-referred": to = req(to, sid=sid)[2]["Location"]
     ok(to == "/referrals?tab=sent", f"after the profile they land on My requests ({em}: {to})")
-h = req("/referrals?tab=sent", sid=sid)[1]; ok("ask on a referrer" in h and "no list of referrers to browse" in h and "Ravi Kumar" not in h and "/find" not in h, "new job seeker: told how asking works, nobody listed")
+h = req("/referrals?tab=sent", sid=sid)[1]; ok("Paste a referrer" in h and "no list of referrers to browse" in h and "Ravi Kumar" not in h and "/find" not in h, "new job seeker: told how asking works, nobody listed")
 # contact
 import server; server.CONTACT = "hello@example.test"
 sent = []; mailer.send_now = lambda *a, **k: sent.append((a, k)) or True

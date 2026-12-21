@@ -669,3 +669,15 @@ html[data-theme=dark]{color-scheme:dark;--paper:#161411;--surface:#211E1A;--carb
 .party-card small{color:var(--muted);font-size:13px}.party-card form{margin:0}.party-card .link{min-height:44px;padding:0 16px}
 @keyframes party-in{from{opacity:0;transform:translateY(16px) scale(.96)}}
 @media (prefers-reduced-motion:reduce){.party-card{animation:none}}
+/* Release 2: reasons, previews, samples */
+.roles .why{display:block;color:var(--brand-dark);font-size:13px;margin-top:2px}
+details.preview{background:var(--mint,#E2EFE9);border-radius:var(--r-md);padding:10px 14px;margin:8px 0 14px}
+details.preview summary{cursor:pointer;font-weight:600}
+details.preview ul{margin:8px 0 4px 18px}
+.go-link{display:flex;gap:8px;margin:12px auto;max-width:420px}
+.go-link input{flex:1}
+.samples{margin-top:26px}
+details.sample summary{display:flex;gap:10px;align-items:center;cursor:pointer;flex-wrap:wrap}
+details.sample .score{margin-left:auto;font-weight:700}
+details.sample .actions{display:flex;gap:8px;margin-top:10px}
+.how-fit{margin:-6px 0 12px}
