@@ -1118,7 +1118,8 @@ class App(BaseHTTPRequestHandler):
     # ---------- public pages ----------
     EXAMPLE = """<section class="demo" aria-labelledby="demo-h"><div class="demo-text"><span class="eyebrow">What you see</span>
 <h2 id="demo-h">Every request, checked and explained.</h2>
-<p>Not just a score. You see what fits, what doesn't and what to ask next, so deciding takes a minute. It's still your call who you refer.</p></div>
+<p>Not just a score. You see what fits, what doesn't and what to ask next, so deciding takes a minute.</p>
+<p class="small muted">{FIT} A score only sorts the list: it never refers or turns down anyone.</p></div>
 <div class="demo-card"><p class="demo-tag">Example with a made-up candidate</p>
 <div class="demo-head"><div><span class="verdict strong">Strong fit</span><h3>Asha N.</h3>
 <p>Asking about Senior Backend Engineer, Payments</p></div><div class="demo-score">86<small>out of 100</small></div></div>
@@ -1127,6 +1128,21 @@ class App(BaseHTTPRequestHandler):
 <li>Uses Go and Postgres, both must-haves for the role</li><li>Already in Bengaluru, where the team is</li></ul></div>
 <div><h4>What doesn't</h4><ul><li>No sign of leading a team, which the role prefers</li><li>Kafka isn't on the resume</li></ul></div></div>
 <p class="demo-next"><b>We couldn't tell</b> Notice period. Ask before you refer.</p></div></section>"""
+    HOW = """<section class="how" aria-labelledby="how-h"><span class="eyebrow">How it works for referrers</span><h2 id="how-h">From DM pile to a sorted list.</h2>
+<ol class="how-steps"><li><b>Set up your page</b><span>Six short questions: your name, company, title, work email and careers page. We load the open roles from it, and you can reload them any time.</span></li>
+<li><b>Share one link</b><span>Put it in your LinkedIn bio, or send it to whoever asks in DMs. Requests start only once you share it: nobody can browse to your page.</span></li>
+<li><b>Read a sorted list</b><span>Each request comes with the resume and a fit check: what fits, what doesn't, what's unknown. Strong fits first.</span></li>
+<li><b>Mark who you referred</b><span>Refer them in your company's own referral tool, then tap "I've referred them". RefSort tells them; it doesn't submit anything for you.</span></li></ol></section>"""
+
+    FAQ = """<section class="faq" aria-labelledby="faq-h"><span class="eyebrow">Before you sign up</span><h2 id="faq-h">Questions referrers ask first</h2>
+<details><summary>Is it free?</summary><p>Yes. There's no paid plan for referrers or job seekers today.</p></details>
+<details><summary>Who can see my page?</summary><p>Anyone with the link. Once your work email is confirmed, your page can also show up in search. Requests, resumes and your notes are private to you.</p></details>
+<details><summary>Does my employer's referral policy still apply?</summary><p>Yes. RefSort sorts the requests you get; whether you can refer someone, and for which roles, is up to your employer's policy. RefSort isn't affiliated with any employer.</p></details>
+<details><summary>How do I stop a flood of requests?</summary><p>Only people who've confirmed their name with LinkedIn can ask. You set a weekly limit (10 by default), and each job seeker can have 3 open requests at a time. You can pause your page with one switch, decline without writing a reply, or delete the page.</p></details>
+<details><summary>Why LinkedIn, and is Gmail needed?</summary><p>Job seekers confirm their name with LinkedIn sign-in; RefSort gets only their name, email and photo, never connections or messages. Referrers can optionally upload LinkedIn's own data export to bring in old requests. Gmail isn't used.</p></details>
+<details><summary>What happens when I click "I've referred them"?</summary><p>RefSort records it and tells the job seeker. You still put them forward in your company's referral tool; RefSort never submits anything there.</p></details>
+<details><summary>Can I delete my data?</summary><p>Yes, any time, from Account. Deleting removes your profile, your page, every request you sent or received and their resumes, straight away. You can also download all of it first.</p></details></section>"""
+
     WINS = """<section class="wins"><div class="win"><span class="eyebrow">For candidates</span><h3>Get seen, not buried.</h3>
 <ul><li>Ask on one page: resume, note, expected pay, job link</li><li>Checked against the real opening</li>
 <li>If you fit, you're at the top of the list</li></ul></div>
@@ -1145,21 +1161,18 @@ class App(BaseHTTPRequestHandler):
             return self.redirect("/referrals?tab=requests" if side_of(u) == "refer" else "/referrals?tab=sent")
         refer, seek = (("/profile?as=referrer", "/profile?as=candidate&amp;next=/get-referred") if u else
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
-        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">One product. Three wins.</span>
+        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">Referral matchmaker</span>
 <h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
-<p>A referral is when someone who works at a company puts your name forward for a job there. People ask for them in LinkedIn DMs,
-where most are never opened. RefSort puts every request in one list, checked against the company's real open roles and sorted by fit, so:</p>
-<ul class="three-wins"><li><b>The right candidate</b> gets the job</li><li><b>The employee who refers</b> earns their company's bonus</li>
-<li><b>The company</b> hires someone checked against the real role</li></ul><p class="which">Which side are you on?</p></section>
+<p class="hero-sub">One link for every "can you refer me?" Each request is checked against your company's open roles, with the fit explained.</p>
+<p class="which">Which side are you on?</p></section>
 <section class="choose"><a class="side refer" href="{refer}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I work at a company</span><h2>Refer</h2>
-<p>Get one link to send everyone who asks you for a referral. See who fits your company's open roles, refer the best and earn your company's bonus.</p>
-<p class="how-line">Make your page <i>→</i> share the link <i>→</i> see who fits</p>
+<p>One clean page for every referral request.<br>Sorted by fit, so the strong fits come first.</p>
 <span class="go">Start referring <span class="arr">→</span></span></a>
 <a class="side seek" href="{seek}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
-<p>Find an employee who takes referral requests and send yours with your resume. It's checked against the real job, so if you fit, they see you first.</p>
-<p class="how-line">Add your resume <i>→</i> pick a person and a role <i>→</i> ask</p>
-<span class="go">Get referred <span class="arr">→</span></span></a></section></div>
-{self.EXAMPLE}{self.WINS}</div>"""
+<p>Requests that get seen, not lost in DMs.<br>You're told the moment yours moves.</p>
+<span class="go">Get referred <span class="arr">→</span></span></a></section>
+<ul class="trust-strip"><li>Free for referrers</li><li>Your page is public to anyone with the link</li><li>Not affiliated with your employer</li><li>Pause or close your page any time</li></ul></div>
+{self.EXAMPLE.replace("{FIT}", e(FIT_HOW()))}{self.HOW}{self.WINS}{self.FAQ}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
     def refer_page(self):
@@ -1623,6 +1636,10 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
                 f'{"".join(items) or empty}</div></section>')
         if any(q["status"] == "referred" for q in rows):
             body += self.feedback_box(u, "referred", "You were referred. How did RefSort help?", "/referrals?tab=sent")
+        if self.query().get("ready") == "1" and not rows:  # just finished setting up: a moment to celebrate, once
+            body += ('<dialog class="party" id="party" aria-labelledby="party-title"><div class="party-card"><h2 id="party-title">Your profile is ready</h2>'
+                     '<p class="muted">It goes with every request you send. Next: open a referrer\'s RefSort link and pick a role.</p>'
+                     '<form method="dialog"><button class="btn">Got it</button></form></div></dialog><script src="/assets/party.js?v=3" defer></script>')
         self.send(page("My requests", body, u, here="/referrals?tab=sent"))
 
     def remind_button(self, u, q):
@@ -2671,20 +2688,63 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if key == ("linkedin" if "linkedin" in steps else "pay") and side == "candidate":
             cta = "Finish"
         pct = int(100 * (n - 1) / len(steps))
+        left = len(steps) - n
+        cheer = ("Last one. Then you're done." if left == 0 else "Almost there: one more after this." if left == 1 else
+                 "Halfway there." if n - 1 >= len(steps) / 2 and n - 2 < len(steps) / 2 else
+                 "Takes about 2 minutes." if n == 1 else f"{left + 1} quick questions to go.")
+        names = {"resume": "Resume", "name": "You", "role": "Role", "where": "Where", "start": "Start", "pay": "Pay", "linkedin": "LinkedIn",
+                 "company": "Company", "title": "Title", "work": "Work email", "roles": "Roles", "who": "Who"}
+        dots = "".join(f'<li class="{"done" if i < n else "now" if i == n else ""}"><a href="/start?as={side}&step={i}" '
+                       f'{"" if i <= (u["onb_step"] or 0) + 1 else "tabindex=-1 aria-disabled=true "}aria-label="Step {i}: {names[k]}">'
+                       f'<i>{"✓" if i < n else i}</i><span>{names[k]}</span></a></li>'
+                       for i, k in enumerate(steps, 1))
+        preview = self.onb_preview(u, side, key)
         back = f'<a class="back" href="/start?as={side}&step={n - 1}">← Back</a>' if n > 1 else "<span></span>"
         skip = f'<button class="link" name="skip" value="1" formnovalidate>Skip for now</button>' if optional else ""
         scripts = ('<script src="/assets/profile.js?v=4" defer></script>' if key in ("role", "where") else
                    '<script src="/assets/careers.js?v=2" defer></script>' if key == "roles" else "")
         note = flash(msg, err) + (f'<div class="flash error">{extra_err}</div>' if extra_err else "")
-        html = (f'<section class="onb"><div class="onb-bar" role="progressbar" aria-label="Set-up" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct}">'
-                f'<i style="width:{max(pct, 4)}%"></i></div><p class="onb-step">Step {n} of {len(steps)}</p>'
+        html = (f'<div class="onb-wrap"><section class="onb"><div class="onb-top"><div class="onb-bar" role="progressbar" aria-label="Set-up" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct}">'
+                f'<i style="--to:{max(pct, 3)}%;--from:{max(int(100 * max(n - 2, 0) / len(steps)), 3)}%"></i></div><span class="onb-pct">{pct}%</span></div>'
+                f'<ol class="onb-dots">{dots}</ol>'
+                f'<div class="onb-card"><p class="onb-step">Step {n} of {len(steps)} · <b>{cheer}</b></p>'
                 f'<h1>{h1}</h1><p class="onb-sub">{sub}</p>{note}{extra}'
                 f'<form method="post" action="/start" class="grid"{" enctype=multipart/form-data" if files_form else ""}>{csrf}'
                 f'<input type="hidden" name="as" value="{side}"><input type="hidden" name="step" value="{n}"><input type="hidden" name="next" value="{e(nxt)}">'
-                f'{body}<div class="onb-foot">{back}<div>{skip}<button class="btn">{cta}</button></div></div></form></section>'
-                + f'<p class="small muted onb-all">Rather see every question at once? <a href="/profile?as={side}&all=1">Fill it in on one page</a>.</p>'
-                + self.delete_box(u, quiet=True) + scripts)
+                f'{body}<div class="onb-foot">{back}<div>{skip}<button class="btn onb-go">{cta} <span aria-hidden="true">→</span></button></div></div></form></div></section>'
+                f'{preview}</div>'
+                + scripts)
         self.send(page("Set up", html, u, here="/account"), 400 if err else 200)
+
+    def onb_preview(self, u, side, key):
+        """What they're making, filling in as they answer: a page for a referrer, the profile a referrer will see for a job seeker."""
+        gap = lambda w: f'<i class="gap" style="width:{w}"></i>'
+        hit = lambda keys, inner: f'<div class="pv-row{" hot" if key in keys else ""}">{inner}</div>'
+        name = e(u["name"]) if u["name"] else gap("60%")
+        if side == "referrer":
+            at = " at ".join(e(x) for x in (u["title"], u["company"]) if x)
+            rows = (hit(("name",), f'<b class="pv-name">{name}</b>')
+                    + hit(("title", "company"), f'<span>{at or gap("75%")}</span>')
+                    + hit(("work",), '<span class="pv-badge ok">✓ Works at ' + e(u["company"]) + '</span>' if u["work_verified"] else
+                          '<span class="pv-badge">Not yet verified</span>')
+                    + hit(("who",), f'<span class="pv-small">{e(u["refer_for"]) if u["refer_for"] else gap("90%") + gap("55%")}</span>')
+                    + hit(("roles",), f'<span class="pv-small">{"Open roles load from your careers page" if u["careers_url"] else gap("70%")}</span>')
+                    + '<span class="pv-btn">Ask ' + (e(first_name(u["name"])) if u["name"] else "me") + ' for a referral</span>')
+            title, foot = "Your referral page", f'refsort.com/@{e(make_handle(u["linkedin_url"], u["name"] or "you", u["id"])) if u["linkedin_url"] else "you"}'
+        else:
+            where = seek_where(u)
+            chips = "".join(f'<span class="chip">{e(x)}</span>' for x in (where, u["notice_period"] and "Notice: " + u["notice_period"],
+                                                                           u["expected_pay"]) if x)
+            rows = (hit(("name",), f'<b class="pv-name">{name}</b>')
+                    + hit(("role",), f'<span>{("Looking for: <b>" + e(u["seeking"]) + "</b>") if u["seeking"] else gap("80%")}</span>')
+                    + hit(("resume",), f'<span class="pv-small">{("Now: " + e(u["title"])) if u["title"] else gap("50%")}</span>')
+                    + hit(("where", "start", "pay"), f'<span class="pv-chips">{chips or gap("40%") + gap("30%")}</span>')
+                    + hit(("resume",), f'<span class="pv-file">{"📄 " + e(u["resume_name"]) if u["resume_file"] else gap("45%")}</span>')
+                    + hit(("linkedin",), '<span class="pv-badge ok">✓ Name confirmed with LinkedIn</span>' if tick(u["name"], u["li_name"]) else
+                          '<span class="pv-badge">LinkedIn not confirmed yet</span>'))
+            title, foot = "What a referrer will see", "Only the people you ask see this."
+        return (f'<aside class="onb-preview" aria-label="{title}"><span class="eyebrow">{title}</span><div class="pv-card">'
+                f'{avatar(u["name"] or "?", u["photo_file"], u["li_name"])}{rows}</div><p class="pv-foot">{foot}</p></aside>')
 
     def onboard_submit(self, f, files=None):
         u = self.need_user(f, profile=False)
@@ -3180,7 +3240,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 '<section><h3>Or write a post</h3><small>Edit it so it sounds like you.</small>'
                 f'<textarea id="share-post" rows="5" aria-label="Post">{e(text)}</textarea>'
                 f'<a class="btn ghost" id="party-post" data-share="share-post" href="{e(post)}" target="_blank" rel="noopener">Post on LinkedIn</a></section>'
-                '<form method="dialog"><button class="link">Not now</button></form></div></dialog><script src="/assets/party.js?v=2" defer></script>')
+                '<form method="dialog"><button class="link">Not now</button></form></div></dialog><script src="/assets/party.js?v=3" defer></script>')
 
     def setup_steps(self, u):
         """What a new referrer does, in order, until the first request arrives."""
