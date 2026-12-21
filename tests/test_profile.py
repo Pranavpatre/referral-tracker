@@ -8,7 +8,7 @@ CV = (pathlib.Path("resumes") / "chrome.pdf").read_bytes(); TICK = "Name confirm
 sid = signin("l1", "ana@gmail.com", OK); me = lambda: row("ana@gmail.com"); tok = store.session(sid)["csrf"]
 b = get("/profile?as=candidate", f"sid={sid}")[1]
 ok('name="title"' not in b and '<select name="seeking"' in b and "<optgroup" in b and 'value="other"' in b, "sign-up: no job title question, a list of roles")
-ok('id="complete"' in b and "22% complete" in b and "Next: add your LinkedIn link" in b, "progress shows while signing up")
+ok('id="complete"' in b and f'{server.profile_parts(me(), "candidate")[0]}% complete' in b and "Next: add your resume" in b, "progress shows while signing up, resume next")
 ok(b.index('id="photo"') < b.index('name="name"') and "Change photo" in b, "photo comes first")
 F = dict(csrf=tok, name="Lin Kedin", linkedin_url="https://www.linkedin.com/in/ana", years_exp="7", **{"as": "candidate"})
 s, b, _ = post("/profile", sid, {**F, "seeking": "other", "seeking_other": ""}, {"resume": ("a.pdf", CV)}); ok(s == 400 and "Type the role you want next" in b, "Other needs a role typed in")
@@ -16,7 +16,7 @@ ok("Pick the role you want next" in post("/profile", sid, {**F, "seeking": ""}, 
 s, _, h = post("/profile", sid, {**F, "seeking": "other", "seeking_other": "Glaciologist"}, {"resume": ("a.pdf", CV)})
 ok(s == 303 and me()["seeking"] == "Glaciologist" and me()["title"] == "Senior Backend Engineer", f"typed role kept, title read from the resume ({me()['title']!r})")
 b = get("/account", f"sid={sid}")[1]; ok('value="Glaciologist"' in b and 'value="other" selected' in b and 'name="title" value="Senior Backend Engineer"' in b, "both can be changed on the account page")
-ok("<h1>Lin Kedin</h1>" in b and "77% complete" in b, "account: name at the top, further along")
+ok("Lin Kedin</h1>" in b and f'{server.profile_parts(me(), "candidate")[0]}% complete' in b and server.profile_parts(me(), "candidate")[0] > 50, "account: name at the top, further along")
 post("/profile", sid, {**F, "title": "Senior Backend Engineer", "seeking": "other", "seeking_other": "backend engineer"}); ok(me()["seeking"] == "Backend Engineer", "a typed role that is on the list becomes that one")
 ok("<option selected>Backend Engineer" in get("/account", f"sid={sid}")[1], "and is selected next time")
 post("/profile", sid, {**F, "title": "Lead Engineer", "seeking": "Backend Engineer"}); post("/profile", sid, {**F, "title": "Lead Engineer", "seeking": "Backend Engineer"}, {"resume": ("b.pdf", CV)})

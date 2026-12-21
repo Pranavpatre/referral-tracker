@@ -13,7 +13,7 @@ b=req("/profile?next=/@ref-acme",sid=sid)[1]; ok("Create your profile" in b,"goe
 s,_,h=req("/profile",sid=sid,data={"csrf":store.session(sid)["csrf"],"name":"N","linkedin_url":"https://www.linkedin.com/in/nn","seeking":"Growth Manager","work_mode":"hybrid","seek_location":"Bangalore","next":"/@ref-acme","as":"candidate"})
 ok(s==303 and h["Location"].replace("%40","@")=="/@ref-acme","then lands back on the page")
 b=req("/@ref-acme",sid=sid)[1]; i=lambda t:b.index("<b>"+t)
-ok("Best fit for you · 2" in b and i("Marketing Manager")<i("Growth Lead")<b.index("Other roles · 2")<i("Software Engineer"),"fits first, theirs in their city on top, others below")
+ok("Suggested for you · 2" in b and "Matches what you want next" in b and i("Marketing Manager")<i("Growth Lead")<b.index("Other roles · 2")<i("Software Engineer"),"fits first, theirs in their city on top, others below")
 ok(b.count('class="near"')==2 and "None of these" not in b,"location marked")
 ok('<details class="other-roles">' in b,"others collapsed")
 ok('<details class="other-roles" open>' in req("/@ref-acme?q=e",sid=sid)[1],"others open when searching")

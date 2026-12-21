@@ -44,6 +44,8 @@
   if (!form) return;
   var parts = JSON.parse(box.getAttribute("data-parts")), bar = box.querySelector(".progress"), fill = bar.firstElementChild;
   var count = box.querySelector("p b"), next = box.querySelector("p span"), lit = false, saved = 0;
+  function weight(ps) { return ps.reduce(function (n, p) { return n + (p[3] || 1); }, 0); }  // what earns trust counts more
+  var total = weight(parts);
   function input(k) { return form.querySelector('[name="' + k + '"]'); }
   function done(k, had) {
     var el = input(k);
@@ -56,15 +58,16 @@
     if (k === "seeking" && el.value === "other") return !!input("seeking_other").value.trim();
     return !!el.value.trim();
   }
+  var spots = {linkedin: '[form="li-photo"]', work: '#work input', roles: '#careers_url'};  // trust steps have no input of their own
   function go(k) {
-    var el = input(k) || input("resume"), fold = el.closest("details");
+    var el = input(k) || (spots[k] && document.querySelector(spots[k])) || input("resume"), fold = el.closest("details");
     if (fold) fold.open = true;
     el.scrollIntoView({block: "center"});
     el.focus({preventScroll: true});
   }
   function sync() {
     var left = parts.filter(function (p) { return !done(p[0], p[2]); });
-    var pct = Math.floor(100 * (parts.length - left.length) / parts.length);
+    var pct = Math.floor(100 * (total - weight(left)) / total);
     fill.style.width = pct + "%";
     bar.setAttribute("aria-valuenow", pct);
     count.textContent = pct + "% complete";
@@ -109,7 +112,7 @@
       if (age < 1600) requestAnimationFrame(draw); else c.remove();
     })(t0);
   }
-  saved = Math.floor(100 * parts.filter(function (p) { return p[2]; }).length / parts.length);
+  saved = Math.floor(100 * weight(parts.filter(function (p) { return p[2]; })) / total);
   var was = sync();
   // Reached on saving (the title came from the resume). Otherwise it already went off while they typed.
   try { if (box.hasAttribute("data-party") && !sessionStorage.getItem("sparks")) celebrate(); sessionStorage.removeItem("sparks"); } catch (e) {}
