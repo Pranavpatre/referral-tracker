@@ -1163,7 +1163,7 @@ class App(BaseHTTPRequestHandler):
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
         body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">Your referral receptionist</span>
 <h1><span class="h-line">Turn messy referral DMs</span> <span class="h-line">into a role-sorted shortlist.</span></h1>
-<p class="hero-sub">One link for every "can you refer me?" Each request is checked against your company's open roles, with the fit explained.</p>
+<p class="hero-sub">Share one link. Every request is checked against your open roles, with strengths and gaps explained — so you refer the right people in minutes, not hours.</p>
 <p class="which">Which side are you on?</p></section>
 <section class="choose"><a class="side refer" href="{refer}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I work at a company</span><h2>Refer</h2>
 <p>One clean page for every referral request.<br>Sorted by fit, so the strong fits come first.</p>
@@ -1171,7 +1171,7 @@ class App(BaseHTTPRequestHandler):
 <a class="side seek" href="{seek}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
 <p>Requests that get seen, not lost in DMs.<br>You're told the moment yours moves.</p>
 <span class="go">Get referred <span class="arr">→</span></span></a></section>
-<ul class="trust-strip"><li>Free for referrers</li><li>Your page is public to anyone with the link</li><li>Not affiliated with your employer</li><li>Pause or close your page any time</li></ul></div>
+<ul class="trust-strip"><li>Free</li><li>You set the weekly limit</li><li>Pause anytime</li><li>Not affiliated with your employer</li></ul></div>
 {self.EXAMPLE.replace("{FIT}", e(FIT_HOW()))}{self.HOW}{self.WINS}{self.FAQ}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
