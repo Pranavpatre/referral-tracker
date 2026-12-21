@@ -14,6 +14,7 @@ import argparse
 import base64
 import datetime
 import hashlib
+import hmac
 import html
 import json
 import os
@@ -456,6 +457,10 @@ def job_link_ok(u, url):
     return store.base_domain(host) in own
 
 
+LI_GATE = ("Before you can ask for a referral, you'll confirm your LinkedIn. It proves you're a real person, and your name needs to match. "
+           "It takes a minute, and you can do it now or later.")
+
+
 def page_live(u):
     """A referrer page is public once the account email is confirmed. A confirmed work email, and a company that matches
     its domain, add a badge but never hold a page back."""
@@ -856,6 +861,8 @@ class App(BaseHTTPRequestHandler):
                 return self.check_email()
             if path == "/verify-work":
                 return self.verify_work()
+            if path == "/admin/li-ok":
+                return self.manual_ok()
             if path == "/admin":
                 return self.admin_page()
             if path == "/contact" and CONTACT:
@@ -940,6 +947,8 @@ class App(BaseHTTPRequestHandler):
             return
         if path == "/profile":
             return self.profile_submit(f, files)
+        if path == "/verify/manual":
+            return self.manual_check(f)
         if path == "/profile/photo/linkedin":
             u = self.need_user(f, profile=False)
             if u and f.get("verify") and HANDLE_RE.fullmatch(f.get("to", "")):  # from an ask form: come back to it
@@ -1349,9 +1358,8 @@ and you get your company's bonus.</p></div></section>"""
 
     def verify_card(self, r, handle, u):
         """Asking needs a LinkedIn-confirmed name: one step, then back to the form."""
-        first = e(first_name(r["name"]))
-        why = {"other-name": f"The name on your LinkedIn doesn't match the name on RefSort ({e(u['name'])}). "
-                             "Change it in <a href=\"/account\">Account</a> to match LinkedIn, then try again.",
+        first = e(r["name"])
+        why = {"other-name": self.mismatch_help(u, f"/@{handle}/ask?li=other-name"),
                "taken": "That LinkedIn account already confirmed another RefSort account.",
                "failed": "LinkedIn didn't answer. Try again.",
                "cancelled": "You cancelled on LinkedIn. Try again when you're ready."}.get(self.query().get("li", ""), "")
@@ -1363,8 +1371,52 @@ and you get your company's bonus.</p></div></section>"""
 <h1>Confirm your LinkedIn to ask {first}</h1>
 <p>Only people who confirm their LinkedIn can send referral requests or messages on RefSort. It keeps referrers' requests to real people.</p>
 <p class="muted">LinkedIn tells us your name, and we check it matches the name on your RefSort profile. Nothing is posted to LinkedIn, and we don't see your connections or messages.</p>
-{f'<p class="flash error">{why}</p>' if why else ""}{btn}</section>"""
+{f'<div class="flash error">{why}</div>' if why else ""}{btn}</section>"""
         self.send(page("Confirm your LinkedIn", body, u))
+
+    def mismatch_help(self, u, back):
+        """A LinkedIn name that isn't the one on RefSort: change either, or ask a person to look."""
+        csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}"><input type="hidden" name="back" value="{e(back)}">'
+        seen = f' (LinkedIn says <b>{e(u["li_seen_name"])}</b>, your profile says <b>{e(u["name"])}</b>)' if u["li_seen_name"] else ""
+        ask = ('<p class="small">We\'ve got your request for a manual check and will email you.</p>' if u["li_check_at"] else
+               f'<form method="post" action="/verify/manual" class="inline">{csrf}<button class="link">Request a manual check</button></form>'
+               if u["li_seen_name"] else "")
+        return (f"<p>Your LinkedIn name doesn't match your profile name{seen}. Update either one, or request a manual check: "
+                f'name changes and different spellings are fine.</p><p class="small"><a href="/account">Change my name on RefSort</a></p>{ask}')
+
+    def manual_check(self, f):
+        """Someone whose LinkedIn name differs asks a person to confirm it's them: the admins get the two names and a link."""
+        u = self.need_user(f, profile=False)
+        if not u:
+            return
+        back = safe_next(f.get("back") or "") or "/profile"
+        if u["li_seen_name"] and not u["li_check_at"] and not limited("licheck", u["id"], 3, 86400):
+            store.run("UPDATE users SET li_check_at = ? WHERE id = ?", (time.time(), u["id"]))
+            link = f'{self.base_url()}/admin/li-ok?u={u["id"]}&t={store.sign("li-ok", u["id"], u["li_seen_sub"])}'
+            for to in sorted(ADMIN_EMAILS):
+                mailer.send(to, f'Name check: {u["name"]}',
+                            f'{u["name"]} ({u["email"]}) confirmed a LinkedIn account named "{u["li_seen_name"]}", which doesn\'t match.\n'
+                            f'If it\'s the same person, open this while signed in as an admin to accept it:\n{link}\n')
+        self.redirect(back)
+
+    def manual_ok(self):
+        """An admin accepts a LinkedIn name that differs: it counts as confirmed, and the person hears so."""
+        me = self.user()
+        qy = self.query()
+        if not is_admin(me):
+            return self.not_found()
+        u = store.q("SELECT * FROM users WHERE id = ?", (qy.get("u", "0") if qy.get("u", "").isdigit() else 0,), one=True)
+        if not u or not u["li_seen_sub"] or not hmac.compare_digest(qy.get("t", ""), store.sign("li-ok", u["id"], u["li_seen_sub"])):
+            return self.not_found()
+        if store.q("SELECT 1 FROM users WHERE id != ? AND (li_proof = ? OR linkedin_sub = ?)", (u["id"], u["li_seen_sub"], u["li_seen_sub"]), one=True):
+            return self.send(page("Name check", '<section class="card narrow"><h1>That LinkedIn account already confirmed someone else.</h1></section>', me))
+        # The name on RefSort becomes the LinkedIn one, so the tick (which needs the two to match) shows.
+        store.run("UPDATE users SET li_proof = ?, li_name = ?, name = ?, li_check_at = 0 WHERE id = ?",
+                  (u["li_seen_sub"], u["li_seen_name"], u["li_seen_name"], u["id"]))
+        mailer.send(u["email"], "Your LinkedIn is confirmed on RefSort",
+                    f'We checked your LinkedIn by hand, and you can now ask for referrals. Your name on RefSort is now "{u["li_seen_name"]}", '
+                    f"as on LinkedIn. You can change it in Account, but it has to match LinkedIn to keep the tick.\n\n{self.base_url()}/profile\n")
+        self.send(page("Name check", f'<section class="card narrow"><h1>Done.</h1><p>{e(u["li_seen_name"])} is confirmed.</p></section>', me))
 
     def ask_submit(self, handle, f, files):
         r = self.referrer(handle)
@@ -1556,11 +1608,13 @@ and you get your company's bonus.</p></div></section>"""
             if r:
                 first = first_name(r["name"])
                 title = f"Sign up to ask {first} for a referral" if r["accepting"] else f"Sign up to see {first}'s page"
-                intro = f'<div class="door-who">{self.whose(r, len(store.roles(r["id"])), "h2")}</div>'
+                intro = (f'<div class="door-who">{self.whose(r, len(store.roles(r["id"])), "h2")}</div>'
+                         + (f'<p class="muted small">{LI_GATE}</p>' if linkedin_signin() else ""))
             elif nxt == "/dashboard":
                 title, intro = "Sign up to refer people", '<p class="muted">Next you\'ll set up your referral page.</p>'
             elif nxt == "/get-referred":
-                title, intro = "Sign up to get referred", '<p class="muted">Next you\'ll set up your profile. Then you\'ll see who can refer you.</p>'
+                title, intro = "Sign up to get referred", ('<p class="muted">Next you\'ll set up your profile. Then you\'ll see who can refer you.</p>'
+                                                           + (f'<p class="muted small">{LI_GATE}</p>' if linkedin_signin() else ""))
         else:
             fields = field("Email", "email", f.get("email", ""), "email", req=True) + field("Password", "password", "", "password", req=True)
             title, button = "Log in", "Log in"
@@ -1767,6 +1821,8 @@ and you get your company's bonus.</p></div></section>"""
             store.run("UPDATE users SET name = ? WHERE id = ?", (name[:200], u["id"]))
             u = self.reload_user()
         if not sub or not same_name(name, u["name"]):
+            if sub and name:  # kept so they can ask for a manual check: name changes and other spellings are fine
+                store.run("UPDATE users SET li_seen_sub = ?, li_seen_name = ? WHERE id = ?", (sub, name[:200], u["id"]))
             return "other-name"
         if store.q("SELECT 1 FROM users WHERE id != ? AND (li_proof = ? OR linkedin_sub = ?)", (u["id"], sub, sub), one=True):
             return "taken"
@@ -2251,6 +2307,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                    "taken": "That LinkedIn account already verifies someone else on RefSort.",
                    "cancelled": "LinkedIn was cancelled, so nothing changed."}.get(how, "")
         note = flash(msg, err)
+        if not msg and not err and self.query().get("photo") == "other-name":
+            note = f'<div class="flash error">{self.mismatch_help(u, "/profile?as=" + ("candidate" if self.query().get("as") == "candidate" else "referrer") + "&photo=other-name")}</div>'
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
         has_page = u["gives_referrals"] and u["handle"] and u["profile_done"]
         # Someone who came here to ask for a referral needs a profile, not a page.
@@ -2322,7 +2380,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             + ("" if not linkedin_signin() else f'<button class="btn google small" form="li-photo">{LINKEDIN_LOGO}Use my LinkedIn photo</button>' if proven else
                f'<button class="btn google small" form="li-photo" name="verify" value="1">{LINKEDIN_LOGO}Verify with LinkedIn</button>')
             + ('<label class="check"><input type="checkbox" name="photo_remove" value="1"> Remove my photo</label>' if u["photo_file"] else "")
-            + f'</div><small>{photo_hint} {"Verifying confirms your name and adds a tick." if linkedin_signin() and not proven else ""}</small></div></div>'
+            + f'</div><small>{photo_hint} {("Needed before you can ask for a referral: it confirms your name and adds a tick." if asker else "Verifying confirms your name and adds a tick.") if linkedin_signin() and not proven else ""}</small></div></div>'
             f'<div class="complete{" full" if pct == 100 else ""}" id="complete" data-parts="{e(json.dumps(parts))}"{" data-party" if party else ""}>'
             f'<div class="progress" role="progressbar" aria-label="Profile complete" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct}"><i style="width:{pct}%"></i></div>'
             f'<p><b>{pct}% complete</b> <span>{"Nicely done. Your profile has everything." if not todo else "Next: " + e(todo[1])}</span></p></div>')
@@ -2334,7 +2392,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
       + field("What's it like to work there?", "work_note", v("work_note"), "textarea", hint="A few honest lines for candidates: the culture, the pace, what you like.")
       + field("Location", "location", v("location")) + questions)}
 </fieldset>"""
-        body = ("" if first else self.side_card(u, asker)) + f"""<section class="card narrow">{top}{note}{li_form}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
+        gate = (f'<p class="notice">{LI_GATE}</p>' if asker and linkedin_signin() and not proven else "")
+        body = ("" if first else self.side_card(u, asker)) + f"""<section class="card narrow">{top}{note}{gate}{li_form}{(self.company_check(u) or self.work_note(u)) if u["profile_done"] else ""}
 <form method="post" action="/profile" class="grid" enctype="multipart/form-data">{csrf}<input type="hidden" name="next" value="{e(nxt)}">
 <input type="hidden" name="as" value="{mode}">
 {photo_field}
@@ -3037,7 +3096,7 @@ so the people you share your link with see them first.</p>{flash("", err)}</sect
             "short": f"Thanks for asking! I take referral requests here: {link}",
             "email": (f"Hi,\n\nThanks for reaching out about a referral at {company}. I handle all referral requests through one page, "
                       f"where you can add your resume, the role you want and a short note: {link}\n\nIt takes about 5 minutes, and "
-                      f"your request is checked against the open roles, so it doesn't get lost in my inbox.\n\nBest,\n{first}"),
+                      f"your request is checked against the open roles, so it doesn't get lost in my inbox.\n\nBest,\n{u["name"] or first}"),
             "headline": f"Referral requests: {bare}",
             "about": (f"Asking for a referral at {company}? Please send it through my page rather than a DM: {link} "
                       f"I see every request there with your resume and the role."),

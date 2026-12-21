@@ -25,7 +25,7 @@ count = lambda: store.q("SELECT COUNT(*) n FROM requests", one=True)["n"]
 
 # 1. only people confirmed with LinkedIn
 store.run("UPDATE users SET li_name='' WHERE id=?", (cid,))
-b = txt(send("/@ann/ask?role=gh-1", sid=cs)); ok("Confirm your LinkedIn to ask A</h1>" in b and 'name="cover_letter"' not in b, "not confirmed: asked to confirm, no form")
+b = txt(send("/@ann/ask?role=gh-1", sid=cs)); ok(re.search(r"Confirm your LinkedIn to ask [^<]+</h1>", b) is not None and 'name="cover_letter"' not in b, "not confirmed: asked to confirm, no form")
 ok("isn't working right now" in b, "LinkedIn sign-in not set up here: says so instead of a dead button")
 ok(ask("ann", role_id="gh-1")[0] == 303 and count() == 0, "not confirmed: sending is refused too")
 b = txt(send("/@ann", sid=cs)); ok("Confirm your LinkedIn</a> to message" in b and 'action="/@ann/message"' not in b, "not confirmed: no messages either")
