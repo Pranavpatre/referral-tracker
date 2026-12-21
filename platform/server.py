@@ -1161,8 +1161,8 @@ class App(BaseHTTPRequestHandler):
             return self.redirect("/referrals?tab=requests" if side_of(u) == "refer" else "/referrals?tab=sent")
         refer, seek = (("/profile?as=referrer", "/profile?as=candidate&amp;next=/get-referred") if u else
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
-        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">Referral matchmaker</span>
-<h1><span class="h-line">Referral asks pile up.</span> <span class="h-line">The right ones get lost.</span></h1>
+        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">Your referral receptionist</span>
+<h1><span class="h-line">Turn messy referral DMs</span> <span class="h-line">into a role-sorted shortlist.</span></h1>
 <p class="hero-sub">One link for every "can you refer me?" Each request is checked against your company's open roles, with the fit explained.</p>
 <p class="which">Which side are you on?</p></section>
 <section class="choose"><a class="side refer" href="{refer}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I work at a company</span><h2>Refer</h2>
@@ -1715,7 +1715,7 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
             other = (f'<span class="muted">New here?</span> <a href="/signup{q}">Sign up</a>'
                      f' <span class="muted">·</span> <a href="/forgot">Forgot your password?</a>')
             intro = ""
-        side = "Your referral matchmaker."
+        side = "Your referral receptionist."
         google = ((f'<a class="btn google" href="/auth/google{q}">{GOOGLE_LOGO}Continue with Google</a>' if google_signin() else "")
                   + (f'<a class="btn google" href="/auth/linkedin{q}">{LINKEDIN_LOGO}Continue with LinkedIn</a>' if linkedin_signin() else ""))
         google += '<div class="or"><span>or</span></div>' if google else ""
