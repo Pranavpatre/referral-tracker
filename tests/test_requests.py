@@ -80,7 +80,7 @@ b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("Loaded 1 op
 server.careers.read_page=lambda u: ("board","lever","acme"); server.fetch_jobs.FETCHERS["lever"]=lambda t: [job]
 b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("from lever" in b and [r["title"] for r in store.roles(nid)]==["Product Manager"],"the page's scripts lead to a board")
 server.careers.read_page=lambda u: None
-b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("couldn&#x27;t find roles" in b.lower() or "couldn't find roles" in b.lower(),"nothing found: says so")
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("so nothing was added" in b,"nothing found: says so, and adds nothing")
 ok(len(store.roles(nid))==1,"a failed read keeps the roles already loaded")
 b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("3 times today" in b,"page reading is limited to 3 a day")
 # --- broadcasting a role

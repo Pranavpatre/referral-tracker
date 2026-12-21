@@ -409,16 +409,51 @@ def robots_txt(base):
 
 
 def sitemap_xml(base):
-    """The homepage, the legal pages, and every referrer page that is live and taking requests."""
+    """The homepage, the legal pages, and every referrer page that is taking requests and has a confirmed work email."""
     pages = [("/", None), ("/privacy", None), ("/terms", None)]
-    for u in store.q("SELECT handle FROM users WHERE gives_referrals = 1 AND email_verified = 1 AND accepting = 1 "
-                     "AND handle != '' ORDER BY id"):
-        pages.append((f"/@{u['handle']}", None))
+    for u in store.q("SELECT handle, work_verified, work_email FROM users WHERE gives_referrals = 1 AND email_verified = 1 "
+                     "AND accepting = 1 AND handle != '' ORDER BY id"):
+        if works_there(u):  # a page nobody has checked stays out of search
+            pages.append((f"/@{u['handle']}", None))
     items = "".join(f"<url><loc>{e(base + p)}</loc>"
                     + (f"<lastmod>{time.strftime('%Y-%m-%d', time.gmtime(ts))}</lastmod>" if ts else "") + "</url>"
                     for p, ts in pages)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
             + items + "</urlset>\n")
+
+
+def works_there(u):
+    """A confirmed work email that isn't a personal address: RefSort's only check that someone works where they say."""
+    return bool(u["work_verified"] and u["work_email"] and not store.personal_email(u["work_email"]))
+
+
+def unverified_note(r):
+    """What candidates see on a page whose owner hasn't confirmed a work email."""
+    if works_there(r):
+        return ""
+    co, who = e(r["company"] or "the company"), e(first_name(r["name"]) or "this person")
+    if verified(r):  # LinkedIn confirms the name, never the employer
+        return (f'<p class="notice unverified"><b>Name confirmed with LinkedIn.</b> RefSort hasn\'t confirmed {who} works at {co} yet. '
+                'Share your resume only if you\'re comfortable.</p>')
+    return (f'<p class="notice unverified"><b>Not yet verified.</b> RefSort hasn\'t confirmed {who} '
+            f'works at {co}. Share your resume only if you\'re comfortable.</p>')
+
+
+def job_link_ok(u, url):
+    """A posted role's link must be a real job post: on a job board, LinkedIn Jobs, or the referrer's company's own site
+    (the domain of their work email or careers page). Anything else, like example.com, isn't shown as a role."""
+    p = urllib.parse.urlparse(url)
+    host = (p.hostname or "").lower()
+    if not host:
+        return False
+    if fetch_jobs.detect(url)[0] or host.endswith("myworkdayjobs.com"):
+        return True
+    if store.base_domain(host) == "linkedin.com" and p.path.startswith("/jobs/"):
+        return True
+    if not works_there(u):  # no confirmed work email: nothing says which company site is theirs
+        return False
+    own = {store.base_domain(d) for d in (store.email_domain(u["work_email"]), urllib.parse.urlparse(u["careers_url"] or "").hostname or "") if d}
+    return store.base_domain(host) in own
 
 
 def page_live(u):
@@ -1154,7 +1189,7 @@ and you get your company's bonus.</p></div></section>"""
         body = hidden + f"""<div class="page"><aside class="badge-card{" has-photo" if r["photo_file"] else ""}"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
 {self.face(r)}
 <h1>{e(r["name"])}{"" if r["photo_file"] else tick(r["name"], r["li_name"])}</h1><p class="role">{e(r["title"])}{" at " if r["title"] and r["company"] else ""}<b>{e(r["company"])}</b>{" · " + e(r["team"]) if r["team"] else ""}</p>
-{self.badge(r)}
+{self.badge(r)}{unverified_note(r)}
 {linkedin_link(r["linkedin_url"])}
 {f'<p class="who" style="border:0;padding:0">{e(r["bio"])}</p>' if r["bio"] else ""}
 {f'<p class="who"><b>Who I can refer</b><br>{e(r["refer_for"])}</p>' if r["refer_for"] else ""}
@@ -1170,6 +1205,7 @@ and you get your company's bonus.</p></div></section>"""
         """Roles the referrer broadcast: the ones they most want to refer for, first on their page."""
         rows = store.q("SELECT * FROM broadcasts WHERE user_id = ? AND closed = 0 AND created_at > ? ORDER BY created_at DESC",
                        (r["id"], time.time() - 60 * 86400))
+        rows = [b for b in rows if job_link_ok(r, b["job_url"])]  # posted before links were checked: hide what isn't a real job post
         if not rows:
             return ""
         li = "".join(
@@ -1200,7 +1236,7 @@ and you get your company's bonus.</p></div></section>"""
             f"Tell us what you do, so {first} knows who's asking.")
         closed = "" if r["accepting"] else '<p class="notice">Not taking new referral requests right now.</p>'
         return f"""{self.face(r)}<{tag}>{e(r["name"])}{"" if r["photo_file"] else tick(r["name"], r["li_name"])}</{tag}><p class="role">{e(r["title"])}{" at " if r["title"] and r["company"] else ""}<b>{e(r["company"])}</b></p>
-{self.badge(r)}
+{self.badge(r)}{unverified_note(r)}
 {f'<p class="who"><b>Who I can refer</b><br>{e(r["refer_for"])}</p>' if r["refer_for"] else ""}{closed}<p>{what}</p>"""
 
     def door_desc(self, r):
@@ -1215,6 +1251,9 @@ and you get your company's bonus.</p></div></section>"""
         q = urllib.parse.quote(co)
         note = (f'<blockquote>{e(r["work_note"])}<cite>{e(r["name"])}, {e(r["title"] or "works here")}</cite></blockquote>'
                 if r["work_note"] else "")
+        if not (works_there(r) and r["company_ok"]):  # review links would vouch for a company nobody has checked
+            return (f'<section class="company-box"><span class="eyebrow">About working here</span><h3>What it\'s like at {e(co)}</h3>{note}</section>'
+                    if note else "")
         return (f'<section class="company-box"><span class="eyebrow">About working here</span><h3>What it\'s like at {e(co)}</h3>{note}'
                 f'<p class="small">Read what employees say: '
                 f'<a href="https://www.glassdoor.co.in/Search/results.htm?keyword={q}" target="_blank" rel="noopener nofollow">Glassdoor reviews</a> · '
@@ -1286,7 +1325,7 @@ and you get your company's bonus.</p></div></section>"""
                  e(u["resume_name"] or "resume.pdf") if have_cv else "", "your photo" if u["photo_file"] else ""]
         body = f"""<a class="back" href="/@{e(handle)}">← {e(r["name"])}</a><section class="card narrow"><span class="eyebrow">Referral request</span>
 <h1>Ask {e(r["name"])} for a referral</h1>
-<p class="muted">to {e(r["company"])}. {e(r["name"].split()[0])} sees your answers, your resume and your LinkedIn profile, plus an automatic check of how well you match the role.</p>{err}
+<p class="muted">to {e(r["company"])}. {e(r["name"].split()[0])} sees your answers, your resume and your LinkedIn profile, plus an automatic check of how well you match the role.</p>{unverified_note(r)}{err}
 <form method="post" enctype="multipart/form-data" class="grid">
 <input type="hidden" name="csrf" value="{e(u["csrf"])}">
 {role_html}
@@ -1785,6 +1824,10 @@ and you get your company's bonus.</p></div></section>"""
             return
         if not f.get("title") or not safe_url(f.get("job_url")):
             return self.posts_page(err="Add the role and a job post link that starts with https://.")
+        if not job_link_ok(u, f["job_url"]):
+            co = u["company"] or "your company"
+            return self.posts_page(err=f"That link doesn't look like a job post from {co}. Use the posting on {co}'s own site, "
+                                       "its job board (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Workday) or LinkedIn Jobs.")
         if limited("broadcast", u["id"], 10, 86400):
             return self.posts_page(err="That's 10 roles posted today. Try again tomorrow.")
         if store.q("SELECT COUNT(*) FROM broadcasts WHERE user_id = ? AND closed = 0", (u["id"],), one=True)[0] >= 20:
@@ -2003,7 +2046,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
     def badge(self, r):
         """What a referrer's page shows about where they work: nothing unconfirmed, the work email's domain once it is
         confirmed, and the company too when it matches that domain."""
-        if not (r["work_verified"] and r["work_email"]) or store.personal_email(r["work_email"]):
+        if not works_there(r):
             return ""
         dom = e(store.email_domain(r["work_email"]))
         if r["company_ok"]:
@@ -2063,10 +2106,10 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             return ""
         csrf = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
         if not u["work_email"]:
-            return ('<div class="work-note"><b>Add your work email for a verified badge.</b> '
-                    'Candidates trust a page that shows you really work there. '
+            return ('<div class="work-note"><b>Add your work email.</b> Until you confirm one, candidates see '
+                    '"Not yet verified" on your page, and it stays out of search. '
                     '<a href="/profile#work">Add your work email</a></div>')
-        return (f'<div class="work-note"><b>Confirm your work email to show the verified badge.</b> We sent a link to '
+        return (f'<div class="work-note"><b>Confirm your work email to remove the "Not yet verified" label.</b> We sent a link to '
                 f'<b>{e(u["work_email"])}</b>. <form method="post" action="/verify-work/resend" class="inline">{csrf}'
                 '<button class="link">Send it again</button></form> · <a href="/profile#work">Change it</a></div>')
 
@@ -2484,13 +2527,13 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             if hit and hit[0] == "board":
                 ats, token = hit[1], hit[2]
                 source = ats
-            elif hit:
+            elif hit and hit[1]:
                 jobs, source = hit[1], "your careers page"
         # The server only ever calls the boards' own APIs; the board name goes into their URL, so keep it plain.
         if ats and not (re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", token or "") and token.strip(".")):
             ats = None
         if jobs is None and not ats:
-            return back(err="We couldn't find roles on that careers page. If its jobs open on Greenhouse, Lever, Ashby, SmartRecruiters, "
+            return back(err="We couldn't load roles from that page, so nothing was added. If its jobs open on Greenhouse, Lever, Ashby, SmartRecruiters, "
                             "Workable or Workday, paste that link instead. People can still ask you with a job link.")
         if jobs is None:
             try:

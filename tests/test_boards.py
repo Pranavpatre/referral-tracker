@@ -72,12 +72,8 @@ def fc(body, timeout=90):
         {"title": "", "url": "/careers/none"}, "junk"]}}
 careers._firecrawl = fc
 kind, jobs = careers.read_page("https://acme.test/careers")
-ok(kind == "page" and [j["title"] for j in jobs] == ["Made Up", "Self", "Growth Lead", "Tester"], "roles read off the page, repeats and blanks left out")
-ok(jobs[0]["url"] == "https://acme.test/careers" and jobs[0]["description"] == "", "a job link not on the page points to the careers page, and isn't read")
-ok(jobs[1]["description"] == "", "a link back to the careers page isn't read as a job")
-jobs = jobs[2:]
+ok(kind == "page" and [j["title"] for j in jobs] == ["Growth Lead"], "only roles with their own job link on the page: made-up, self-linked, unsafe and blank ones left out")
 ok(jobs[0]["url"] == "https://acme.test/careers/growth" and jobs[0]["team"] == "Marketing", "relative job links made whole")
 ok("Own growth across India" in jobs[0]["description"], "a job's own page gives its description")
-ok(jobs[1]["url"] == "https://acme.test/careers", "a link that isn't https points back to the careers page")
 careers._firecrawl = lambda body, timeout=90: {}
 ok(careers.read_page("https://acme.test/careers") is None, "no key or a failed read: nothing")
