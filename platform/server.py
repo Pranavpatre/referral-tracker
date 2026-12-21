@@ -456,6 +456,9 @@ def job_link_ok(u, url):
     return store.base_domain(host) in own
 
 
+TAKING = {"on": "Your page is taking referral requests again.", "off": "Paused. Your page shows it isn't taking requests, and the Ask button is gone."}
+
+
 def page_live(u):
     """A referrer page is public once the account email is confirmed. A confirmed work email, and a company that matches
     its domain, add a badge but never hold a page back."""
@@ -884,6 +887,8 @@ class App(BaseHTTPRequestHandler):
                 return self.reset_page()
             if path == "/profile":
                 return self.profile_page()
+            if path == "/account/export":
+                return self.export_data()
             if path == "/me/requests":
                 return self.redirect("/referrals?tab=sent")
             if path == "/dashboard":
@@ -950,6 +955,14 @@ class App(BaseHTTPRequestHandler):
         m = re.match(r"^/broadcasts/(\d+)/close$", path)
         if m:
             return self.broadcast_close(int(m.group(1)), f)
+        if path == "/profile/resume/delete":
+            u = self.need_user(f, profile=False)
+            if u:
+                if u["resume_file"] and not store.q("SELECT 1 FROM requests WHERE resume_file = ?", (u["resume_file"],), one=True):
+                    (store.data_dir() / "resumes" / u["resume_file"]).unlink(missing_ok=True)
+                store.run("UPDATE users SET resume_file = '', resume_name = '' WHERE id = ?", (u["id"],))
+                self.redirect("/account?resume=deleted#settings")
+            return
         if path == "/account/delete":
             u = self.need_user(f, profile=False, verified=False)
             if not u:
@@ -1006,7 +1019,8 @@ class App(BaseHTTPRequestHandler):
             u = self.need_user(f, referrer=True)
             if u:
                 store.run("UPDATE users SET accepting = 1 - accepting WHERE id = ?", (u["id"],))
-                self.redirect(safe_next(f.get("back", "")) or "/referrals")
+                back = safe_next(f.get("back", "")) or "/referrals"
+                self.redirect(back + ("&" if "?" in back else "?") + ("taking=off" if u["accepting"] else "taking=on"))
             return
         if path == "/import/linkedin":
             return self.import_linkedin(f, files)
@@ -1886,8 +1900,7 @@ and you get your company's bonus.</p></div></section>"""
 we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
 show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
 <h2>What we keep</h2>
-<ul><li><b>Posted roles:</b> a role a referrer posts on the Roles page is shown to everyone signed in to RefSort, with their name,
-title and company, until they close it.</li>
+<ul><li><b>Posted roles:</b> a role a referrer posts is shown first on their public page, until they close it or for 60 days.</li>
 <li><b>Your profile resume:</b> if you're asking for referrals, the resume (we read your current job title from it, which you can change), GitHub or portfolio link, brief and the role you want
 on your profile. They are sent only with the asks you choose to send, never shown publicly.</li>
 <li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
@@ -2209,8 +2222,34 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                       f'<input type="hidden" name="csrf" value="{e(u["csrf"])}"><select name="ask_limit" aria-label="New requests a week">{opts}</select> '
                       f'<button class="btn small dark">Save</button></form><small>When a week is full, your page asks people to come back later. '
                       f'{week_count(u)} in the last 7 days.</small></div>')
+        data = ('<div class="setting"><b>Your data</b><span><a href="/account/export">Download my data</a> (profile, requests and messages, as a file)'
+                + ('</span><form method="post" action="/profile/resume/delete" class="inline">'
+                   f'<input type="hidden" name="csrf" value="{e(u["csrf"])}"><button class="link">Delete just my resume</button></form>'
+                   '<small>Removes the resume on your profile. Requests you already sent keep the copy that went with them, until you delete your account.</small>'
+                   if asker and u["resume_file"] else "</span>") + '</div>')
+        mails += data
         return (f'<section class="card narrow" id="settings"><h2>Settings</h2><div class="setting"><b>Appearance</b><form method="post" action="/profile/theme" class="switch">'
                 f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">{look}</form></div>{mails}<div class="setting"><b>Help</b><span>{FOOTER}</span></div></section>')
+
+    def export_data(self):
+        """Everything RefSort holds about someone, as one JSON file: no passwords, tokens or other people's private notes about them."""
+        u = self.need_user(profile=False)
+        if not u:
+            return
+        hidden = {"pw_hash", "csrf", "gmail_token", "li_proof", "linkedin_sub", "google_sub", "li_seen_sub"}
+        clean = lambda r: {k: r[k] for k in r.keys() if k not in hidden}
+        sent = store.q("SELECT q.created_at, q.status, q.job_url, q.cover_letter, q.expected_pay, q.notice_period, r.name AS referrer, r.company "
+                       "FROM requests q JOIN users r ON r.id = q.referrer_id WHERE q.candidate_id = ?", (u["id"],))
+        got = store.q("SELECT * FROM requests WHERE referrer_id = ?", (u["id"],))
+        convs = store.q("SELECT * FROM conversations WHERE referrer_id = ? OR candidate_id = ?", (u["id"], u["id"]))
+        msgs = store.q("SELECT m.conversation_id, m.sender_id = ? AS from_me, m.body, m.created_at FROM messages m JOIN conversations c "
+                       "ON c.id = m.conversation_id WHERE c.referrer_id = ? OR c.candidate_id = ? ORDER BY m.created_at", (u["id"], u["id"], u["id"]))
+        out = {"exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "profile": clean(u),
+               "requests_sent": [dict(x) for x in sent], "requests_received": [clean(x) for x in got],
+               "broadcasts": [dict(x) for x in store.q("SELECT * FROM broadcasts WHERE user_id = ?", (u["id"],))],
+               "conversations": [dict(x) for x in convs], "messages": [dict(x) for x in msgs]}
+        self.send(json.dumps(out, indent=1, default=str).encode(), ctype="application/json",
+                  headers={"Content-Disposition": 'attachment; filename="refsort-my-data.json"', "Cache-Control": "no-store"})
 
     def theme_submit(self, f):
         u = self.need_user(f)
@@ -2244,7 +2283,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         nxt = safe_next(f.get("next") or self.query().get("next", ""))
         if not msg and not err:
             how = self.query().get("photo")
-            msg = "Your LinkedIn photo is added." if how == "saved" else "Verified. Your photo now has a tick." if how == "verified" else "Email confirmed." if first and self.query().get("confirmed") else ""
+            msg = TAKING.get(self.query().get("taking", "")) or ("Resume deleted." if self.query().get("resume") == "deleted" else "") or ("Your LinkedIn photo is added." if how == "saved" else "Verified. Your photo now has a tick." if how == "verified" else "Email confirmed." if first and self.query().get("confirmed") else "")
             err = {"none": "LinkedIn didn't share a photo. It may be missing or hidden on your LinkedIn profile. You can upload one instead.",
                    "failed": "Couldn't get your photo from LinkedIn. Try again, or upload one.",
                    "other-name": "The name on that LinkedIn account isn't the one on your profile. Change your name here to match it and save, then verify again.",
@@ -2286,12 +2325,14 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         have_cv = u["resume_file"] and (store.data_dir() / "resumes" / u["resume_file"]).exists()
         cv_hint = (f"Yours now: {u['resume_name'] or 'resume.pdf'}. Upload a new one to replace it." if have_cv else
                    "PDF, up to 5 MB. It goes with every request you send. You can use a different one for a single request.")
+        cv_hint += (" Only the people you ask see it. It's checked automatically against the role" + (", by AI (Claude)" if fitcheck._claude_available() else "")
+                    + "; it's never used to train AI models. We keep it while you have an account; delete it, or your whole account, any time.")
         cv_link = '<p class="small"><a href="/profile/resume">Download the resume on your profile</a></p>' if have_cv else ""
         # A new person sees only what's needed; the rest is one click away, and open when they come back to edit.
         more = lambda label, inner: (f'<details class="more-fields"{"" if first and not err else " open"}><summary>{label}</summary>'
                                      f'<div class="grid">{inner}</div></details>')
         seek_fields = "" if not asker else f"""<fieldset><legend>What you're looking for</legend>
-<label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}
+<label>Resume (PDF){" *" if not have_cv else ""}<input type="file" name="resume" accept="application/pdf,.pdf"{" required" if not have_cv else ""}><small>{e(cv_hint)}</small></label>{cv_link}<p class="small"><a href="/privacy" target="_blank">How we handle your resume</a></p>
 {role_select(v("seeking"), f.get("seeking_other", ""), v("title") or u["seeking"] or "")}
 <div class="picks" role="group" aria-labelledby="work-label"><span id="work-label">How you want to work</span><div>{"".join(
     f'<label><input type="checkbox" name="work_mode" value="{k}"{" checked" if k in work_modes(f.get("work_mode") if f else u["work_mode"]) else ""}><span>{l}</span></label>'
@@ -2303,8 +2344,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
       + field("GitHub or portfolio link", "portfolio_url", v("portfolio_url"), "url", hint="e.g. https://github.com/your-name")
       + field("A short intro", "brief", v("brief"), "textarea", hint="Two or three lines on what you've done and what you're best at. It starts the note on every request."))}
 </fieldset>"""
-        questions = (f'<label class="check"><input type="checkbox" name="questions_on" value="1"{" checked" if (f.get("questions_on") if f else u["questions_on"]) else ""}>'
-                     ' Let candidates message me with questions (one message each until I reply)</label>')
+        questions = (f'<label class="check"><input type="checkbox" name="questions_on" id="questions_on" value="1"{" checked" if (f.get("questions_on") if f else u["questions_on"] and not first) else ""}>'
+                     ' Let candidates message me with questions (one message each until I reply)</label>'
+                     '<small>Off by default. Turn it on if you\'d like questions before a request; you can change it any time.</small>')
         # The LinkedIn button belongs to its own small form, so pressing Enter in the profile form never leaves the page.
         photo_hint = ("Optional. Only the people you ask or write to see it, and it's never part of the fit check."
                       + (" It's also on your referral page." if has_page else "") if asker else
@@ -2552,6 +2594,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if not u:
             return
         qy = self.query()
+        msg = msg or TAKING.get(qy.get("taking", ""), "")
         everyone = store.q("SELECT * FROM requests WHERE referrer_id = ? "
                            "ORDER BY (fit_state = 'pending'), COALESCE(fit_score, -1) DESC, created_at DESC", (u["id"],))
         total = people_in(everyone)
@@ -2960,7 +3003,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             rows.append(f'<a class="convo{" unread" if c["unread"] else ""}" href="/messages/{c["id"]}">{avatar(c["oname"], c["ophoto"], c["oli"])}<div><b>{e(c["oname"])} '
                         f'<i class="v">{label}</i></b><span>{e((c["last"] or "No messages yet")[:140])}</span></div>'
                         f'<div class="meta">{f"<i>{c["unread"]}</i>" if c["unread"] else ""}<span>{ago(c["updated_at"])}</span></div></a>')
-        empty = ('<div class="empty">No messages yet. ' + ("Candidates can ask you questions from your page." if side_of(u) == "refer" else
+        empty = ('<div class="empty">No messages yet. ' + (("Candidates can ask you questions from your page." if u["questions_on"] else
+                  'Candidates can\'t message you: messages are off. <a href="/account#questions_on">Turn them on</a>.') if side_of(u) == "refer" else
                  'Open a referrer\'s page from their link to ask them a question.') + '</div>')
         body = (f'<section><div class="dash-head"><div><h1>Messages</h1>'
                 f'<p class="muted">Questions between candidates and referrers. Candidates send one message, then wait for a reply.</p>'
@@ -3110,7 +3154,9 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                      '<a class="btn dark small" href="/gmail/connect">Connect Gmail</a></div>')
         else:
             gmail = ""  # Gmail import is off until GMAIL_IMPORT=1 (Google must review the Gmail permission first)
-        linkedin = (f'<form method="post" action="/import/linkedin" enctype="multipart/form-data" class="sync-row">{csrf}'
+        linkedin = ('<p class="small muted">We read the export only to find referral requests. For each one we keep the person\'s name, their '
+                    'LinkedIn link, what they wrote and when. Everything else in the file is discarded and never stored.</p>'
+                    f'<form method="post" action="/import/linkedin" enctype="multipart/form-data" class="sync-row">{csrf}'
                     f'<label class="file"><span>The .zip file LinkedIn sends you</span><input type="file" name="export" accept=".zip,application/zip" required></label>'
                     f'<button class="btn dark small">Upload</button></form>')
         how = ('<details><summary>How to get the file from LinkedIn</summary><p class="muted small">In LinkedIn: Settings → Data privacy → '

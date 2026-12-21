@@ -18,7 +18,7 @@ html=lambda s: re.search("<html[^>]*>",req("/account",sid=s)[1]).group(0)
 for t_, want in (("dark",'data-theme="dark"'),("auto",'data-theme="auto"'),('x" onload="',""),("light","")):
     req("/profile/theme",sid=sref,data={"csrf":cref,"theme":t_}); ok((want in html(sref)) if want else "data-theme" not in html(sref), "look: "+t_)
 ok(req("/profile/theme",sid=sref,data={"csrf":"no","theme":"dark"})[0]==403, "look needs the token")
-s,_,h=req("/profile/accepting",sid=sref,data={"csrf":cref,"back":"/referrals"}); ok(s==303 and h["Location"]=="/referrals", "returns to Requests: "+str(h["Location"]))
+s,_,h=req("/profile/accepting",sid=sref,data={"csrf":cref,"back":"/referrals"}); ok(s==303 and h["Location"]=="/referrals?taking=off", "returns to Requests, saying it paused: "+str(h["Location"]))
 ok("Taking referral requests <b>Off</b>" in req("/referrals",sid=sref)[1], "shows Off")
 ok("Not taking new referral requests" in req("/@ref-acme")[1], "public page closed")
 for nm, cols in (("none", {}), ("pending", dict(work_email="p@acme.com")), ("ok", dict(work_email="q@acme.com", work_verified=1))):
