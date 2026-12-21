@@ -247,7 +247,9 @@ def db():
                                  # How the signed-in pages look: '' (light), dark, or auto (follows the device).
                                  ("users", "theme", "TEXT DEFAULT ''"),
                                  # First-time set-up: the last step answered, whether they'd move for a role, and the pay they want.
-                                 ("users", "onb_step", "INTEGER DEFAULT 0"), ("users", "relocate", "TEXT DEFAULT ''"), ("users", "expected_pay", "TEXT DEFAULT ''")):
+                                 ("users", "onb_step", "INTEGER DEFAULT 0"), ("users", "relocate", "TEXT DEFAULT ''"), ("users", "expected_pay", "TEXT DEFAULT ''"),
+                                 # A closed ask: why (role = gone from the careers page, age = no answer in EXPIRE_DAYS), and the role's title then.
+                                 ("requests", "expired_why", "TEXT DEFAULT ''"), ("requests", "role_title", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()

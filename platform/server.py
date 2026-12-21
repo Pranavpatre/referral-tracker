@@ -80,15 +80,16 @@ def seek_where(u):
     return " · ".join(x for x in (" or ".join(WORK_MODES[m] for m in modes), city if goes_in(modes) else "") if x) or city
 STATUSES = ["new", "reviewing", "waiting", "referred", "declined"]
 REFERRER_STATUS = {"new": "New", "reviewing": "Reviewing", "waiting": "Waiting on candidate",
-                   "referred": "Referred", "declined": "Declined"}
+                   "referred": "Referred", "declined": "Declined", "expired": "Expired"}
 CANDIDATE_STATUS = {"new": "Sent", "reviewing": "In review", "waiting": "Needs more from you",
-                    "referred": "Referred", "declined": "Not referred"}
+                    "referred": "Referred", "declined": "Not referred", "expired": "Expired"}
 VERDICTS = {"strong": "Strong fit", "possible": "Possible fit", "needs_info": "Needs info", "no_match": "No match"}
 # The referrer's requests, in the order they move through them.
 STAGES = {"review": ("To review", ("new", "reviewing")), "waiting": ("Waiting", ("waiting",)),
-          "referred": ("Referred", ("referred",)), "declined": ("Declined", ("declined",))}
+          "referred": ("Referred", ("referred",)), "declined": ("Declined", ("declined",)), "expired": ("Expired", ("expired",))}
 STAGE_EMPTY = {"review": "You're all caught up. Nothing to review.", "waiting": "You're not waiting on anyone.",
-               "referred": "You haven't referred anyone yet.", "declined": "You haven't declined anyone."}
+               "referred": "You haven't referred anyone yet.", "declined": "You haven't declined anyone.",
+               "expired": "Nothing has expired. Asks close when their role leaves your careers page, or after a month with no answer."}
 LIST_SHOW = 10  # requests the plain list shows before "Show more"
 THREAD_SHOW = 12  # messages shown inside one person's card; their page has all of them
 GROUP_SHOW = 5  # rows a group shows before "Show more"
@@ -234,7 +235,14 @@ NOTICES = {
     "referred": ("referred you", "", ""),
     "declined": ("can't refer you this time", "Your referral request to {who}",
                  "{who} can't refer you for {role} at {company} this time. Your other requests are here:\n{base}/referrals?tab=sent"),
+    "expired_role": ("no longer has that role open, so your request closed", "Your referral request to {who} has closed",
+                     "{role} at {company} is no longer on their careers page, so your request to {who} has closed. It no longer counts "
+                     "against your open requests, and you can ask for another role on their page:\n{base}/@{handle}"),
+    "expired_age": ("didn't answer within a month, so your request closed", "Your referral request to {who} has closed",
+                    "{who} didn't answer your request for {role} at {company} within a month, so it has closed. It no longer counts "
+                    "against your open requests. Your other requests are here:\n{base}/referrals?tab=sent"),
 }
+EXPIRE_DAYS = 30  # an ask sent from a referrer's page closes after this long with no answer
 REFERRER_KINDS = ("asked", "reminded")  # notices for the referrer; the rest go to the job seeker
 REMIND_MAX = 2            # reminders a job seeker can send about one request
 REMIND_GAP = 3 * 86400    # wait this long after asking, and after a reminder, before the next
@@ -273,10 +281,36 @@ def status_changed(r, status):
         notice(r["candidate_id"], r["id"], status, emailed=status == "referred")  # mark_referred sends that one at once
 
 
+def expire_requests(referrer_id=None, now=None, titles=None):
+    """Close open asks sent from a referrer's page: ones whose role is gone from the roles last loaded (only for referrer_id,
+    right after a reload; titles: its roles' titles before the reload), and ones with no answer in EXPIRE_DAYS. The job seeker hears why. Imported asks are left alone."""
+    now = now or time.time()
+    gone = store.q("""SELECT q.*, o.title FROM requests q LEFT JOIN roles o ON o.referrer_id = q.referrer_id AND o.id = q.role_id
+                      WHERE q.referrer_id = ? AND q.source = 'page' AND q.status IN ('new','reviewing','waiting') AND q.role_id != ''
+                      AND o.id IS NULL AND EXISTS (SELECT 1 FROM roles WHERE referrer_id = q.referrer_id)""",
+                   (referrer_id,)) if referrer_id else []
+    old = store.q("SELECT * FROM requests WHERE source = 'page' AND status IN ('new','reviewing','waiting') AND created_at < ?",
+                  (now - EXPIRE_DAYS * 86400,))
+    done = set()
+    for why, rows in (("role", gone), ("age", old)):
+        for q in rows:
+            if q["id"] in done:
+                continue
+            done.add(q["id"])
+            now_role = store.q("SELECT title FROM roles WHERE referrer_id = ? AND id = ?", (q["referrer_id"], q["role_id"]), one=True)
+            title = q["role_title"] or (now_role["title"] if now_role else (titles or {}).get(q["role_id"], ""))
+            store.run("UPDATE requests SET status = 'expired', expired_why = ?, role_title = ? WHERE id = ? AND status IN ('new','reviewing','waiting')",
+                      (why, title or "", q["id"]))
+            if q["candidate_id"]:
+                notice(q["candidate_id"], q["id"], "expired_" + why)
+    return len(done)
+
+
 def send_status_emails(now=None):
     """Email candidates about changes that have stood for UNDO_WINDOW."""
     now = now or time.time()
-    rows = store.q("""SELECT n.id, n.kind, n.user_id, c.email, c.name, c.notify_updates, f.name who, f.company, o.title role
+    rows = store.q("""SELECT n.id, n.kind, n.user_id, c.email, c.name, c.notify_updates, f.name who, f.company, f.handle,
+                      COALESCE(o.title, NULLIF(q.role_title, '')) role
                       FROM notices n JOIN requests q ON q.id = n.request_id JOIN users c ON c.id = n.user_id
                       JOIN users f ON f.id = q.referrer_id LEFT JOIN roles o ON o.referrer_id = q.referrer_id AND o.id = q.role_id AND q.role_id != ''
                       WHERE n.emailed_at IS NULL AND n.created_at <= ?""", (now - UNDO_WINDOW,))
@@ -286,7 +320,8 @@ def send_status_emails(now=None):
         if not r["notify_updates"]:
             continue
         _, subject, text = NOTICES[r["kind"]]
-        say = {"who": r["who"], "role": r["role"] or "a role", "company": r["company"] or "their company", "base": base}
+        say = {"who": r["who"], "role": r["role"] or "a role", "company": r["company"] or "their company", "base": base,
+               "handle": r["handle"] or ""}
         mailer.send(r["email"], subject.format(**say),
                     f"Hi {first_name(r['name'])},\n\n{text.format(**say)}\n\nSee all your requests: {base}/referrals?tab=sent\n\n"
                     f"Unsubscribe: {unsub_url(r['user_id'], 'updates', base)}\n")
@@ -294,7 +329,8 @@ def send_status_emails(now=None):
 
 
 def bell(user):
-    rows = store.q("""SELECT n.kind, n.created_at, n.seen_at, q.id rid, q.name asker, f.name referrer, f.company, o.title role
+    rows = store.q("""SELECT n.kind, n.created_at, n.seen_at, q.id rid, q.name asker, f.name referrer, f.company,
+                      COALESCE(o.title, NULLIF(q.role_title, '')) role
                       FROM notices n JOIN requests q ON q.id = n.request_id JOIN users f ON f.id = q.referrer_id
                       LEFT JOIN roles o ON o.referrer_id = q.referrer_id AND o.id = q.role_id AND q.role_id != ''
                       WHERE n.user_id = ? ORDER BY n.created_at DESC, n.id DESC LIMIT 20""", (user["id"],))
@@ -1612,10 +1648,12 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
         for q in rows:
             role = store.q("SELECT title FROM roles WHERE referrer_id = ? AND id = ?", (q["referrer_id"], q["role_id"]), one=True) \
                 if q["role_id"] else None
-            what = e(role["title"]) if role else (f'<a href="{e(safe_url(q["job_url"]))}" target="_blank" rel="noopener">job link</a>'
+            what = e(role["title"]) if role else e(q["role_title"]) if q["role_title"] else (f'<a href="{e(safe_url(q["job_url"]))}" target="_blank" rel="noopener">job link</a>'
                                                   if safe_url(q["job_url"]) else "a role")
             hint = (f'<span class="hint">Check your email or Messages: {e(first_name(q["ref_name"]))} may have written to you.</span>'
-                    if q["status"] == "waiting" else "")
+                    if q["status"] == "waiting" else
+                    '<span class="hint">The role is no longer on their careers page.</span>' if q["status"] == "expired" and q["expired_why"] == "role" else
+                    '<span class="hint">No answer within a month.</span>' if q["status"] == "expired" else "")
             conv = store.q("SELECT id FROM conversations WHERE referrer_id = ? AND candidate_id = ?", (q["referrer_id"], u["id"]), one=True)
             hint += (f'<a class="hint" href="/messages/{conv["id"]}">Open your messages with {e(first_name(q["ref_name"]))}</a>' if conv else
                      f'<a class="hint" href="/@{e(q["handle"])}#message">Message {e(first_name(q["ref_name"]))}</a>')
@@ -3031,8 +3069,11 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 jobs = fetch_jobs.FETCHERS[ats](token)
             except Exception as ex:
                 return back(err=f"Couldn't load roles from {ats}: {ex}")
-        first = not store.roles(u["id"])
+        before = {r["id"]: r["title"] for r in store.roles(u["id"])}
+        first = not before
         store.save_roles(u["id"], jobs)
+        if jobs:  # an empty load proves nothing about which roles closed
+            expire_requests(u["id"], titles=before)
         threading.Thread(target=fitcheck.refresh, args=(u["id"], first), daemon=True).start()
         self.reload_user()
         back(msg=("Profile created. " if welcome else "Saved. " if saved else "") + f"Loaded {len(jobs)} open roles from {source}.")
@@ -3123,7 +3164,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                          + "".join(f'<li>{self.other_request(x, about(x)[0])}</li>' for x in others) + "</ul></details>")
             state = (f'<span class="st {e(r["status"])}">{e(REFERRER_STATUS[r["status"]])}</span>' if show else
                      '<span class="st new">New</span>' if r["status"] == "new" and not r["opened_at"] else "")
-            open_ = r["status"] in ("referred", "declined")
+            open_ = r["status"] in ("referred", "declined", "expired")
             acts = (f'<a class="btn small{" ghost" if open_ else ""}" href="/dashboard/r/{r["id"]}">{"Open" if open_ else "Review"}</a>'
                     + (f'<a class="btn ghost small" href="/dashboard/r/{r["id"]}/resume">Resume</a>' if r["resume_file"] else ""))
             return (f'<article class="req">{avatar(r["name"], *photo.get(r["candidate_id"], ("", "")))}<div class="who"><h3><a href="/dashboard/r/{r["id"]}">{e(r["name"])}</a>{src}{state}'
@@ -3799,10 +3840,13 @@ use them get restricted. RefSort never logs in to LinkedIn for you.</p></section
                         + (f'We email {e(first_name(r["name"]))} to let them know.' if can_tell else
                            'They asked outside RefSort, so RefSort can\'t email them: let them know yourself.') + '</small></form>')
         resume_btn = f'<a class="btn ghost" href="/dashboard/r/{rid}/resume">Download resume</a>' if r["resume_file"] else ""
-        quick = "" if r["status"] in ("referred", "declined") else (
+        quick = "" if r["status"] in ("referred", "declined", "expired") else (
             f'<form method="post" action="/dashboard/r/{rid}/status" class="quick">{csrf}<input type="hidden" name="note" value="{e(r["note"])}">'
             + ('' if r["status"] == "waiting" else '<button class="btn ghost small" name="status" value="waiting">Need more from them</button>')
             + '<button class="btn ghost small" name="status" value="declined">Not a fit</button></form>')
+        if r["status"] == "expired":
+            quick = ('<p class="notice">This ask closed because ' + ("its role is no longer on your careers page" if r["expired_why"] == "role"
+                     else f"it had no answer for {EXPIRE_DAYS} days") + '. The job seeker was told. You can still change its status below.</p>')
         src = f'<span class="src">{SOURCES[r["source"]]}</span>' if r["source"] in SOURCES else ""
         label = "Checking" if pend else VERDICTS.get(r["verdict"], "")
         face = store.q("SELECT photo_file, li_name FROM users WHERE id = ?", (r["candidate_id"],), one=True) if r["candidate_id"] else None
@@ -4463,6 +4507,7 @@ def strong_fit_drip(now=None):
 def message_digest_loop():
     while True:
         try:
+            expire_requests()
             send_status_emails()
             message_digest()
             strong_fit_drip()
