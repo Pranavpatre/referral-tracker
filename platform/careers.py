@@ -221,13 +221,14 @@ def read_page(url):
         title = " ".join(str(j.get("title") or "").split())[:200]
         link = urllib.parse.urljoin(base, str(j.get("url") or "").strip()) if j.get("url") else ""
         link = link if link.startswith("https://") and norm(link) in real else ""
-        if not title or (title.lower(), link) in seen:
+        # A title with no job link of its own on the page is most likely made up (example.com gave five): skip it.
+        if not title or not link or (title.lower(), link) in seen:
             continue
         seen.add((title.lower(), link))
         jobs.append({"id": "pg-" + hashlib.sha1(f"{title}|{link}".encode()).hexdigest()[:12], "title": title,
                      "team": " ".join(str(j.get("team") or "").split())[:120],
                      "location": " ".join(str(j.get("location") or "").split())[:200],
-                     "url": link or url, "description": fetch_jobs.strip_html(str(j.get("description") or ""))})
+                     "url": link, "description": fetch_jobs.strip_html(str(j.get("description") or ""))})
     jobs = jobs[:PAGE_ROLES]
     # Most pages list titles only: read the first job pages for their full text.
     todo = [j for j in jobs if j["url"] != url and norm(j["url"]) in real and len(j["description"]) < 400][:PAGE_DETAILS]

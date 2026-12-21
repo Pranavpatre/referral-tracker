@@ -55,7 +55,7 @@ b = req("/referrals", sid=ns)[1]; ok(all(x in b for x in ("Three steps to your f
 ok(b.count('id="page-link"') == 1 and "Finish setting up" not in b, "the steps once, not twice")
 ok(">Requests</span>" in nav("/referrals", ns) and ">Broadcast role</span>" in nav("/referrals", ns), "menu in plain words")
 nid = store.session(ns)["id"]; store.run("UPDATE users SET careers_url='https://example.test/jobs' WHERE id=?", (nid,))
-b = req("/profile/roles", sid=ns, data=dict(csrf=store.session(ns)["csrf"], back="requests"))[1]; ok("find roles on that careers page" in b and "Three steps" in b and "Change my careers page link" in b, "careers page we can't read: says so on Requests, not the account form")
+b = req("/profile/roles", sid=ns, data=dict(csrf=store.session(ns)["csrf"], back="requests"))[1]; ok("load roles from that page, so nothing was added" in b and "Three steps" in b and "Change my careers page link" in b, "careers page we can't read: says so on Requests, not the account form")
 ok("Ask Nia for a referral<" not in req("/@nia", sid=ns)[1] and "open roles aren't here yet" in req("/@nia", sid=ns)[1], "own page: no Ask yourself button, says what to load")
 # a job seeker who starts referring moves to that side
 req("/referrals?tab=sent", sid=sid); cid = store.session(sid)["id"]

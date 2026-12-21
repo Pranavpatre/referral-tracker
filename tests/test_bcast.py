@@ -68,24 +68,26 @@ ok(u["resume_name"] == "new.pdf" and not (store.data_dir() / "resumes" / old).ex
 
 # 2. referrer + broadcast
 rid_, rs, rc = user("ref@acme.example", 1, 1, "ref-person", "Acme")
+store.run("UPDATE users SET work_email = email, work_verified = 1 WHERE id = ?", (rid_,))
+ok("look like a job post from Acme" in txt(send("/broadcasts", dict(csrf=rc, title="BE", job_url="https://example.com/jobs/1"), rs)), "a link off the company's site and job boards is refused")
 b = txt(send("/referrals?tab=posts", sid=rs))
 ok("What can you refer for?" in b, "dashboard has broadcast form")
 ok("job post link" in txt(send("/broadcasts", dict(csrf=rc, title="BE", job_url="ftp://x"), rs)).lower(), "bad job link refused")
-s = send("/broadcasts", dict(csrf=rc, title="Senior Backend Engineer", job_url="https://jobs.example/123", location="Bangalore", note="<b>Payments</b> folks"), rs)
+s = send("/broadcasts", dict(csrf=rc, title="Senior Backend Engineer", job_url="https://jobs.acme.example/123", location="Bangalore", note="<b>Payments</b> folks"), rs)
 ok(s[0] == 303, "broadcast posted")
 ok(send("/broadcasts", dict(csrf=cc, title="X", job_url="https://a.b"), cs)[0] == 303 and store.q("SELECT COUNT(*) FROM broadcasts", one=True)[0] == 1,
    "candidate can't broadcast (sent to make a page)")
 b = txt(send("/@ref-person", sid=cs))
 ok("Senior Backend Engineer" in b and "is looking for" in b and "&lt;b&gt;Payments" in b, "the referrer's page shows it first, escaped")
-ok("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123" in b, "ask link carries the job")
+ok("/@ref-person/ask?job=https%3A%2F%2Fjobs.acme.example%2F123" in b, "ask link carries the job")
 ok(send("/broadcasts", sid=cs)[0] == 303 and send("/find", sid=cs)[0] == 303 and send("/broadcasts")[0] == 303, "no list of roles or people to browse")
 ok('href="/find"' not in b and 'href="/broadcasts"' not in b, "no links to them either")
 # ask from broadcast: job prefilled, profile resume used, portfolio + brief prefilled
-b = txt(send("/@ref-person/ask?job=https%3A%2F%2Fjobs.example%2F123", sid=cs))
-print([x in b for x in ('value="https://jobs.example/123"', "Your profile resume (new.pdf) goes with this", "https://github.com/cand", "I build payment systems.")])
-ok('value="https://jobs.example/123"' in b and "Your profile resume (new.pdf) goes with this" in b and "https://github.com/cand" in b
+b = txt(send("/@ref-person/ask?job=https%3A%2F%2Fjobs.acme.example%2F123", sid=cs))
+print([x in b for x in ('value="https://jobs.acme.example/123"', "Your profile resume (new.pdf) goes with this", "https://github.com/cand", "I build payment systems.")])
+ok('value="https://jobs.acme.example/123"' in b and "Your profile resume (new.pdf) goes with this" in b and "https://github.com/cand" in b
    and "I build payment systems." in b, "ask form prefilled from broadcast and profile")
-s = send("/@ref-person/ask", dict(csrf=cc, job_url="https://jobs.example/123", job_title="Senior Backend Engineer", job_desc="Build payment systems. " * 12, portfolio_url="https://github.com/cand", consent="1"), cs, files={})
+s = send("/@ref-person/ask", dict(csrf=cc, job_url="https://jobs.acme.example/123", job_title="Senior Backend Engineer", job_desc="Build payment systems. " * 12, portfolio_url="https://github.com/cand", consent="1"), cs, files={})
 req = store.q("SELECT * FROM requests ORDER BY id DESC LIMIT 1", one=True)
 ok(s[0] == 303 and req and req["resume_name"] == "new.pdf" and (store.data_dir() / "resumes" / req["resume_file"]).read_bytes() == PDF + b"2"
    and req["portfolio_url"] == "https://github.com/cand", "ask sent with profile resume and portfolio")
