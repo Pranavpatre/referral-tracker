@@ -54,3 +54,31 @@ server.send_status_emails(now=time.time() + 700)
 ok(any("didn't answer your request for Data Analyst at Acme within a month" in x[2] for x in mails), "the job seeker hears why")
 ok(server.expire_requests() == 0, "each closes once")
 ok("No answer within a month" in txt(send("/referrals?tab=sent", sid=cs)), "their list says why")
+
+# 3. daily reload from the job board
+store.run("UPDATE requests SET status = 'new', expired_why = '' WHERE id = ?", (b,))
+store.run("UPDATE users SET careers_url = 'https://boards.greenhouse.io/acme', roles_fetched_at = ?, roles_checked_at = 0 WHERE id = ?",
+          (time.time() - 2 * DAY, rid))
+calls = []
+board = {"jobs": [R1]}  # Data Analyst (role 2) has closed on the board
+def fake(token):
+    calls.append(token)
+    if board.get("boom"):
+        raise RuntimeError("board down")
+    return board["jobs"]
+server.fetch_jobs.FETCHERS["greenhouse"] = fake
+ok(server.daily_role_reload() == 1 and calls == ["acme"], "a referrer not reloaded for a day is re-read from their board")
+ok(row(b)["status"] == "expired" and row(b)["expired_why"] == "role" and row(b)["role_title"] == "Data Analyst", "and asks for a closed role close")
+ok({r["id"] for r in store.roles(rid)} == {"1"}, "their roles are the board's now")
+ok(server.daily_role_reload() == 0 and len(calls) == 1, "not again the same day")
+e2 = ask(role_id="1")
+store.run("UPDATE users SET roles_fetched_at = ?, roles_checked_at = ? WHERE id = ?", (time.time() - 2 * DAY, time.time() - 2 * DAY, rid))
+board["jobs"] = []
+ok(server.daily_role_reload() == 0 and len(calls) == 2 and row(e2)["status"] == "new" and store.roles(rid), "an empty read changes nothing")
+store.run("UPDATE users SET roles_checked_at = ? WHERE id = ?", (time.time() - 2 * DAY, rid))
+board["boom"] = True
+ok(server.daily_role_reload() == 0 and row(e2)["status"] == "new" and store.roles(rid), "a failed read changes nothing")
+ok(server.daily_role_reload() == 0 and len(calls) == 3, "and isn't retried every minute")
+store.run("UPDATE users SET careers_url = 'https://acme.example/careers', roles_checked_at = 0 WHERE id = ?", (rid,))
+server.careers.board_in_page = lambda url: None
+ok(server.daily_role_reload() == 0 and len(calls) == 3, "a careers page with no board isn't read (that costs credits)")

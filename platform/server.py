@@ -306,6 +306,43 @@ def expire_requests(referrer_id=None, now=None, titles=None):
     return len(done)
 
 
+RELOAD_EVERY = 86400  # each referrer's roles are re-read from their job board this often
+RELOAD_BATCH = 5      # referrers per pass of the once-a-minute loop, so a restart doesn't hit every board at once
+
+
+def daily_role_reload(now=None):
+    """Re-read open roles from each referrer's job board once a day, then close asks whose role is gone. Only job boards
+    (Greenhouse, Lever and the rest, directly or found on the careers page): a page RefSort reads with Firecrawl costs credits,
+    so those referrers reload by hand. A failed or empty read changes nothing."""
+    now = now or time.time()
+    due = store.q("""SELECT id, careers_url FROM users WHERE gives_referrals = 1 AND careers_url != ''
+                     AND COALESCE(roles_checked_at, 0) < ? AND COALESCE(roles_fetched_at, 0) < ?
+                     AND EXISTS (SELECT 1 FROM roles WHERE referrer_id = users.id) ORDER BY COALESCE(roles_checked_at, 0) LIMIT ?""",
+                  (now - RELOAD_EVERY, now - RELOAD_EVERY, RELOAD_BATCH))
+    done = 0
+    for u in due:
+        store.run("UPDATE users SET roles_checked_at = ? WHERE id = ?", (now, u["id"]))
+        try:
+            ats, token = fetch_jobs.detect(u["careers_url"])
+            if not ats:
+                ats, token = careers.board_in_page(u["careers_url"]) or (None, None)
+            if not ats or not (re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", token or "") and token.strip(".")):
+                continue
+            jobs = fetch_jobs.FETCHERS[ats](token)
+        except Exception as ex:
+            sys.stderr.write(f"roles reload {u['id']} failed: {ex}\n")
+            continue
+        if not jobs:
+            continue
+        before = {r["id"]: r["title"] for r in store.roles(u["id"])}
+        store.save_roles(u["id"], jobs)
+        expire_requests(u["id"], titles=before, now=now)
+        if {j["id"] for j in jobs} - set(before):
+            fitcheck.refresh(u["id"])
+        done += 1
+    return done
+
+
 def send_status_emails(now=None):
     """Email candidates about changes that have stood for UNDO_WINDOW."""
     now = now or time.time()
@@ -4507,6 +4544,7 @@ def strong_fit_drip(now=None):
 def message_digest_loop():
     while True:
         try:
+            daily_role_reload()
             expire_requests()
             send_status_emails()
             message_digest()
