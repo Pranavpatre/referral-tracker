@@ -1,7 +1,7 @@
 """Signed-out visitors see the homepage and sign-up, nothing else."""
 exec(open("test_insights.py").read().split("ref, sref, cref = user(")[0].replace("8792","8798"))
 h = req("/")[1]; nav = h.split("</header>")[0]
-ok('class="side refer" href="/signup?next=/dashboard"' in h and 'class="side seek" href="/signup?next=/get-referred"' in h, "both homepage buttons open sign-up")
+ok('href="/signup?next=/dashboard">Make my free referral page' in h and 'href="/signup?next=/get-referred">Get referred' in h, "both homepage buttons open sign-up")
 ok("/login" in nav and "/signup" in nav and not any(x in nav for x in ('"/refer"', '"/get-referred"', '"/broadcasts"')), "menu: log in and sign up only")
 ref, sref, _ = user("ref@acme.com", profile_done=1, gives_referrals=1, company="Acme", handle="ref-acme", accepting=1, name="Ravi Kumar")
 for p_, to in (("/refer", "/signup?next=/dashboard"), ("/get-referred", "/signup?next=/get-referred"), ("/broadcasts", "/"), ("/find", "/"),

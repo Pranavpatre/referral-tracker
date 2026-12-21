@@ -1128,30 +1128,30 @@ class App(BaseHTTPRequestHandler):
 <li>Uses Go and Postgres, both must-haves for the role</li><li>Already in Bengaluru, where the team is</li></ul></div>
 <div><h4>What doesn't</h4><ul><li>No sign of leading a team, which the role prefers</li><li>Kafka isn't on the resume</li></ul></div></div>
 <p class="demo-next"><b>We couldn't tell</b> Notice period. Ask before you refer.</p></div></section>"""
-    HOW = """<section class="how" aria-labelledby="how-h"><span class="eyebrow">How it works for referrers</span><h2 id="how-h">From DM pile to a sorted list.</h2>
-<ol class="how-steps"><li><b>Set up your page</b><span>Six short questions: your name, company, title, work email and careers page. We load the open roles from it, and you can reload them any time.</span></li>
-<li><b>Share one link</b><span>Put it in your LinkedIn bio, or send it to whoever asks in DMs. Requests start only once you share it: nobody can browse to your page.</span></li>
-<li><b>Read a sorted list</b><span>Each request comes with the resume and a fit check: what fits, what doesn't, what's unknown. Strong fits first.</span></li>
-<li><b>Mark who you referred</b><span>Refer them in your company's own referral tool, then tap "I've referred them". RefSort tells them; it doesn't submit anything for you.</span></li></ol></section>"""
+    HOW = """<section class="how" aria-labelledby="how-h"><span class="eyebrow">How it works</span><h2 id="how-h">From unread inbox to your top fits in four steps.</h2>
+<ol class="how-steps"><li><b>Share one link</b><span>Put refsort.com/@you in your LinkedIn bio or your DM replies. Safeguards are on from the start: 10 asks a week, a pause switch, and decline without a reply.</span></li>
+<li><b>Every ask is checked</b><span>People send a resume, a short note, their expected pay and the job link. RefSort checks it against the role's must-haves, seniority and location, and writes out strengths and gaps.</span></li>
+<li><b>Refer the best first</b><span>Read a ranked list instead of chat threads. Take the top fits and submit them in your company's own referral portal.</span></li>
+<li><b>Better bonus odds</b><span>People who fit the role are more likely to be hired, so more of your referrals can turn into a bonus. Bonuses are paid by your employer, under its own policy.</span></li></ol></section>"""
+
+    WINS = """<section class="aud" aria-labelledby="aud-h"><h2 id="aud-h">One product. Better outcomes on both sides.</h2><div class="aud-cards">
+<div class="aud-card refer"><span class="eyebrow">For referrers</span><h3>Refer strong fits, not whoever pings loudest.</h3>
+<ul><li>One bio link instead of scattered LinkedIn DMs and email threads</li><li>Every ask scored, with strengths and gaps written out</li>
+<li>A weekly limit (10 by default), one-click pause and silent declines</li></ul><a class="btn" href="{REFER}">Start referring →</a></div>
+<div class="aud-card seek"><span class="eyebrow">For job seekers</span><h3>Get seen, not buried.</h3>
+<ul><li>One structured ask: resume, note, expected pay and job link</li><li>Checked against the real opening before the referrer reads it</li>
+<li>Strong fits rise to the top instead of sinking in an inbox</li></ul><a class="btn ghost" href="{SEEK}">Get referred →</a></div></div>
+<p class="aud-co"><b>For companies:</b> better hires, matched to the role's must-haves and vouched for by employees who know them.</p></section>"""
 
     FAQ = """<section class="faq" aria-labelledby="faq-h"><span class="eyebrow">Before you sign up</span><h2 id="faq-h">Questions referrers ask first</h2>
-<details><summary>Is it free?</summary><p>Yes. There's no paid plan for referrers or job seekers today.</p></details>
-<details><summary>Who can see my page?</summary><p>Anyone with the link. Once your work email is confirmed, your page can also show up in search. Requests, resumes and your notes are private to you.</p></details>
-<details><summary>Does my employer's referral policy still apply?</summary><p>Yes. RefSort sorts the requests you get; whether you can refer someone, and for which roles, is up to your employer's policy. RefSort isn't affiliated with any employer.</p></details>
-<details><summary>How do I stop a flood of requests?</summary><p>Only people who've confirmed their name with LinkedIn can ask. You set a weekly limit (10 by default), and each job seeker can have 3 open requests at a time. You can pause your page with one switch, decline without writing a reply, or delete the page.</p></details>
-<details><summary>Why LinkedIn, and is Gmail needed?</summary><p>Job seekers confirm their name with LinkedIn sign-in; RefSort gets only their name, email and photo, never connections or messages. Referrers can optionally upload LinkedIn's own data export to bring in old requests. Gmail isn't used.</p></details>
-<details><summary>What happens when I click "I've referred them"?</summary><p>RefSort records it and tells the job seeker. You still put them forward in your company's referral tool; RefSort never submits anything there.</p></details>
-<details><summary>Can I delete my data?</summary><p>Yes, any time, from Account. Deleting removes your profile, your page, every request you sent or received and their resumes, straight away. You can also download all of it first.</p></details></section>"""
+<details><summary>Is RefSort free?</summary><p>Yes. Making your referral page and sending a request through someone's link are both free.</p></details>
+<details><summary>Does using RefSort conflict with my company's referral policy?</summary><p>No money changes hands on RefSort. It only takes in and checks requests; you decide who to refer and submit them in your company's own referral portal, under its policy. RefSort isn't affiliated with any employer.</p></details>
+<details><summary>How do I control how many requests I get?</summary><p>You set a weekly limit (10 by default), and each job seeker can have 3 open requests at a time. One switch pauses your page and hides the ask form, and you can decline without writing a reply.</p></details>
+<details><summary>How does the fit check work, and what about bonuses?</summary><p>Each request is checked against the job's must-haves, seniority and location, with the strengths and gaps written out. You make the call. Referral bonuses are set and paid only by your employer, under its own eligibility and probation rules.</p></details>
+<details><summary>Who can see resumes and details?</summary><p>An ask is private: only the referrer it was sent to, and the person who sent it, can see it, its resume and their photo. More on our <a href="/privacy">privacy page</a>.</p></details></section>"""
 
-    WINS = """<section class="wins"><div class="win"><span class="eyebrow">For candidates</span><h3>Get seen, not buried.</h3>
-<ul><li>Ask on one page: resume, note, expected pay, job link</li><li>Checked against the real opening</li>
-<li>If you fit, you're at the top of the list</li></ul></div>
-<div class="win"><span class="eyebrow">For referrers</span><h3>Refer the best. Earn your company's bonus.</h3>
-<ul><li>Every request scored against your open roles</li><li>Strengths and gaps written out</li>
-<li>Refer people you can stand behind</li></ul></div>
-<div class="win"><span class="eyebrow">For companies</span><h3>Better hires through referrals.</h3>
-<ul><li>Referrals matched to the role's must-haves</li><li>Vouched for by employees who know them</li>
-<li>Candidates who can do the job</li></ul></div></section>"""
+    CLOSE = """<section class="close-band"><h2>Stop digging through unread referral DMs.</h2><p>RefSort — Your referral assistant.</p>
+<a class="btn" href="{REFER}">Make my free referral page →</a></section>"""
 
     def home(self):
         u = self.user()
@@ -1161,18 +1161,17 @@ class App(BaseHTTPRequestHandler):
             return self.redirect("/referrals?tab=requests" if side_of(u) == "refer" else "/referrals?tab=sent")
         refer, seek = (("/profile?as=referrer", "/profile?as=candidate&amp;next=/get-referred") if u else
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
-        body = f"""<div class="landing"><div class="home-fold"><section class="choose-hero"><span class="eyebrow">Your referral receptionist</span>
+        body = f"""<div class="landing"><div class="home-fold hero2"><section class="choose-hero"><span class="eyebrow">RefSort — Your referral assistant.</span>
 <h1><span class="h-line">Turn messy referral DMs</span> <span class="h-line">into a role-sorted shortlist.</span></h1>
-<p class="hero-sub">One link for every "can you refer me?" Each request is checked against your company's open roles, with the fit explained.</p>
-<p class="which">Which side are you on?</p></section>
-<section class="choose"><a class="side refer" href="{refer}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I work at a company</span><h2>Refer</h2>
-<p>One clean page for every referral request.<br>Sorted by fit, so the strong fits come first.</p>
-<span class="go">Start referring <span class="arr">→</span></span></a>
-<a class="side seek" href="{seek}"><span class="sort" aria-hidden="true"><i></i><i></i><i></i></span><span class="eyebrow">I'm looking for my next job</span><h2>Get referred</h2>
-<p>Requests that get seen, not lost in DMs.<br>You're told the moment yours moves.</p>
-<span class="go">Get referred <span class="arr">→</span></span></a></section>
-<ul class="trust-strip"><li>Free for referrers</li><li>Your page is public to anyone with the link</li><li>Not affiliated with your employer</li><li>Pause or close your page any time</li></ul></div>
-{self.EXAMPLE.replace("{FIT}", e(FIT_HOW()))}{self.HOW}{self.WINS}{self.FAQ}</div>"""
+<p class="hero-sub">One link for your bio. Every ask checked against real open roles — so you refer strong fits in minutes and stop leaving bonuses on the table.</p>
+<p class="cta"><a class="btn big" href="{refer}">Make my free referral page →</a></p>
+<p class="alt">Looking for a referral? <a href="{seek}">Get referred →</a></p>
+<p class="micro">Free for referrers · You still submit in your own company portal</p></section>
+<aside class="inbox" aria-label="Example of a sorted list, with made-up roles"><p class="inbox-h">6 asks sorted <small>Example</small></p>
+<div class="ask-row strong"><b>Senior Product Manager</b><span class="verdict strong">Strong fit</span><small>Must-haves met · Seniority match · Location match</small></div>
+<div class="ask-row partial"><b>Growth Lead</b><span class="verdict possible">Partial fit</span><small>Strong channel depth · Missing B2B requirement</small></div>
+<div class="ask-row weak"><b>Backend Engineer</b><span class="verdict weak">Weak fit</span><small>Stack mismatch · Junior vs. staff scope</small></div></aside></div>
+{self.HOW}{self.WINS.replace("{REFER}", refer).replace("{SEEK}", seek)}{self.FAQ}{self.CLOSE.replace("{REFER}", refer)}</div>"""
         self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
 
     def refer_page(self):
@@ -1715,7 +1714,7 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
             other = (f'<span class="muted">New here?</span> <a href="/signup{q}">Sign up</a>'
                      f' <span class="muted">·</span> <a href="/forgot">Forgot your password?</a>')
             intro = ""
-        side = "Your referral receptionist."
+        side = "Your referral assistant."
         google = ((f'<a class="btn google" href="/auth/google{q}">{GOOGLE_LOGO}Continue with Google</a>' if google_signin() else "")
                   + (f'<a class="btn google" href="/auth/linkedin{q}">{LINKEDIN_LOGO}Continue with LinkedIn</a>' if linkedin_signin() else ""))
         google += '<div class="or"><span>or</span></div>' if google else ""

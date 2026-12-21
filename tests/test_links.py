@@ -2,11 +2,11 @@ exec(open("test_insights.py").read().split("ref, sref, cref = user(")[0].replace
 adm, sadm, cadm = user("boss@admin.test", profile_done=1)
 def signup(email, ua): return req("/signup", data=dict(email=email, password="password123"), ua=ua)
 row = lambda em: store.q("SELECT * FROM users WHERE email=?", (em,), one=True)
-b = req("/")[1]; ok("Every request, checked and explained" in b and "made-up candidate" in b, "example on homepage, labelled made-up")
+b = req("/")[1]; ok("6 asks sorted" in b and "Example" in b and "Strong fit" in b, "example on homepage, labelled as an example")
 def land(path, **k):
     """Open a page the way a browser does: a signed-out visitor is sent on to sign-up."""
     s, b, h = req(path, **k); return req(h["Location"], **k) if s == 303 else (s, b, h)
-ok("Get paid for it" not in b and "company's bonus" in b, "bonus wording")
+ok("Get paid for it" not in b and "paid by your employer" in b, "bonus wording")
 A="Mozilla/5.0 AAA"; C="Mozilla/5.0 CCC"; D="Mozilla/5.0 DDD"
 land("/refer?via=LinkedIn%20Post%201", ua=A, ref="https://www.linkedin.com/"); req("/?via=later", ua=A); req("/signup", ua=A); signup("a@x.com", A)
 ok((row("a@x.com")["signup_link"], row("a@x.com")["signup_source"]) == ("linkedin-post-1", "linkedin.com"), "first link wins, tidied, with site")
