@@ -254,7 +254,11 @@ def db():
                                  ("users", "roles_checked_at", "REAL DEFAULT 0"),
                                  # Who can ask a referrer: open (a readable link search engines may list) or known (an unguessable
                                  # link kept out of search). New pages start on known; pages made before this stay open.
-                                 ("users", "who_asks", "TEXT DEFAULT 'open'")):
+                                 ("users", "who_asks", "TEXT DEFAULT 'open'"),
+                                 # The job post a referrer pasted with a role they added, so nobody who asks has to.
+                                 ("broadcasts", "description", "TEXT DEFAULT ''"),
+                                 # A role that isn't on the referrer's page: where the job seeker found it, and its job ID there.
+                                 ("requests", "found_on", "TEXT DEFAULT ''"), ("requests", "job_id", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()

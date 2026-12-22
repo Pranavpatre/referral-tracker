@@ -2,7 +2,7 @@
 """Fetch a company's open roles from its public careers board.
 
 Supports the public, unauthenticated job-board APIs of Greenhouse, Lever,
-Ashby, SmartRecruiters, Workable and Workday (the feed its own careers pages use). Writes normalized jobs to jobs.json in the
+Ashby, SmartRecruiters, Workable, and Workday, Darwinbox and Oracle Recruiting (the feeds their own careers pages use). Writes normalized jobs to jobs.json in the
 tracker's data directory and prints a short summary.
 
 Exit codes: 0 ok, 2 unsupported careers URL (caller should fall back to
@@ -72,6 +72,17 @@ def detect(url):
         site = next((x for x in parts if not re.fullmatch(r"[a-z]{2}-[A-Z]{2}|[a-z]{2}", x)), "")
         if len(labels) == 4 and re.fullmatch(r"wd\d{1,3}", labels[1]) and site and site not in ("job", "wday"):
             return "workday", f"{labels[0]}.{labels[1]}.{site}"
+    m = re.fullmatch(r"([a-z0-9-]{1,63})\.darwinbox\.(in|com)", host)
+    if m and m[1] not in ("www", "explore", "help", "support", "blog"):
+        # /ms/candidatev2/<company>/careers/...: a group can have several companies; "main" is the usual one.
+        site = next((a for a, b in zip(parts, parts[1:]) if b == "careers" and re.fullmatch(r"[a-z0-9]{1,40}", a)
+                     and a not in ("candidate", "candidatev2")), "main")
+        return "darwinbox", f"{m[1]}.{m[2]}.{site}"
+    m = re.fullmatch(r"([a-z0-9-]{1,63})\.fa\.([a-z0-9-]{1,20})\.oraclecloud\.com(?::443)?", host)
+    if m:  # /hcmUI/CandidateExperience/en/sites/<site>/...: one Oracle customer can run several sites
+        site = next((b for a, b in zip(parts, parts[1:]) if a == "sites" and re.fullmatch(r"[A-Za-z0-9_-]{1,60}", b)), "")
+        if site:
+            return "oracle", f"{m[1]}.{m[2]}.{site}"
     return None, None
 
 
@@ -234,6 +245,119 @@ def fetch_workday(token):
     return out
 
 
+DB_MAX = 200  # roles kept from a Darwinbox site; each description is one more call
+
+
+def darwinbox_parts(token):
+    """(site, its candidate API, company) for a token like 'zepto.in.main', or None if it isn't one."""
+    m = re.fullmatch(r"([a-z0-9-]{1,63})\.(in|com)\.([a-z0-9]{1,40})", token or "")
+    return (f"https://{m[1]}.darwinbox.{m[2]}", f"https://{m[1]}.darwinbox.{m[2]}/ms/candidateapi", m[3]) if m else None
+
+
+def darwinbox_page(token, page=1, limit=100):
+    """One page of a Darwinbox site's public job list. Raises if there is no such site, so an answer with no jobs means none are open."""
+    _, api, company = darwinbox_parts(token)
+    req = urllib.request.Request(f"{api}/job/alljobs?companyId={company}", json.dumps({"page": page, "limit": limit}).encode(), method="POST",
+                                 headers={"User-Agent": UA, "Accept": "application/json", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    if data.get("status") != "success" or not isinstance(data.get("data"), list):
+        raise ValueError("no job list")
+    return data
+
+
+def darwinbox_job(token, job_id):
+    """One Darwinbox job's description."""
+    _, api, company = darwinbox_parts(token)
+    return strip_html(get_json(f"{api}/job/{job_id}?companyId={company}")["message"]["job"][0].get("jd") or "")
+
+
+def fetch_darwinbox(token):
+    from concurrent.futures import ThreadPoolExecutor
+    if not darwinbox_parts(token):
+        raise ValueError("not a Darwinbox site")
+    site, _, company = darwinbox_parts(token)
+    rows, page = [], 1
+    while len(rows) < DB_MAX:
+        data = darwinbox_page(token, page)
+        rows += data["data"]
+        if not data["data"] or len(rows) >= int(data.get("job_counts") or 0):
+            break
+        page += 1
+    rows = list({r["id"]: r for r in rows if re.fullmatch(r"[0-9a-zA-Z]{1,64}", str(r.get("id") or ""))}.values())[:DB_MAX]
+
+    def text(r):
+        try:
+            return darwinbox_job(token, r["id"])
+        except Exception:  # one role failing keeps the rest
+            return ""
+    with ThreadPoolExecutor(8) as pool:
+        texts = list(pool.map(text, rows))
+    clean = lambda x: " ".join(str(x or "").split()).replace(" ,", ",")
+    return [{
+        "id": f"db-{r['id']}",
+        "title": clean(r.get("title") or r.get("designation_display_name") or r.get("designation_name")),
+        "team": clean(r.get("department_name_only")),
+        "location": clean(r.get("locations")),
+        "url": f"{site}/ms/candidatev2/{company}/careers/jobDetails/{r['id']}",
+        "description": t,
+    } for r, t in zip(rows, texts)]
+
+
+OR_MAX = 500  # roles kept from an Oracle site; each description is one more call
+
+
+def oracle_parts(token):
+    """(host, site) for a token like 'egug.us2.CX_1', or None if it isn't one."""
+    m = re.fullmatch(r"([a-z0-9-]{1,63})\.([a-z0-9-]{1,20})\.([A-Za-z0-9_-]{1,60})", token or "")
+    return (f"https://{m[1]}.fa.{m[2]}.oraclecloud.com", m[3]) if m else None
+
+
+def oracle_page(token, offset=0, limit=100):
+    """One page of an Oracle careers site's public job list: {"TotalJobsCount": n, "requisitionList": [...]}."""
+    host, site = oracle_parts(token)
+    return get_json(f"{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations"
+                    f"&finder=findReqs;siteNumber={site},limit={limit},offset={offset},sortBy=POSTING_DATES_DESC")["items"][0]
+
+
+def oracle_job(token, job_id):
+    """(team, description) of one Oracle job."""
+    host, site = oracle_parts(token)
+    d = get_json(f"{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true"
+                 f"&finder=ById;Id=%22{urllib.parse.quote(str(job_id), safe='')}%22,siteNumber={site}")["items"][0]
+    return d.get("Category") or "", strip_html("<br>".join(d.get(k) or "" for k in (
+        "ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr")))
+
+
+def fetch_oracle(token):
+    from concurrent.futures import ThreadPoolExecutor
+    if not oracle_parts(token):
+        raise ValueError("not an Oracle careers site")
+    host, site = oracle_parts(token)
+    first = oracle_page(token)
+    rows = list(first.get("requisitionList") or [])
+    with ThreadPoolExecutor(4) as pool:
+        for page in pool.map(lambda o: oracle_page(token, o), range(100, min(int(first.get("TotalJobsCount") or 0), OR_MAX), 100)):
+            rows += page.get("requisitionList") or []
+    rows = list({str(r["Id"]): r for r in rows if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", str(r.get("Id") or ""))}.values())[:OR_MAX]
+
+    def detail(r):
+        try:
+            return oracle_job(token, r["Id"])
+        except Exception:  # one role failing keeps the rest
+            return "", ""
+    with ThreadPoolExecutor(12) as pool:
+        details = list(pool.map(detail, rows))
+    return [{
+        "id": f"or-{r['Id']}",
+        "title": " ".join((r.get("Title") or "").split()),
+        "team": team,
+        "location": "; ".join(dict.fromkeys(x for x in [r.get("PrimaryLocation")] + [s.get("Name") for s in r.get("secondaryLocations") or []] if x)),
+        "url": f"{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{r['Id']}",
+        "description": text,
+    } for r, (team, text) in zip(rows, details)]
+
+
 FETCHERS = {
     "greenhouse": fetch_greenhouse,
     "lever": fetch_lever,
@@ -241,6 +365,8 @@ FETCHERS = {
     "smartrecruiters": fetch_smartrecruiters,
     "workable": fetch_workable,
     "workday": fetch_workday,
+    "darwinbox": fetch_darwinbox,
+    "oracle": fetch_oracle,
 }
 
 
@@ -263,7 +389,7 @@ def main():
         if prev.get("ats") in FETCHERS and prev.get("board"):
             ats, token, url = prev["ats"], prev["board"], prev.get("url") or url
     if not ats:
-        print(f"UNSUPPORTED: {url} is not a recognized Greenhouse/Lever/Ashby/SmartRecruiters/Workable/Workday board. "
+        print(f"UNSUPPORTED: {url} is not a recognized Greenhouse/Lever/Ashby/SmartRecruiters/Workable/Workday/Darwinbox/Oracle board. "
               "Read the page another way and save roles with `tracker.py save-jobs`.", file=sys.stderr)
         return 2
     try:
