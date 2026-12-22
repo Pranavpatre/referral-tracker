@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "refe
 from tracker import WEIGHTS, apply_rubric  # noqa: E402
 
 MODEL = "claude-sonnet-5-5"  # about half the cost of Opus per fit check
+IMPORTED = ("linkedin", "gmail")  # requests.source values for asks that came from an export, not a RefSort form
 STOP = set("""a an and are as at be by for from has have i in is it of on or our that the this to
 we will with you your their they them who what when where which while within role team work
 working experience years year job company position about all also can more new not other
@@ -751,8 +752,11 @@ def run(request_id):
     text = candidate_text(req, resume)
     others = shortlist(referrer["id"], text, exclude=role["id"] if role else "")
     engine = "basic"
+    # Asks brought in from a referrer's LinkedIn or Gmail export were never sent through RefSort, so those people
+    # didn't agree to an AI check: they keep the basic match and their resumes never go to Claude.
+    imported = req["source"] in IMPORTED
     try:
-        if _claude_available():
+        if _claude_available() and not imported:
             result = (_claude_fit(referrer, req, role, others, resume_bytes, note) if role
                       else _claude_match(referrer, req, resume_bytes, note))
             engine = "claude"
