@@ -36,7 +36,7 @@ ok(raw("/photos/"+f1)[0]==404 and raw("/photos/"+f1,sid)[0]==200, "before the pa
 b=get("/profile?as=referrer&all=1",f"sid={sid}")[1]; ok(f1 in b and "Remove my photo" in b and "Use my LinkedIn photo" in b, "shown on the referrer form")
 csrf=store.session(sid)["csrf"]; base=dict(csrf=csrf,name="Lin Kedin",linkedin_url="https://www.linkedin.com/in/lin",company="Acme",**{"as":"referrer"})
 s,_,h=post("/profile",sid,base); ok(s==303 and row("lin@gmail.com")["photo_file"]==f1,"kept on save")
-b=get("/@lin")[1]; ok(f'src="/photos/{f1}"' in b and raw("/photos/"+f1)[0]==200 and raw("/photos/"+f1)[2]=="image/jpeg", "public page shows it")
+b=get("/@"+row("lin@gmail.com")["handle"])[1]; ok(f'src="/photos/{f1}"' in b and raw("/photos/"+f1)[0]==200 and raw("/photos/"+f1)[2]=="image/jpeg", "public page shows it")
 s,b,_=post("/profile",sid,base,{"photo":("x.png",pic(300,200,"PNG"))}); f2=row("lin@gmail.com")["photo_file"]
 ok(s==200 and f2!=f1 and not p.exists() and raw("/photos/"+f1)[0]==404 and f2 in b,"upload replaces it and deletes the old file")
 for nm,d in (("gif",pic(50,50,"GIF")),("html",b"<script>alert(1)</script>"),("svg",b"<svg xmlns='http://www.w3.org/2000/svg'/>"),("cut",pic()[:200])):
@@ -59,7 +59,7 @@ ok(button(OK,q="error=user_cancelled")[1]["Location"].endswith("photo=cancelled"
 ok(button(OK,sid="")[0]==303 and row("lin@gmail.com")["photo_file"]==f3,"signed out: nothing changes")
 ok(post("/profile/photo/linkedin",sid,{"csrf":"bad"})[0]==403,"needs the form token")
 post("/profile",sid,{**base,"photo_remove":"1"}); ok(row("lin@gmail.com")["photo_file"]=="" and not list((store.data_dir()/"photos").iterdir()),"remove deletes it")
-ok("has-photo\"" not in get("/@lin")[1],"page fine without one")
+ok("has-photo\"" not in get("/@"+row("lin@gmail.com")["handle"])[1],"page fine without one")
 # job seeker: optional, and only for the people they ask
 sid2=signin("l2","cand@gmail.com",OK); ok(bool(row("cand@gmail.com")["photo_file"]),"filled while undecided")
 cv=b"%PDF-1.4 x"; s,_,_=post("/profile",sid2,dict(csrf=store.session(sid2)["csrf"],name="C",linkedin_url="https://www.linkedin.com/in/c",seeking="Dev",**{"as":"candidate"}),{"resume":("a.pdf",cv)})

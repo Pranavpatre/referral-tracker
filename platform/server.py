@@ -148,8 +148,8 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
                         ("favicon-180.png", "image/png"), ("bell.js", "text/javascript; charset=utf-8"), ("party.js", "text/javascript; charset=utf-8"), ("primary.svg", "image/svg+xml"), ("reversed.svg", "image/svg+xml"),
                         ("akt-400.woff2", "font/woff2"), ("akt-500.woff2", "font/woff2"), ("akt-700.woff2", "font/woff2"),
                         ("symbol.svg", "image/svg+xml"), ("pile.jpg", "image/jpeg"),
-                        ("barlow-700.woff2", "font/woff2"), ("barlow-800.woff2", "font/woff2"), ("plex-500.woff2", "font/woff2"), ("plex-600.woff2", "font/woff2"),
-                        ("flow-share-link.jpg", "image/jpeg"), ("flow-fit-check.jpg", "image/jpeg"), ("flow-ranked-shortlist.jpg", "image/jpeg"), ("flow-referrer-page.jpg", "image/jpeg"),
+                        ("jakarta-600.woff2", "font/woff2"), ("inter-400.woff2", "font/woff2"), ("inter-500.woff2", "font/woff2"), ("inter-600.woff2", "font/woff2"), ("plex-500.woff2", "font/woff2"),
+                        ("hero.mp4", "video/mp4"), ("hero-poster.webp", "image/webp"), ("og.png", "image/png"), ("home.js", "text/javascript; charset=utf-8"),
                         ("kit.js", "text/javascript; charset=utf-8"), ("careers.js", "text/javascript; charset=utf-8"), ("profile.js", "text/javascript; charset=utf-8"), ("track.js", "text/javascript; charset=utf-8"),
                         ("heat.js", "text/javascript; charset=utf-8"), ("wait.js", "text/javascript; charset=utf-8")]
 }
@@ -159,6 +159,8 @@ ASSETS = {  # brand files from refsort-brand/, served from this origin so the CS
 _V = hashlib.sha256(ASSETS["favicon.svg"][0]).hexdigest()[:8]
 ICON_LINKS = (f'<link rel="icon" type="image/svg+xml" href="/favicon.svg?v={_V}"><link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png?v={_V}">'
               f'<link rel="apple-touch-icon" href="/assets/favicon-180.png?v={_V}">')
+
+_HV = hashlib.sha256(ASSETS["hero.mp4"][0]).hexdigest()[:8]  # a new video gets a new address, so nobody keeps the old one
 
 CONTACT = os.environ.get("CONTACT_EMAIL", "")
 FOOTER = ('<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
@@ -417,13 +419,17 @@ def shell(user, body, here, side=""):
 <div class="stage"><div class="topbar">{bell(user)}</div><main>{body}</main></div>"""
 
 
-def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, index=False, side=""):
-    """index=True: a public page search engines may list, with a description and canonical link. Others are noindex."""
+def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, index=False, side="", hide=False):
+    """index=True: a public page search engines may list, with a description and canonical link. Others are noindex.
+    hide=True: keeps the link preview but asks search engines not to list it (a private referral page)."""
     if user:  # still setting up: no menu to wander into, only a way out
         nav = (f'<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
                '<button class="link">Log out</button></form>')
     else:
         nav = '<a href="/login">Log in</a><a class="btn small" href="/signup">Sign up</a>'
+        if here == "/":
+            nav = ('<span class="hp-links"><a href="#how">How it works</a><a href="#referrers">For referrers</a><a href="#seekers">For job seekers</a>'
+                   '<a href="#faq">FAQ</a></span><a href="/login">Log in</a><a class="btn small" href="/signup?next=/dashboard">Make my free page</a>')
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     d = e(desc or SITE_DESC)
     meta += f'<meta name="description" content="{d}">'
@@ -432,8 +438,9 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
         meta += (f'<link rel="canonical" href="{e(url)}"><meta property="og:type" content="website">'
                  f'<meta property="og:site_name" content="RefSort"><meta property="og:title" content="{e(title)}">'
                  f'<meta property="og:description" content="{d}"><meta property="og:url" content="{e(url)}">'
-                 '<meta name="twitter:card" content="summary">')
-    elif not index:
+                 + (f'<meta property="og:image" content="{e(PUBLIC_URL)}/assets/og.png?v={_HV}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
+                    '<meta name="twitter:card" content="summary_large_image">' if here == "/" else '<meta name="twitter:card" content="summary">'))
+    if hide or not index:
         meta += '<meta name="robots" content="noindex">'
     if bar and user and not user["email_verified"]:
         nav_note = (f'<div class="verify-bar">Confirm your email: we sent a link to <b>{e(user["email"])}</b>. '
@@ -441,9 +448,10 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
                     f'<form method="post" action="/verify/resend" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
                     f'<button class="link">Send it again</button></form></div>')
         body = nav_note + body
-    inner = shell(user, body, here, side) if user and user["profile_done"] else f"""<header class="top{" signed" if user else ""}"><a class="logo" href="/"><img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
+    mark = '<img class="mark" src="/assets/symbol.svg" alt="">' if here == "/" else ""  # home: the R above the name
+    inner = shell(user, body, here, side) if user and user["profile_done"] else f"""<header class="top{" signed" if user else ""}"><a class="logo" href="/">{mark}<img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
 <main>{body}</main>""" + (f"""
-<footer><div class="in"><img src="/assets/primary.svg" alt="RefSort"><span>{FOOTER}</span></div></footer>""" if here == "/" else "")
+<footer><div class="in"><span class="sign"><img src="/assets/reversed.svg" alt="RefSort">© {time.gmtime().tm_year} RefSort</span><span>{FOOTER}</span></div></footer>""" if here == "/" else "")
     theme = f' data-theme="{e(user["theme"])}"' if user and user["profile_done"] and user["theme"] in ("dark", "auto") else ""
     return f"""<!doctype html><html lang="en"{theme}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
@@ -488,7 +496,7 @@ def sitemap_xml(base):
     """The homepage, the legal pages, and every referrer page that is taking requests and has a confirmed work email."""
     pages = [("/", None), ("/privacy", None), ("/terms", None)]
     for u in store.q("SELECT handle, work_verified, work_email FROM users WHERE gives_referrals = 1 AND email_verified = 1 "
-                     "AND accepting = 1 AND handle != '' ORDER BY id"):
+                     "AND accepting = 1 AND handle != '' AND who_asks = 'open' ORDER BY id"):
         if works_there(u):  # a page nobody has checked stays out of search
             pages.append((f"/@{u['handle']}", None))
     items = "".join(f"<url><loc>{e(base + p)}</loc>"
@@ -598,15 +606,17 @@ def session_cookie(token, max_age=14 * 86400):
     return f"sid={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax" + ("; Secure" if SECURE else "")
 
 
-def make_handle(linkedin_url, name, user_id):
-    """Page address from the LinkedIn profile slug (else the name), made unique."""
+def make_handle(linkedin_url, name, user_id, private=False):
+    """Page address from the LinkedIn profile slug (else the name), made unique. private=True ends it in 6 random
+    characters, so knowing someone's name isn't enough to find their page."""
     slug = (linkedin_url or "").rstrip("/").rsplit("/", 1)[-1] if "/in/" in (linkedin_url or "") else ""
     base = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "", unicodedata.normalize("NFKD", urllib.parse.unquote(slug or name or "")).encode("ascii", "ignore").decode().lower().replace(" ", "-")))
     base = base.strip("-")[:26].strip("-") or "me"
     base = base if len(base) >= 2 else base + "-page"
-    h, n = base, 2
+    rand = lambda: base + "-" + "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(6))
+    h, n = rand() if private else base, 2
     while store.q("SELECT 1 FROM users WHERE handle = ? AND id != ?", (h, user_id), one=True):
-        h, n = f"{base}-{n}", n + 1
+        h, n = rand() if private else f"{base}-{n}", n + 1
     return h
 
 
@@ -827,6 +837,19 @@ class App(BaseHTTPRequestHandler):
             pass  # counting must never break a page
         return body.replace("<body>", f'<body data-screen="{e(screen)}">', 1)
 
+    def send_asset(self, data, ctype):
+        """A brand file. Safari only plays a video from a server that answers byte ranges, so one simple range works."""
+        head = {"Cache-Control": "public, max-age=86400", "Accept-Ranges": "bytes"}
+        m = re.match(r"^bytes=(\d*)-(\d*)$", self.headers.get("Range") or "")
+        if m and (m[1] or m[2]):
+            size = len(data)
+            start = int(m[1]) if m[1] else max(0, size - int(m[2]))
+            end = min(int(m[2]), size - 1) if m[1] and m[2] else size - 1
+            if start >= size or start > end:
+                return self.send(b"", 416, ctype, {**head, "Content-Range": f"bytes */{size}"})
+            return self.send(data[start:end + 1], 206, ctype, {**head, "Content-Range": f"bytes {start}-{end}/{size}"})
+        self.send(data, ctype=ctype, headers=head)
+
     def send(self, body, status=200, ctype="text/html; charset=utf-8", headers=None):
         if status == 200 and ctype.startswith("text/html") and self.command != "HEAD":
             body = self.count_view(body)
@@ -964,7 +987,7 @@ class App(BaseHTTPRequestHandler):
                 path = "/assets/favicon-180.png"
             if path.startswith("/assets/") and path[8:] in ASSETS:
                 data, ctype = ASSETS[path[8:]]
-                return self.send(data, ctype=ctype, headers={"Cache-Control": "public, max-age=86400"})
+                return self.send_asset(data, ctype)
             if path.startswith("/photos/"):
                 return self.photo(path[8:])
             if path in ("/signup", "/login"):
@@ -1148,6 +1171,8 @@ class App(BaseHTTPRequestHandler):
                 store.run("UPDATE users SET ask_limit = ? WHERE id = ?", (n, u["id"]))
                 self.redirect("/account#settings")
             return
+        if path == "/profile/who-asks":
+            return self.who_asks_submit(f)
         if path == "/profile/accepting":
             u = self.need_user(f, referrer=True)
             if u:
@@ -1203,40 +1228,70 @@ class App(BaseHTTPRequestHandler):
 <li>Uses Go and Postgres, both must-haves for the role</li><li>Already in Bengaluru, where the team is</li></ul></div>
 <div><h4>What doesn't</h4><ul><li>No sign of leading a team, which the role prefers</li><li>Kafka isn't on the resume</li></ul></div></div>
 <p class="demo-next"><b>We couldn't tell</b> Notice period. Ask before you refer.</p></div></section>"""
-    HOW = """<section class="sp-bar ink" aria-labelledby="how-h"><h2 id="how-h">From unread inbox to your top fits in four steps.</h2><span class="sp-code">How it works</span></section>
-<section class="sp-steps">
-<article><p class="sp-row"><span class="sp-code">01 · Your link</span><span class="pill mint">10 asks / wk</span></p>
-<img src="/assets/flow-share-link.jpg" alt="RefSort screen with a referral link, refsort.com/@maya-iyer, ready to copy" loading="lazy" width="1100" height="687">
-<h3>Share one link</h3><p>Put refsort.com/@you in your LinkedIn bio or your DM replies. Safeguards are on from the start: 10 asks a week, a pause switch, and decline without a reply.</p></article>
-<article><p class="sp-row"><span class="sp-code">02 · Fit check</span><span class="pill green">Strong fit</span></p>
-<img src="/assets/flow-fit-check.jpg" alt="A checked request showing what fits, what couldn't be told and the referrer's decision buttons" loading="lazy" width="1100" height="1169">
-<h3>Every ask is checked</h3><p>People send a resume, a short note, their expected pay and the job link. RefSort checks it against the role's must-haves, seniority and location, and writes out strengths and gaps.</p></article>
-<article><p class="sp-row"><span class="sp-code">03 · Shortlist</span><span class="pill ink">Best fit first</span></p>
-<img src="/assets/flow-ranked-shortlist.jpg" alt="The requests list, sorted from a strong fit of 100 down to no match" loading="lazy" width="1100" height="1036">
-<h3>Refer the best first</h3><p>Read a ranked list instead of chat threads. Take the top fits and submit them in your company's own referral portal.</p></article>
-<article><p class="sp-row"><span class="sp-code">04 · Role match</span><span class="pill amber">Bonus</span></p>
-<img src="/assets/flow-referrer-page.jpg" alt="A referrer's public page with the open roles that best fit the visitor" loading="lazy" width="1100" height="720">
-<h3>Better bonus odds</h3><p>People who fit the role are more likely to be hired, so more of your referrals can turn into a bonus. Bonuses are paid by your employer, under its own policy.</p></article></section>"""
+    # ---------- home page ----------
+    # Every number here has a source on the page. Everything it says the site does, it does: check before adding a claim.
+    HOME = """<div class="homepage"><section class="hp-hero"><div class="hp-in">
+<div class="hp-copy"><p class="hp-eye">Your referral assistant</p>
+<h1>Turn messy referral DMs into a <span>fit-sorted</span> shortlist.</h1>
+<p class="hp-sub">One link brings every ask into one place, checked against the job description and tracked to action. Refer the right people in minutes, and stop leaving bonuses on the table.</p>
+<p class="hp-ctas"><a class="hp-btn" href="{REFER}">Make my free referral page →</a><a class="hp-btn line" href="{SEEK}">Get referred</a></p>
+<p class="hp-micro">Free · Only people I know by default · Cap, pause or pass anytime · Submit in your own company portal</p></div>
+<figure class="hp-video"><video id="hero-video" autoplay loop muted playsinline preload="auto" width="1200" height="900" poster="/assets/hero-poster.webp?v={V}" aria-label="Scattered messages asking for referrals move into one list at refsort.com/@you, each gets a fit score, and the list sorts itself with the 98% fit on top. The referrer marks that person as referred."><source src="/assets/hero.mp4?v={V}" type="video/mp4"></video>
+<button type="button" id="hero-pause" hidden><i></i></button><figcaption>Example with made-up people</figcaption></figure></div></section>
 
-    WINS = """<section class="sp-bar mint"><h2>One product. Better outcomes on both sides.</h2></section>
-<section class="sp-aud">
-<article class="refer"><span class="sp-code">For referrers</span><h3>Refer strong fits, not whoever pings loudest.</h3>
-<ul><li>One bio link instead of scattered LinkedIn DMs and email threads</li><li>Every ask scored, with strengths and gaps written out</li>
-<li>A weekly limit (10 by default), one-click pause and silent declines</li></ul><a class="sp-btn ink" href="{REFER}">Start referring →</a></article>
-<article class="seek"><span class="sp-code">For job seekers</span><h3>Get seen, not buried.</h3>
-<ul><li>One structured ask: resume, note, expected pay and job link</li><li>Checked against the real opening before the referrer reads it</li>
-<li>Strong fits rise to the top instead of sinking in an inbox</li></ul><a class="sp-btn paper" href="{SEEK}">Get referred →</a></article></section>
-<section class="sp-co"><p><b>For companies:</b> better hires, matched to the role's must-haves and vouched for by employees who know them.</p></section>"""
+<section class="hp-stats" aria-labelledby="hp-why"><div class="hp-in"><header><p class="hp-eye">Why refer</p><h2 id="hp-why">A referral pays off for both of you.</h2></header>
+<div><b>Up to ₹75k</b><p>Referral bonus for one successful hire in India. The amount depends on your company and the role.</p></div>
+<div><b>7×</b><p>Referred candidates are 7 times more likely to be hired than job board applicants.</p><small><a href="https://www.pinpointhq.com/insights/referrals-are-7x-more-likely-to-be-hired-than-job-board-candidates" target="_blank" rel="noopener">Pinpoint, 4.5 million applications</a></small></div>
+<div><b>+40%</b><p>Referred candidates are 40% more likely to get an offer once interviewed than job board applicants.</p><small><a href="https://www.newyorkfed.org/medialibrary/media/research/staff_reports/sr568.pdf" target="_blank" rel="noopener">New York Fed study of one US company</a></small></div>
+</div></section>
 
-    FAQ = """<section class="sp-faq" aria-labelledby="faq-h"><span class="sp-code">Before you sign up</span><h2 id="faq-h">Questions referrers ask first</h2><div class="sp-qs">
-<details><summary>Is RefSort free?</summary><p>Yes. Making your referral page and sending a request through someone's link are both free.</p></details>
-<details><summary>Does using RefSort conflict with my company's referral policy?</summary><p>No money changes hands on RefSort. It only takes in and checks requests; you decide who to refer and submit them in your company's own referral portal, under its policy. RefSort isn't affiliated with any employer.</p></details>
-<details><summary>How do I control how many requests I get?</summary><p>You set a weekly limit (10 by default), and each job seeker can have 3 open requests at a time. One switch pauses your page and hides the ask form, and you can decline without writing a reply.</p></details>
-<details><summary>How does the fit check work, and what about bonuses?</summary><p>Each request is checked against the job's must-haves, seniority and location, with the strengths and gaps written out. You make the call. Referral bonuses are set and paid only by your employer, under its own eligibility and probation rules.</p></details>
-<details><summary>Who can see resumes and details?</summary><p>An ask is private: only the referrer it was sent to, and the person who sent it, can see it, its resume and their photo. More on our <a href="/privacy">privacy page</a>.</p></details></div></section>"""
+<section class="hp-band" id="how"><div class="hp-in"><p class="hp-eye">How it works</p><h2>Collate. Sort. Track.</h2>
+<div class="hp-three">
+<article><div class="hp-pic hp-funnel" role="img" aria-label="LinkedIn DMs, InMails and emails all lead to one link, refsort.com/@you"><span>DM</span><span>InMail</span><span>Email</span>
+<svg viewBox="0 0 240 44" preserveAspectRatio="none" aria-hidden="true"><path d="M40 0v10q0 14 14 14h52q14 0 14 14v6M120 0v44M200 0v10q0 14-14 14h-52q-14 0-14 14v6"/></svg><b>refsort.com/@you</b></div>
+<p class="hp-eye">Collate</p><h3>One link instead of DMs</h3><p>Share your link. Every ask lands in the same shape, with a resume, a note and the job.</p></article>
+<article><div class="hp-pic hp-bars" role="img" aria-label="A 98% fit, with five checks: function, must-haves, seniority, domain and location"><p><span class="hp-pill mint">Strong fit</span><b>98%</b></p>
+<ul><li style="--w:100%">Function</li><li style="--w:100%">Must-haves</li><li style="--w:100%">Seniority</li><li style="--w:82%">Domain</li><li style="--w:100%">Location</li></ul></div>
+<p class="hp-eye">Sort</p><h3>Checked against the job</h3><p>See strengths, gaps and a match score across five checks. The best fit is always on top.</p></article>
+<article><div class="hp-pic hp-log" role="img" aria-label="Three asks: one referred, one that needs more information, one declined"><p><b>A.V.</b><small>Senior PM</small><span class="hp-pill mint">Referred ✓</span></p>
+<p><b>M.K.</b><small>Product Lead</small><span class="hp-pill amber">Needs info</span></p><p><b>R.N.</b><small>Data Analyst</small><span class="hp-pill">Declined</span></p></div>
+<p class="hp-eye">Track</p><h3>Act once, lose nothing</h3><p>Know who you've referred, who needs to send more and who's closed. Unanswered asks close after 30 days.</p></article></div>
+<p class="hp-foot">You refer the strong fits in your own company portal. If they're hired, your employer pays the bonus under its own rules.</p></div></section>
 
-    CLOSE = """<section class="sp-close"><div><h2>Stop digging through unread referral DMs.</h2><span class="sp-code">RefSort — Your referral assistant.</span></div>
-<a class="sp-btn ink big" href="{REFER}">Make my free referral page →</a></section>"""
+<section class="hp-band white" id="referrers"><div class="hp-in hp-split">
+<div><p class="hp-eye">For referrers</p><h2>Refer strong fits, not whoever pings loudest.</h2>
+<ul class="hp-ticks"><li><b>People you know first.</b> Your link is private to begin with. Open it to anyone when you're ready.</li>
+<li><b>Limits built in.</b> 10 asks a week to start, an instant pause, and a pass that takes one click.</li>
+<li><b>Old asks welcome.</b> Bring in past requests from your LinkedIn data export.</li></ul>
+<p><a class="hp-btn" href="{REFER}">Make my free referral page →</a></p><p class="hp-note">You always make the final call. Nothing is referred automatically.</p></div>
+<div class="hp-frame" role="img" aria-label="Example settings and request: only people I know is on, 10 asks a week, and a Senior Product Manager ask at 98% fit with its strengths and gaps">
+<div class="hp-card row"><span class="hp-switch"><b>Only people I know</b><i>Open to anyone</i></span><span class="hp-pill">10 a week</span></div>
+<div class="hp-card"><p class="hp-head"><span><b>Senior Product Manager</b><small>A.V. · asked 2 days ago</small></span><strong>98%</strong></p>
+<dl><dt>Strengths</dt><dd>6 years in B2B SaaS, scaled checkout flows</dd><dt>Gaps</dt><dd>None found in the must-haves</dd></dl>
+<p class="hp-acts"><span class="on">I've referred them</span><span>Need more</span><span>Not a fit</span></p></div></div></div></section>
+
+<section class="hp-band" id="seekers"><div class="hp-in hp-split flip">
+<div class="hp-frame mint" role="img" aria-label="Example ask: a resume and a target role, sent, now in review">
+<div class="hp-card"><p class="hp-head"><span><b>Ask Maya for a referral</b><small>Senior Product Manager</small></span></p>
+<p class="hp-file"><span>Resume_AV.pdf</span><span class="hp-pill mint">Added ✓</span></p><p class="hp-field">Add a quick note, or how we met if it's been a while</p><p class="hp-acts"><span class="on">Send ask</span></p></div>
+<div class="hp-card"><ol class="hp-path"><li class="done"><b>Sent</b><small>Today</small></li><li class="done"><b>In review</b><small>Reminder available from day 3</small></li><li><b>Referred</b><small>Once it's in the company portal</small></li></ol></div></div>
+<div><p class="hp-eye">For job seekers</p><h2>Show why you fit, and get seen.</h2>
+<ul class="hp-ticks"><li><b>One profile.</b> Upload your resume once and use it with any referrer's link.</li>
+<li><b>Best fits come first.</b> Strong matches rise to the top of the referrer's list.</li>
+<li><b>No guessing.</b> See when your ask is in review, referred or closed.</li></ul>
+<p><a class="hp-btn line" href="{SEEK}">Set up my profile →</a></p><p class="hp-note">There's no public list of referrers. Every ask starts from a referrer's own link.</p></div></div></section>
+
+<section class="hp-band white" id="faq"><div class="hp-in"><p class="hp-co"><b>For companies:</b> better hires, matched to the role's must-haves and vouched for by employees who know them. Team workspaces are coming later.</p>
+<div class="hp-faq"><h2>Questions people ask first</h2>
+<details><summary>Is RefSort free?</summary><p>Yes. Making your referral page and sending a request through someone's link are both free. RefSort never handles money for referrals.</p></details>
+<details><summary>Does this conflict with my company's referral policy?</summary><p>No money changes hands on RefSort. You decide who to refer, and submit each person in your own company portal as usual. Follow your employer's referral rules. RefSort isn't affiliated with any employer, and bonuses are paid by your employer under its own policy.</p></details>
+<details><summary>Who can ask me? Won't I get flooded?</summary><p>New pages start on "Only people I know": the link can't be guessed from your name, and search engines are asked not to list it. Share it in DMs, or in a LinkedIn Featured post only your connections can see. You also get a limit of 10 asks a week, a pause switch, a one-click link reset if it gets passed around, and a decline that doesn't need a reply from you.</p></details>
+<details><summary>How does the fit check work? Can candidates see their score?</summary><p>Each ask is checked against the job's function, must-haves, seniority, domain and location, with strengths and gaps written out, so you make the final call. Photos and LinkedIn links aren't part of the check. Candidates never see their score or your private notes.</p></details>
+<details><summary>What happens to my resume and data?</summary><p>An ask is private: only the referrer you sent it to can see it, its resume and your note. You can download your data, delete the resume on your profile, or delete your account at any time. More on our <a href="/privacy">privacy page</a>.</p></details></div></div></section>
+
+<section class="hp-close"><div class="hp-in"><p class="hp-eye">Your referral assistant</p><h2>Every referral ask in one place, best fit first.</h2>
+<p>Set up your free referral page in a few minutes. Keep control of who can ask.</p><a class="hp-btn light" href="{REFER}">Make my free referral page →</a>
+<small>Free for referrers · Built for LinkedIn DMs, not mass job blasts</small></div></section></div><script src="/assets/home.js" defer></script>"""
 
     def home(self):
         u = self.user()
@@ -1246,23 +1301,8 @@ class App(BaseHTTPRequestHandler):
             return self.redirect("/referrals?tab=requests" if side_of(u) == "refer" else "/referrals?tab=sent")
         refer, seek = (("/profile?as=referrer", "/profile?as=candidate&amp;next=/get-referred") if u else
                        ("/signup?next=/dashboard", "/signup?next=/get-referred"))
-        body = f"""<div class="landing sp"><section class="sp-hero">
-<div class="sp-copy"><div><span class="sp-code">RefSort — Your referral assistant.</span>
-<h1>Turn messy referral DMs into a role-sorted shortlist.</h1>
-<p class="sp-sub">One link for your bio. Every ask checked against real open roles — so you refer strong fits in minutes and stop leaving bonuses on the table.</p></div>
-<div><p class="sp-ctas"><a class="sp-btn ink big" href="{refer}">Make my free referral page →</a><a class="sp-btn paper big" href="{seek}">Get referred →</a></p>
-<p class="sp-code micro">Free for referrers · You still submit in your own company portal</p></div></div>
-<aside class="sp-demo" aria-label="Example of a sorted list, with made-up roles"><div class="sp-row">
-<div class="stub"><b>98% fit</b><span>Seen first<br>Role matched</span></div><span class="pill paper">Example</span></div>
-<div class="sp-win"><input type="radio" name="sp-view" id="sp-v1" checked><input type="radio" name="sp-view" id="sp-v2">
-<div class="sp-chrome"><span class="sp-code"><i></i>6 asks sorted</span><span class="sp-tabs"><label for="sp-v1">Shortlist</label><label for="sp-v2">DMs</label></span></div>
-<div class="sp-list"><div class="ask"><b>Senior Product Manager</b><span class="pill green">Strong fit</span><small>Must-haves met · Seniority match · Location match</small></div>
-<div class="ask"><b>Growth Lead</b><span class="pill amber">Partial fit</span><small>Strong channel depth · Missing B2B requirement</small></div>
-<div class="ask"><b>Backend Engineer</b><span class="pill grey">Weak fit</span><small>Stack mismatch · Junior vs. staff scope</small></div></div>
-<div class="sp-dms"><p class="sp-row"><span class="sp-code err">Page 4 · unread inbox</span><span class="sp-code">47 DMs</span></p>
-<p>Strong fits buried under scattered LinkedIn DMs with no role link or resume.</p></div></div></aside></section>
-{self.HOW}{self.WINS.replace("{REFER}", refer).replace("{SEEK}", seek)}{self.FAQ}{self.CLOSE.replace("{REFER}", refer)}</div>"""
-        self.send(page("Referrals that work for everyone", body, u, here="/", index=True))
+        body = self.HOME.replace("{REFER}", refer).replace("{SEEK}", seek).replace("{V}", _HV)
+        self.send(page("Your referral assistant", body, u, here="/", index=True))
 
     def refer_page(self):
         u = self.user()
@@ -1378,7 +1418,7 @@ and you get your company's bonus.</p></div></section>"""
 <form class="search">{'<input type="hidden" name="all" value="1">' if show_all else ""}<input name="q" value="{e(qy)}" placeholder="Search roles, teams, places"><button class="btn dark small">Search</button></form></div>
 {self.posted_roles(r, handle, can_ask)}{fit_note}{role_html}{self.company_box(r)}</section></div>"""
         at = " at ".join(x for x in (r["title"] or "", r["company"] or "") if x)
-        self.send(page(r["name"], body, me, here=f"/@{handle}", index=True,
+        self.send(page(r["name"], body, me, here=f"/@{handle}", index=True, hide=r["who_asks"] == "known",
                        desc=f"Ask {r['name']}{', ' + at + ',' if at else ''} for a referral on RefSort. See open roles and ask with your resume and the job link."))
 
     def posted_roles(self, r, handle, can_ask):
@@ -1403,7 +1443,7 @@ and you get your company's bonus.</p></div></section>"""
         body = f"""<section class="door"><div class="badge-card{" has-photo" if r["photo_file"] else ""}"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
 {self.whose(r, total)}
 <div class="door-in"><h2>Finish your profile to open this page</h2><a class="btn" href="/profile?next={urllib.parse.quote(f"/@{handle}")}">Finish my profile</a></div></div></div></section>"""
-        self.send(page(r["name"], body, me, here=f"/@{handle}", index=True, desc=self.door_desc(r)))
+        self.send(page(r["name"], body, me, here=f"/@{handle}", index=True, hide=r["who_asks"] == "known", desc=self.door_desc(r)))
 
     def face(self, r):
         return (f'<div class="av face-av"><img class="face" src="/photos/{e(r["photo_file"])}" alt="{e(r["name"])}" width="104" height="104">{tick(r["name"], r["li_name"])}</div>' if r["photo_file"] else "")
@@ -1813,7 +1853,7 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
         if kind == "signup":
             other += ('<p class="muted small">By signing up you agree to the <a href="/terms">Terms</a> and the '
                       '<a href="/privacy">Privacy policy</a>.</p>')
-        meta = dict(here=f"/@{door['handle']}", index=True, desc=self.door_desc(door)) if door else {}
+        meta = dict(here=f"/@{door['handle']}", index=True, hide=door["who_asks"] == "known", desc=self.door_desc(door)) if door else {}
         self.send(page(door["name"] if door else title, f'<section class="auth"><div class="side"><img src="/assets/symbol.svg" alt=""><div class="d">{side}</div></div>'
                        f'<div class="main"><h1>{e(title)}</h1>{intro}{flash(err=err)}{google}<form method="post" class="grid">'
                        f'{hidden}{fields}<button class="btn">{button}</button></form><p style="margin-top:22px">{other}</p></div></section>', **meta),
@@ -2447,6 +2487,17 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if u["gives_referrals"] and not asker:
             opts = "".join(f'<option value="{n}"{" selected" if (u["ask_limit"] or 0) == n else ""}>{label}</option>'
                            for n, label in ((5, "5 a week"), (10, "10 a week"), (20, "20 a week"), (50, "50 a week"), (0, "No limit")))
+            known = u["who_asks"] == "known"
+            pick = "".join(f'<button name="who" value="{k}"{" class=active aria-pressed=true" if on else " aria-pressed=false"}>{label}</button>'
+                           for k, label, on in (("known", "Only people I know", known), ("open", "Open to anyone", not known)))
+            token = f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">'
+            mails += (f'<div class="setting" id="who-asks"><b>Who can ask me</b><form method="post" action="/profile/who-asks" class="switch">{token}{pick}</form>'
+                      + ('<small>Your link ends in random characters, so nobody can guess it from your name, and search engines are asked not to list it. '
+                         'Anyone you give it to can ask. If it gets passed around, reset it: the old link stops working straight away.</small>'
+                         f'<form method="post" action="/profile/who-asks" class="inline">{token}<button class="link" name="who" value="reset">Reset my link</button></form>'
+                         if known else
+                         '<small>Search engines can list your page. Switching to "Only people I know" gives you a new private link, and your current link stops working.</small>')
+                      + '</div>')
             mails += (f'<div class="setting"><b>New requests</b><form method="post" action="/profile/ask-limit" class="inline">'
                       f'<input type="hidden" name="csrf" value="{e(u["csrf"])}"><select name="ask_limit" aria-label="New requests a week">{opts}</select> '
                       f'<button class="btn small dark">Save</button></form><small>When a week is full, your page asks people to come back later. '
@@ -2459,6 +2510,21 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         mails += data
         return (f'<section class="card narrow" id="settings"><h2>Settings</h2><div class="setting"><b>Appearance</b><form method="post" action="/profile/theme" class="switch">'
                 f'<input type="hidden" name="csrf" value="{e(u["csrf"])}">{look}</form></div>{mails}<div class="setting"><b>Help</b><span>{FOOTER}</span></div></section>')
+
+    def who_asks_submit(self, f):
+        """Only people I know / Open to anyone, or a new private link. Going private or resetting replaces the link;
+        opening up keeps it, so links already shared go on working."""
+        u = self.need_user(f, referrer=True)
+        if not u:
+            return
+        who = f.get("who")
+        if who == "open":
+            store.run("UPDATE users SET who_asks = 'open' WHERE id = ?", (u["id"],))
+        elif who == "reset" or who == "known" and u["who_asks"] != "known":
+            store.run("UPDATE users SET who_asks = 'known', handle = ? WHERE id = ?",
+                      (make_handle(u["linkedin_url"], u["name"], u["id"], private=True), u["id"]))
+            return self.redirect("/account?link=new#settings")
+        self.redirect("/account#settings")
 
     def export_data(self):
         """Everything RefSort holds about someone, as one JSON file: no passwords, tokens or other people's private notes about them."""
@@ -2512,7 +2578,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         nxt = safe_next(f.get("next") or self.query().get("next", "") or (u["signup_next"] if first else "") or "")
         if not msg and not err:
             how = self.query().get("photo")
-            msg = TAKING.get(self.query().get("taking", "")) or ("Resume deleted." if self.query().get("resume") == "deleted" else "") or ("Your LinkedIn photo is added." if how == "saved" else "Verified. Your photo now has a tick." if how == "verified" else "Email confirmed." if first and self.query().get("confirmed") else "")
+            msg = TAKING.get(self.query().get("taking", "")) or ("Resume deleted." if self.query().get("resume") == "deleted" else "Your page has a new private link. The old one no longer works." if self.query().get("link") == "new" else "") or ("Your LinkedIn photo is added." if how == "saved" else "Verified. Your photo now has a tick." if how == "verified" else "Email confirmed." if first and self.query().get("confirmed") else "")
             err = {"none": "LinkedIn didn't share a photo. It may be missing or hidden on your LinkedIn profile. You can upload one instead.",
                    "failed": "Couldn't get your photo from LinkedIn. Try again, or upload one.",
                    "other-name": "The name on that LinkedIn account isn't the one on your profile. Change your name here to match it and save, then verify again.",
@@ -2941,7 +3007,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             if nxt and not nxt.startswith(("/dashboard", "/referrals")):
                 return self.redirect(nxt)
             return self.redirect("/referrals?tab=sent&ready=1")
-        handle = u["handle"] or make_handle(u["linkedin_url"], u["name"], u["id"])
+        handle = u["handle"] or make_handle(u["linkedin_url"], u["name"], u["id"], private=True)
+        if not u["handle"]:
+            store.run("UPDATE users SET who_asks = 'known' WHERE id = ?", (u["id"],))
         store.run("UPDATE users SET gives_referrals = 1, handle = ?, profile_done = 1, side = 'refer' WHERE id = ?", (handle, u["id"]))
         self.check_company(u["id"])
         u = self.reload_user()
@@ -3020,7 +3088,9 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         first, was = not u["profile_done"], u["gives_referrals"]
         gives = bool(f.get("company")) and not asker  # a candidate's current company is just part of their profile
         gives = gives or bool(u["gives_referrals"])  # someone who already has a page keeps it
-        handle = u["handle"] or (make_handle(li, f["name"], u["id"]) if gives else None)
+        handle = u["handle"] or (make_handle(li, f["name"], u["id"], private=True) if gives else None)
+        if handle and not u["handle"]:
+            store.run("UPDATE users SET who_asks = 'known' WHERE id = ?", (u["id"],))
         # The candidate form has no referrer fields: keep what's there, so someone who does both doesn't lose their page.
         keep = (lambda k, n=None: (u[k] or "") if asker else f.get(k, "")[:n] if n else f.get(k, ""))
         store.run("UPDATE users SET name=?, linkedin_url=?, title=?, company=?, location=?, gives_referrals=?, "
@@ -3289,7 +3359,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         link = "" if not everyone else (  # the first-time steps already hold the link
             f'<div class="copy"><input id="page-link" value="{share}" aria-label="Your page link" readonly><button type="button" class="btn small" data-copy="page-link">Copy</button></div>')
         cards = (f'<section class="rcard green"><h2>Your referral page</h2><p>Send this to anyone who asks you for a referral.</p>{link}'
-                 f'{toggle(u, "/referrals?tab=requests")}<p><a href="/@{e(u["handle"])}">See your page</a></p></section>')
+                 f'{toggle(u, "/referrals?tab=requests")}<p class="small">{"Only people I know" if u["who_asks"] == "known" else "Open to anyone"} · <a href="/account#who-asks">Change who can ask</a></p>'
+                 f'<p><a href="/@{e(u["handle"])}">See your page</a></p></section>')
         if not everyone:
             return f'<aside class="rail">{cards}</aside>'
         brought = bool(u["synced_at"] or any(r["source"] in SOURCES for r in everyone))
@@ -3326,6 +3397,18 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         bio = re.sub(r"https?://", "", f'Share referral requests here - {self.base_url()}/@{u["handle"]}')
         text = self.linkedin_post(u)
         post = "https://www.linkedin.com/feed/?" + urllib.parse.urlencode({"shareActive": "true", "text": text}, quote_via=urllib.parse.quote)
+        if u["who_asks"] == "known":  # a private link in a public bio wouldn't stay private
+            reply = f'Happy to help! Please send me your request here, with your resume and the role you want: {self.base_url()}/@{u["handle"]}'
+            return ('<dialog class="party" id="party" aria-labelledby="party-title"><div class="party-card"><h2 id="party-title">Your referral page is live</h2>'
+                    '<p>Your link is private: only people you give it to can find your page.</p>'
+                    '<section><h3>Reply with it</h3><small>Paste this when someone you know asks you for a referral.</small>'
+                    f'<textarea id="share-bio" rows="3" aria-label="Reply with your link">{e(reply)}</textarea>'
+                    '<a class="btn" data-share="share-bio" autofocus href="https://www.linkedin.com/messaging/" target="_blank" rel="noopener">Copy and open my messages</a></section>'
+                    '<section><h3>Or post it for your connections</h3><small>On LinkedIn, choose "Connections only" before you post. You can then add the post to Featured on your profile.</small>'
+                    f'<textarea id="share-post" rows="5" aria-label="Post">{e(text)}</textarea>'
+                    f'<a class="btn ghost" id="party-post" data-share="share-post" href="{e(post)}" target="_blank" rel="noopener">Post on LinkedIn</a></section>'
+                    '<p class="small"><a href="/account#who-asks">Let anyone ask me instead</a></p>'
+                    '<form method="dialog"><button class="link">Not now</button></form></div></dialog><script src="/assets/party.js?v=3" defer></script>')
         return (f'<dialog class="party" id="party" aria-labelledby="party-title"><div class="party-card"><h2 id="party-title">Your referral page is live</h2>'
                 '<p>Tell people on LinkedIn, so they ask you there and not in your DMs.</p>'
                 '<section><h3>Add it to your bio</h3><small>Copy this, then paste it into your headline or About section.</small>'
@@ -3346,7 +3429,7 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
                 + step(n, 1, f"{co}'s {n} open {'role is' if n == 1 else 'roles are'} loaded" if n else f"Load {co}'s open roles",
                        "Every request is checked against these." if n else "So every request can be checked against a real job. Without them, we can't tell who fits.",
                        "" if n else self.load_roles_button(u))
-                + step(False, 2, "Share your page link", "Send it whenever someone asks you for a referral, or put it on your LinkedIn profile.",
+                + step(False, 2, "Share your page link", "Send it whenever someone asks you for a referral" + (". It's private: only people you give it to can find your page." if u["who_asks"] == "known" else ", or put it on your LinkedIn profile."),
                        f'<div class="copy"><input id="page-link" value="{e(self.base_url())}/@{e(u["handle"])}" aria-label="Your page link" readonly>'
                        '<button type="button" class="btn dark small" data-copy="page-link">Copy link</button></div>'
                        f'<p class="small"><a href="/@{e(u["handle"])}">See your page</a> · <a href="/dashboard/reply-kit">Get a ready-made reply to paste</a></p>')
@@ -3665,7 +3748,7 @@ then fills in the whole message. Nothing is sent for you: you still press send.<
 <div class="how two"><div><h3>Add to your headline</h3>{box("headline", 1)}</div>
 <div><h3>Add to your About section</h3>{box("about", 3)}</div>
 <div><h3>Post about it</h3>{box("post", 6)}</div>
-<div><h3>Featured link</h3><p class="muted small">Profile → Add section → Featured → Add a link. Paste your page, then use this title:</p>
+<div><h3>Featured link</h3><p class="muted small">{'Your link is private, and Featured is public. Change <a href="/account#who-asks">who can ask you</a> to Open to anyone before you add it. ' if u["who_asks"] == "known" else ""}Profile → Add section → Featured → Add a link. Paste your page, then use this title:</p>
 {box("featured", 1, "Copy title")}<div class="copy"><textarea id="kit-link" rows="1" spellcheck="false">{e(link)}</textarea>
 <button type="button" class="btn dark small" data-copy="kit-link">Copy link</button></div></div></div></div></div>
 

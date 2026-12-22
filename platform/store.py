@@ -251,7 +251,10 @@ def db():
                                  # A closed ask: why (role = gone from the careers page, age = no answer in EXPIRE_DAYS), and the role's title then.
                                  ("requests", "expired_why", "TEXT DEFAULT ''"), ("requests", "role_title", "TEXT DEFAULT ''"),
                                  # When the daily roles reload last tried this referrer's job board, worked or not.
-                                 ("users", "roles_checked_at", "REAL DEFAULT 0")):
+                                 ("users", "roles_checked_at", "REAL DEFAULT 0"),
+                                 # Who can ask a referrer: open (a readable link search engines may list) or known (an unguessable
+                                 # link kept out of search). New pages start on known; pages made before this stay open.
+                                 ("users", "who_asks", "TEXT DEFAULT 'open'")):
             if col not in {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         _conn.commit()

@@ -2,7 +2,7 @@ exec(open("test_insights.py").read().split("ref, sref, cref = user(")[0].replace
 adm, sadm, cadm = user("boss@admin.test", profile_done=1)
 def signup(email, ua): return req("/signup", data=dict(email=email, password="password123"), ua=ua)
 row = lambda em: store.q("SELECT * FROM users WHERE email=?", (em,), one=True)
-b = req("/")[1]; ok("6 asks sorted" in b and "Example" in b and "Strong fit" in b, "example on homepage, labelled as an example")
+b = req("/")[1]; ok("hero.mp4" in b and "Example with made-up people" in b and "Strong fit" in b, "example on homepage, labelled as an example")
 def land(path, **k):
     """Open a page the way a browser does: a signed-out visitor is sent on to sign-up."""
     s, b, h = req(path, **k); return req(h["Location"], **k) if s == 303 else (s, b, h)
