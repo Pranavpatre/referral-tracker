@@ -3311,7 +3311,12 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             try:
                 jobs = fetch_jobs.FETCHERS[ats](token)
             except Exception as ex:
-                return back(err=f"Couldn't load roles from {ats}: {ex}")
+                print(f"roles from {ats} {token} failed: {ex}", flush=True)
+                co, code = u["company"] or "Your company", getattr(ex, "code", 0)
+                return back(err=(
+                    f"{co}'s job board doesn't let RefSort read its roles. " if code in (401, 403, 429) else
+                    "We couldn't find a job board at that link. Check your careers page link in Account. " if code in (400, 404, 410) else
+                    f"{co}'s job board didn't answer. Try again in a few minutes. ") + NO_ROLES_OK)
         before = {r["id"]: r["title"] for r in store.roles(u["id"])}
         first = not before
         store.save_roles(u["id"], jobs)

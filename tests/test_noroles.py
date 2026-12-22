@@ -79,3 +79,16 @@ store.run("DELETE FROM requests WHERE candidate_id=?", (eid,)); post["text"] = "
 ok(ask("https://zed.example/j/growth", found_on="company")[0] == 303 and last()["job_desc"].startswith("Own growth"), "a readable link: nothing to paste, and the resume is checked against it")
 store.run("DELETE FROM requests WHERE candidate_id=?", (eid,)); store.save_roles(rid, [dict(id="or-26012200", title="Risk Manager", team="", location="", url="https://zed.example/job/26012200", description="Risk. " * 100)])
 ok(ask("https://www.linkedin.com/jobs/view/4012345678/", job_id="26012200")[0] == 303 and last()["role_id"] == "or-26012200", "the company's job ID on a LinkedIn post finds the role on the page")
+
+# 7. a job board that won't answer: plain words, never the raw error
+import urllib.error
+def failing(ex):
+    def fetch(token): raise ex
+    server.fetch_jobs.FETCHERS["darwinbox"] = fetch
+    b = txt(send("/profile/roles", dict(csrf=rc, back="requests"), rs)).split('class="flash error">')[1].split("</p>")[0]
+    return b if "have to do anything" in b and "HTTP" not in b and "darwinbox" not in b.lower() and "timed" not in b else "RAW: " + b
+store.run("UPDATE users SET careers_url=? WHERE id=?", (BOARD, rid)); before = len(store.roles(rid))
+http = lambda c: urllib.error.HTTPError(BOARD, c, "Forbidden", {}, None)
+ok("Zed&#x27;s job board doesn&#x27;t let RefSort read its roles" in failing(http(403)), "a board that blocks us: says so, and that nothing is needed")
+ok("find a job board at that link" in failing(http(404)), "no board at the link: says to check it")
+ok("answer. Try again" in failing(TimeoutError("timed out")) and len(store.roles(rid)) == before, "no answer: try again, and roles already loaded stay")
