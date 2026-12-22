@@ -427,6 +427,8 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
                '<button class="link">Log out</button></form>')
     else:
         nav = '<a href="/login">Log in</a><a class="btn small" href="/signup">Sign up</a>'
+        if 'id="join"' in body:  # a referrer's page: stay with this referrer
+            nav = f'<a href="/login?next={urllib.parse.quote(here)}">Log in</a><a class="btn small" href="#join">Sign up</a>'
         if here == "/":
             nav = ('<span class="hp-links"><a href="#how">How it works</a><a href="#referrers">For referrers</a><a href="#seekers">For job seekers</a>'
                    '<a href="#faq">FAQ</a></span><a href="/login">Log in</a><a class="btn small" href="/signup?next=/dashboard">Make my free page</a>')
@@ -448,7 +450,7 @@ def page(title, body, user=None, refresh=None, here="", bar=True, desc=None, ind
                     f'<form method="post" action="/verify/resend" class="inline"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
                     f'<button class="link">Send it again</button></form></div>')
         body = nav_note + body
-    mark = '<img class="mark" src="/assets/symbol.svg" alt="">' if here == "/" else ""  # home: the R above the name
+    mark = '<img class="mark" src="/assets/symbol.svg" alt="">' if 'class="homepage' in body else ""  # the R above the name
     inner = shell(user, body, here, side) if user and user["profile_done"] else f"""<header class="top{" signed" if user else ""}"><a class="logo" href="/">{mark}<img src="/assets/primary.svg" alt="RefSort"></a><nav>{nav}</nav></header>
 <main>{body}</main>""" + (f"""
 <footer><div class="in"><span class="sign"><img src="/assets/reversed.svg" alt="RefSort">© {time.gmtime().tm_year} RefSort</span><span>{FOOTER}</span></div></footer>""" if here == "/" else "")
@@ -1440,10 +1442,49 @@ and you get your company's bonus.</p></div></section>"""
         signed up, the way to finish. Their profile is what puts the roles that fit them first."""
         if not me:
             return self.auth_page("signup", f={"next": f"/@{handle}"}, door=r)
-        body = f"""<section class="door"><div class="badge-card{" has-photo" if r["photo_file"] else ""}"><div class="band"><img src="/assets/symbol.svg" alt=""></div><div class="body">
-{self.whose(r, total)}
-<div class="door-in"><h2>Finish your profile to open this page</h2><a class="btn" href="/profile?next={urllib.parse.quote(f"/@{handle}")}">Finish my profile</a></div></div></div></section>"""
-        self.send(page(r["name"], body, me, here=f"/@{handle}", index=True, hide=r["who_asks"] == "known", desc=self.door_desc(r)))
+        self.seeker_page(r, f'''<h2>Finish your profile to ask {e(first_name(r["name"]))}</h2><p class="hp-note">You do this once. After that, asking anyone on RefSort takes a role and a short note.</p>
+<a class="hp-btn" href="/profile?next={urllib.parse.quote(f"/@{handle}")}">Finish my profile</a>''', me, "Finish my profile")
+
+    def seeker_page(self, r, join, me=None, button="Sign up to ask"):
+        """A referrer's page for someone without a profile. They came for a referral, so it speaks to job seekers: whose page it is,
+        what asking here does for them, and signing up once for every later ask. `join` is the form or button in the hero."""
+        first, co = e(first_name(r["name"])), e(r["company"] or "")
+        total = len(store.roles(r["id"]))
+        at = f'{e(r["title"])}{" at " if r["title"] and co else ""}{f"<b>{co}</b>" if co else ""}'
+        roles = f'<a class="hp-pill mint" href="#join">{total} open role{"s" if total != 1 else ""}</a>' if total else ""
+        head = (f"Ask {first} for a referral, and get seen." if r["accepting"] else f"{first} isn't taking requests right now.")
+        sub = (f"Send your resume and the role you want in one place. {first} sees why you fit, and you see where your request stands."
+               if r["accepting"] else "Set up your profile now, and you're ready to ask when requests open again.")
+        img = (f'<img class="face" src="/photos/{e(r["photo_file"])}" alt="{e(r["name"])}" width="64" height="64">' if r["photo_file"] else
+               f'<span class="hp-ini" aria-hidden="true">{e("".join(w[0] for w in r["name"].split()[:2]).upper())}</span>')
+        body = f"""<div class="homepage hp-door"><section class="hp-hero"><div class="hp-in">
+<div class="hp-copy"><p class="hp-eye">Get referred</p><h1>{head}</h1><p class="hp-sub">{sub}</p>
+<div class="hp-who">{img}<div><b>{e(r["name"])}{tick(r["name"], r["li_name"])}</b><span>{at}</span>{roles}</div></div>
+{self.badge(r)}{unverified_note(r)}{f'<p class="hp-refer"><b>Who {first} can refer</b> {e(r["refer_for"])}</p>' if r["refer_for"] else ""}</div>
+<div class="hp-join" id="join">{join}</div></div></section>
+
+<section class="hp-stats two" aria-labelledby="hp-why"><div class="hp-in"><header><p class="hp-eye">Why ask for a referral</p><h2 id="hp-why">Referred candidates get further.</h2></header>
+<div><b>7×</b><p>Referred candidates are 7 times more likely to be hired than job board applicants.</p><small><a href="https://www.pinpointhq.com/insights/referrals-are-7x-more-likely-to-be-hired-than-job-board-candidates" target="_blank" rel="noopener">Pinpoint, 4.5 million applications</a></small></div>
+<div><b>+40%</b><p>Referred candidates are 40% more likely to get an offer once interviewed than job board applicants.</p><small><a href="https://www.newyorkfed.org/medialibrary/media/research/staff_reports/sr568.pdf" target="_blank" rel="noopener">New York Fed study of one US company</a></small></div>
+</div></section>
+
+<section class="hp-band"><div class="hp-in"><p class="hp-eye">Why ask here</p><h2>Seen, not lost in a busy inbox.</h2>
+<div class="hp-three">
+<article><h3>Your fit speaks for you</h3><p>Your resume is checked against the job. {first} sees what matches, written out, and the strongest fits come first.</p></article>
+<article><h3>You know where you stand</h3><p>See when your request is in review, referred or closed. No answer after 3 days? Send a reminder in one click.</p></article>
+<article><h3>Your details stay private</h3><p>Only {first} sees your resume and note. Your email isn't shown until they reply.</p></article></div>
+<p class="hp-foot">A referral helps you get noticed. It doesn't guarantee an interview.</p></div></section>
+
+<section class="hp-band white"><div class="hp-in hp-split flip">
+<div class="hp-frame mint" role="img" aria-label="Example: a saved profile and resume, reused for a second referral request">
+<div class="hp-card"><p class="hp-head"><span><b>Your profile</b><small>Set up once</small></span><span class="hp-pill mint">Saved ✓</span></p><p class="hp-file"><span>Resume.pdf</span><span class="hp-pill mint">Added ✓</span></p></div>
+<div class="hp-card hp-log"><p><b>First ask</b><small>Product Manager</small><span class="hp-pill mint">Referred ✓</span></p><p><b>Next ask</b><small>Senior PM</small><span class="hp-pill">In review</span></p></div></div>
+<div><p class="hp-eye">For every ask after this one</p><h2>Set up once. Ask anyone in a minute.</h2>
+<ul class="hp-ticks"><li><b>No retyping.</b> Your resume and details go with every request you send.</li>
+<li><b>Roles that fit, first.</b> Open any referrer's link and see their company's roles matched to you.</li>
+<li><b>One list.</b> Every request you've sent, and what happened to it, in one place.</li></ul>
+<p><a class="hp-btn" href="#join">{button}{f" {first}" if button == "Sign up to ask" else ""} →</a></p><p class="hp-note">Free for job seekers.</p></div></div></section></div>"""
+        self.send(page(r["name"], body, me, here=f'/@{r["handle"]}', index=True, hide=r["who_asks"] == "known", desc=self.door_desc(r)))
 
     def face(self, r):
         return (f'<div class="av face-av"><img class="face" src="/photos/{e(r["photo_file"])}" alt="{e(r["name"])}" width="104" height="104">{tick(r["name"], r["li_name"])}</div>' if r["photo_file"] else "")
@@ -1853,10 +1894,14 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
         if kind == "signup":
             other += ('<p class="muted small">By signing up you agree to the <a href="/terms">Terms</a> and the '
                       '<a href="/privacy">Privacy policy</a>.</p>')
-        meta = dict(here=f"/@{door['handle']}", index=True, hide=door["who_asks"] == "known", desc=self.door_desc(door)) if door else {}
-        self.send(page(door["name"] if door else title, f'<section class="auth"><div class="side"><img src="/assets/symbol.svg" alt=""><div class="d">{side}</div></div>'
+        if door:  # the form posts to /signup by name: this page lives at the referrer's address
+            first = first_name(door["name"])
+            return self.seeker_page(door, f'''<h2>{e(title)}</h2>{google}<form method="post" action="/signup" class="grid">{hidden}{fields}
+<button class="btn">{button}</button></form><p>{other}</p>{f'<p class="muted small">{LI_GATE}</p>' if linkedin_signin() else ""}''',
+                                    button="Sign up to ask" if door["accepting"] else "Set up my profile")
+        self.send(page(title, f'<section class="auth"><div class="side"><img src="/assets/symbol.svg" alt=""><div class="d">{side}</div></div>'
                        f'<div class="main"><h1>{e(title)}</h1>{intro}{flash(err=err)}{google}<form method="post" class="grid">'
-                       f'{hidden}{fields}<button class="btn">{button}</button></form><p style="margin-top:22px">{other}</p></div></section>', **meta),
+                       f'{hidden}{fields}<button class="btn">{button}</button></form><p style="margin-top:22px">{other}</p></div></section>'),
                   400 if err else 200)
 
     def auth_submit(self, kind, f):

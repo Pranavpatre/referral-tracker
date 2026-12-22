@@ -86,7 +86,7 @@ ok(row(g)["company_ok"] == 1, "second Globex person auto-approved after admin ap
 
 # no work email at all: page live, tip shown, no badge
 e_, se, ce = user("eve@gmail.com"); st, body, _ = profile(se, ce, "Hooli", "", 6)
-r_ = row(e_); ok(r_["profile_done"] == 1 and get("/@" + r_["handle"])[0] == 200 and "✓" not in get("/@" + r_["handle"])[1], "no work email: live, no badge")
+r_ = row(e_); ok(r_["profile_done"] == 1 and get("/@" + r_["handle"])[0] == 200 and "✓ Works at" not in get("/@" + r_["handle"])[1] and "✓ Verified work email" not in get("/@" + r_["handle"])[1], "no work email: live, no badge")
 ok("Add your work email." in get("/referrals?tab=inbox", se)[1], "no work email: tip on dashboard")
 st, body, _ = profile(se, ce, "Hooli", "eve@yahoo.com", 6); ok("personal address" in body, "personal work email refused")
 # multiple companies known for a domain: asked during onboarding

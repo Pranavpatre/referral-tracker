@@ -20,7 +20,7 @@ for t_, want in (("dark",'data-theme="dark"'),("auto",'data-theme="auto"'),('x" 
 ok(req("/profile/theme",sid=sref,data={"csrf":"no","theme":"dark"})[0]==403, "look needs the token")
 s,_,h=req("/profile/accepting",sid=sref,data={"csrf":cref,"back":"/referrals"}); ok(s==303 and h["Location"]=="/referrals?taking=off", "returns to Requests, saying it paused: "+str(h["Location"]))
 ok("Taking referral requests <b>Off</b>" in req("/referrals",sid=sref)[1], "shows Off")
-ok("Not taking new referral requests" in req("/@ref-acme")[1], "public page closed")
+ok("taking requests right now" in req("/@ref-acme")[1], "public page closed")
 for nm, cols in (("none", {}), ("pending", dict(work_email="p@acme.com")), ("ok", dict(work_email="q@acme.com", work_verified=1))):
     i, sid, _ = user(nm+"@gmail.com", gives_referrals=1, profile_done=1, handle="own-"+nm, company="Acme", **cols)
     for path in ("/@own-"+nm, "/@own-"+nm+"/ask", "/referrals?tab=sent", "/account", "/referrals?tab=requests", "/referrals?tab=posts"):

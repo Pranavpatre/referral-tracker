@@ -3,6 +3,8 @@ import re
 R=[("1","Growth Lead","Marketing","San Francisco, CA"),("2","Marketing Manager","Marketing","Bengaluru, India"),("3","Software Engineer","Eng","India"),("4","Accountant","Fin","London, UK")]
 store.save_roles(ref,[dict(id=i,title=t,team=m,location=l,url="https://x.com/"+i,description="") for i,t,m,l in R])
 s,b,_=req("/@ref-acme"); ok(s==200 and "Sign up to ask" in b and 'name="next" value="/@ref-acme"' in b and 'name="password"' in b and "/login?next=" in b,"signed out: the sign-up form, naming whose page it is")
+ok('<form method="post" action="/signup"' in b, "the form goes to sign-up, not to this page's own address")
+ok("for a referral, and get seen" in b and "Referred candidates get further" in b and "pinpointhq.com" in b and "Set up once. Ask anyone in a minute." in b and "bonus" not in b, "speaks to the job seeker: why ask, why here, why sign up")
 ok("4 open roles" in b and "Growth Lead" not in b and "/ask?role" not in b,"roles stay behind sign-up")
 ok('property="og:' in b or "name=\"description\"" in b,"link previews still work")
 s,_,h=req("/signup",data=dict(email="n@gmail.com",password="password123",next="/@ref-acme")); sid=re.search("sid=([^;]+)",h["Set-Cookie"]).group(1)
@@ -21,3 +23,7 @@ store.run("UPDATE users SET seek_location='Paris' WHERE email='n@gmail.com'"); o
 store.run("UPDATE users SET seeking='Astronaut' WHERE email='n@gmail.com'"); b=req("/@ref-acme",sid=sid)[1]; ok("Best fit" not in b and "Accountant" in b,"unknown job: all roles shown")
 store.run("UPDATE users SET seeking='Lawyer' WHERE email='n@gmail.com'"); b=req("/@ref-acme",sid=sid)[1]; ok("No legal" in b and "Accountant" in b,"no fitting role: says so, shows all")
 b=req("/@ref-acme",sid=sref)[1]; ok("Growth Lead" in b and "This is your page" in b and "for a referral</a>" not in b,"owner sees the whole page")
+b=req("/@ref-acme")[1]; ok('href="#join">Sign up' in b and 'href="/login?next=/%40ref-acme">Log in' in b,"the top bar keeps them with this referrer")
+store.run("UPDATE users SET accepting=0 WHERE handle='ref-acme'"); b=req("/@ref-acme")[1]; ok("taking requests right now" in b and "Set up my profile" in b and "and get seen" not in b,"paused: says so, and offers the profile")
+for k in ("GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","LINKEDIN_CLIENT_ID","LINKEDIN_CLIENT_SECRET"): os.environ[k]="x"
+b=req("/@ref-acme")[1]; ok("/auth/google?next=/%40ref-acme" in b and "/auth/linkedin?next=/%40ref-acme" in b and b.index("Continue with LinkedIn")<b.index('name="password"'),"Google and LinkedIn sign-up, above the form, coming back to this referrer")
