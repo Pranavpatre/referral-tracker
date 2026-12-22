@@ -788,6 +788,21 @@ body:has(.homepage) footer .sign{display:flex;align-items:center;gap:14px}body:h
 .hp-faq details p{padding:0 40px 22px 0!important;color:var(--soft);max-width:66ch}.hp-faq details a{text-decoration:underline;text-underline-offset:3px}
 .hp-close{background:#0E5A4E;color:#E2EFE9;text-align:center;padding:88px 0}.hp-close .hp-eye{color:#E2EFE9}
 .hp-close h2{color:#fff;font-size:clamp(30px,3.4vw,44px);margin:14px 0 12px}.hp-close h2+p{font-size:17px}.hp-close .hp-btn{margin:28px 0 16px}.hp-close small{display:block;font-size:13px;color:#CFE3DB}
+/* a referrer's page, for a job seeker who hasn't signed up */
+.hp-door .hp-hero .hp-in{align-items:start;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+.hp-door h1{font-size:clamp(34px,3.8vw,52px)}
+.hp-who{display:flex;gap:16px;align-items:center;margin:26px 0 14px}.hp-who .face,.hp-ini{width:64px;height:64px;border-radius:50%;object-fit:cover;flex:none}
+.hp-ini{display:grid;place-items:center;background:#E2EFE9;color:#0E5A4E;font:600 22px/1 var(--disp)}
+.hp-who b{font-weight:600}.hp-who div>b{font-size:18px}.hp-who div>span{display:block;color:var(--soft);font-size:15px}.hp-who .tick{display:inline-grid;position:static;margin-left:6px;vertical-align:-3px}
+.hp-who .hp-pill{margin-top:6px}
+.hp-door .verified,.hp-door .notice{font-size:14px;line-height:21px;margin:0 0 12px!important}.hp-door .notice{padding:12px 14px}
+.hp-refer{font-size:15px;color:var(--soft)}.hp-refer b{color:var(--ink);font-weight:600}
+.hp-join{background:#fff;border:1px solid var(--rule);border-radius:20px;padding:32px;scroll-margin-top:84px}.hp-join h2{font-size:26px;margin-bottom:18px}
+.hp-join .btn{width:100%;border-radius:10px}.hp-join .btn.google{margin-bottom:10px}.hp-join form+p{margin-top:16px}.hp-join p.small{font-size:13px;line-height:20px;margin-top:10px}
+.hp-join .hp-note{margin:0 0 18px!important}
+.hp-stats.two .hp-in{grid-template-columns:1fr 1fr}
+@media (max-width:900px){.hp-door .hp-hero .hp-in{grid-template-columns:minmax(0,1fr)}.hp-door .hp-three article:first-child{grid-column:auto}.hp-door .hp-three{grid-template-columns:1fr}}
+@media (max-width:620px){.hp-door h1{font-size:34px}.hp-join{padding:22px 20px}.hp-stats.two .hp-in{grid-template-columns:1fr}}
 @media (max-width:1080px){.hp-links{display:none}.hp-hero .hp-in,.hp-split{gap:40px}}
 @media (max-width:900px){.hp-in{padding:0 32px}body:has(.homepage) header.top{padding:0 32px}body:has(.homepage) footer .in{padding:32px}
   .hp-hero .hp-in,.hp-split,.hp-split.flip{grid-template-columns:minmax(0,1fr)}.hp-split.flip>:last-child{order:-1}
