@@ -49,6 +49,6 @@ ok('name="company"' in txt(send("/profile?as=referrer&all=1", sid=user("one@acme
 b = txt(send("/start?as=referrer&step=2", sid=user("pv@acme.example")[1]))
 ok("Your referral page" in b and "onb-dots" in b and "quick questions to go" in b, "referrer sees the page they're making, step dots and how many are left")
 h = txt(send("/"))
-ok("Free for referrers" in h and "own company portal" in h and "four steps" in h and "Is RefSort free?" in h and "Stop digging through" in h
+ok("Free for referrers" in h and "own company portal" in h and "Collate. Sort. Track." in h and "Is RefSort free?" in h and "best fit first" in h
    and "Your referral assistant" in h and "A referral is when" not in h, "home: micro-copy, how it works, questions, closing band, no definition paragraph")
 ok("Your profile is ready" in txt(send("/referrals?tab=sent&ready=1", sid=cs)) and "party.js" in txt(send("/referrals?tab=sent&ready=1", sid=cs)), "finishing as a job seeker is celebrated")

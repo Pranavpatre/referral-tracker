@@ -5,11 +5,14 @@ i, sid, c = user("nia@acme.com")
 s, b, _ = req("/profile", sid=sid, data=dict(me, csrf=c)); ok(s == 400 and 'id="party"' not in b, "no company yet: no pop-up")
 s, _, h = req("/profile", sid=sid, data=dict(me, csrf=c, company="Acme")); ok(s == 303 and h["Location"] == "/referrals?new=1", "page made: on to Requests with the pop-up")
 b = req("/referrals?new=1", sid=sid)[1]
-ok('id="party"' in b and "/assets/party.js" in b and f"Share referral requests here - {B[7:]}/@nia-test</textarea>" in b, "the bio line carries their link")
-ok('data-share="share-bio" autofocus href="https://www.linkedin.com/in/nia-test"' in b, "and opens their own profile")
-ok("happy to refer people at Acme." in b and f"{B}/@nia-test\n" in b and "linkedin.com/feed/?shareActive=true&amp;text=I%27m%20happy%20to%20refer" in b, "the post is in their voice, with the link, and opens LinkedIn")
+slug = store.q("SELECT handle FROM users WHERE id=?", (i,), one=True)[0]
+ok('id="party"' in b and "/assets/party.js" in b and "Your link is private" in b and f"the role you want: {B}/@{slug}</textarea>" in b and "Connections only" in b and "Add it to your bio" not in b, "private link: a reply to paste, not a public bio line")
+ok("happy to refer people at Acme." in b and f"{B}/@{slug}\n" in b and "linkedin.com/feed/?shareActive=true&amp;text=I%27m%20happy%20to%20refer" in b, "the post is in their voice, with the link, and opens LinkedIn")
 ok("happy to refer people at Acme." in req("/dashboard/reply-kit", sid=sid)[1], "the post is also on Ready-made replies")
 ok('id="party"' not in req("/referrals", sid=sid)[1], "not on later visits")
+store.run("UPDATE users SET who_asks='open' WHERE id=?", (i,)); b = req("/referrals?new=1", sid=sid)[1]
+ok('id="party"' in b and "/assets/party.js" in b and f"Share referral requests here - {B[7:]}/@{slug}</textarea>" in b, "the bio line carries their link")
+ok('data-share="share-bio" autofocus href="https://www.linkedin.com/in/nia-test"' in b, "and opens their own profile")
 s, b, _ = req("/profile", sid=sid, data=dict(me, csrf=c, company="Acme", title="Engineer")); ok(s == 200 and 'id="party"' not in b, "saving again: no pop-up")
 ok(req("/assets/party.js")[0] == 200, "script is served")
 i, sid, c = user("ola@acme.com")

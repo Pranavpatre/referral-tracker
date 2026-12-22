@@ -2,7 +2,7 @@
 exec(open("test_insights.py").read().split("ref, sref, cref = user(")[0].replace("8792","8798"))
 h = req("/")[1]; nav = h.split("</header>")[0]
 ok('href="/signup?next=/dashboard">Make my free referral page' in h and 'href="/signup?next=/get-referred">Get referred' in h, "both homepage buttons open sign-up")
-ok("/login" in nav and "/signup" in nav and not any(x in nav for x in ('"/refer"', '"/get-referred"', '"/broadcasts"')), "menu: log in and sign up only")
+ok("/login" in nav and "/signup" in nav and not any(x in nav for x in ('"/refer"', '"/get-referred"', '"/broadcasts"')), "menu: log in and make a page; no other pages to open")
 ref, sref, _ = user("ref@acme.com", profile_done=1, gives_referrals=1, company="Acme", handle="ref-acme", accepting=1, name="Ravi Kumar")
 for p_, to in (("/refer", "/signup?next=/dashboard"), ("/get-referred", "/signup?next=/get-referred"), ("/broadcasts", "/"), ("/find", "/"),
                ("/refer?via=Post+1", "/signup?next=/dashboard&via=post-1"), ("/@ref-acme/ask?role=1", "/signup?next=/%40ref-acme/ask%3Frole%3D1")):
@@ -57,7 +57,8 @@ ok(b.count('id="page-link"') == 1 and "Finish setting up" not in b, "the steps o
 ok(">Requests</span>" in nav("/referrals", ns) and ">Broadcast role</span>" in nav("/referrals", ns), "menu in plain words")
 nid = store.session(ns)["id"]; store.run("UPDATE users SET careers_url='https://example.test/jobs' WHERE id=?", (nid,))
 b = req("/profile/roles", sid=ns, data=dict(csrf=store.session(ns)["csrf"], back="requests"))[1]; ok("load roles from that page, so nothing was added" in b and "Three steps" in b and "Change my careers page link" in b, "careers page we can't read: says so on Requests, not the account form")
-ok("Ask Nia for a referral<" not in req("/@nia", sid=ns)[1] and "open roles aren't here yet" in req("/@nia", sid=ns)[1], "own page: no Ask yourself button, says what to load")
+nia = "/@" + store.q("SELECT handle FROM users WHERE id=?", (nid,), one=True)[0]
+ok("Ask Nia for a referral<" not in req(nia, sid=ns)[1] and "open roles aren't here yet" in req(nia, sid=ns)[1], "own page: no Ask yourself button, says what to load")
 # a job seeker who starts referring moves to that side
 req("/referrals?tab=sent", sid=sid); cid = store.session(sid)["id"]
 to = req("/profile", sid=sid, data={"csrf": store.session(sid)["csrf"], "name": "Cara Example", "linkedin_url": "https://www.linkedin.com/in/cara", "company": "Hooli", "as": "referrer"})[2]["Location"]; ok(to == "/referrals?new=1" and req("/", sid=sid)[2]["Location"].startswith("/referrals"), "a new referral page opens on Requests")
