@@ -76,11 +76,11 @@ fitcheck._claude_available=lambda: True; fitcheck.refresh_all(); ok(n[0]==1,"nev
 server.fetch_jobs.detect=lambda u: (None,None); server.careers.board_in_page=lambda u: None
 page_job=dict(job, id="pg-1", title="Growth Lead", url="https://x.test/careers/growth")
 server.careers.read_page=lambda u: ("page",[page_job])
-b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("Loaded 1 open roles from your careers page" in b and [r["title"] for r in store.roles(nid)]==["Growth Lead"],"roles read off the page")
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("Loaded 1 open role from your careers page" in b and [r["title"] for r in store.roles(nid)]==["Growth Lead"],"roles read off the page")
 server.careers.read_page=lambda u: ("board","lever","acme"); server.fetch_jobs.FETCHERS["lever"]=lambda t: [job]
-b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("from lever" in b and [r["title"] for r in store.roles(nid)]==["Product Manager"],"the page's scripts lead to a board")
-server.careers.read_page=lambda u: None
-b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("so nothing was added" in b,"nothing found: says so, and adds nothing")
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("from Lever" in b and [r["title"] for r in store.roles(nid)]==["Product Manager"],"the page's scripts lead to a board")
+server.careers.read_page=lambda u: None; server.careers.find=lambda c,m="": None
+b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("read roles from that page" in b and [r["title"] for r in store.roles(nid)]==["Product Manager"],"nothing found: says so, and adds nothing")
 ok(len(store.roles(nid))==1,"a failed read keeps the roles already loaded")
 b=txt(send("/profile/roles",{"csrf":nc,"back":"requests"},ns_)); ok("3 times today" in b,"page reading is limited to 3 a day")
 # --- broadcasting a role

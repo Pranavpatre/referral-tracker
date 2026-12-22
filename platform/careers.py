@@ -33,7 +33,7 @@ MAX_PAGE = 1_500_000   # a careers web page
 MAX_API = 30_000_000   # a board's job list with descriptions (Ashby sends them all)
 BOARD_RE = re.compile(
     r"https?://(?:job-boards(?:\.eu)?\.greenhouse\.io|boards(?:\.eu)?\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|"
-    r"(?:careers|jobs)\.smartrecruiters\.com|apply\.workable\.com|[a-z0-9-]+\.workable\.com|[a-z0-9-]+\.wd\d{1,3}\.myworkdayjobs\.com)/[^\s\"'<>)\\]*", re.I)
+    r"(?:careers|jobs)\.smartrecruiters\.com|apply\.workable\.com|[a-z0-9-]+\.workable\.com|[a-z0-9-]+\.wd\d{1,3}\.myworkdayjobs\.com|[a-z0-9-]+\.darwinbox\.(?:in|com)|[a-z0-9-]+\.fa\.[a-z0-9-]+\.oraclecloud\.com)/[^\s\"'<>)\\]*", re.I)
 APIS = {
     "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs",
     "lever": "https://api.lever.co/v0/postings/{}?mode=json&limit=5",
@@ -92,12 +92,18 @@ def board_url(ats, slug):
     if ats == "workday":
         tenant, wd, site = slug.split(".", 2)
         return f"https://{tenant}.{wd}.myworkdayjobs.com/{site}"
+    if ats == "darwinbox":
+        site, _, company = fetch_jobs.darwinbox_parts(slug)
+        return f"{site}/ms/candidatev2/{company}/careers/allJobs"
+    if ats == "oracle":
+        host, site = fetch_jobs.oracle_parts(slug)
+        return f"{host}/hcmUI/CandidateExperience/en/sites/{site}/jobs"
     return BOARD_URL[ats].format(slug)
 
 
 def _key(ats, slug):
-    """Board names are compared in lower case, except Workday's site name, which keeps its case in the URL."""
-    return slug if ats == "workday" else slug.lower()
+    """Board names are compared in lower case, except Workday's and Oracle's site names, which keep their case in the URL."""
+    return slug if ats in ("workday", "oracle") else slug.lower()
 
 
 def _count(ats, slug):
@@ -107,6 +113,16 @@ def _count(ats, slug):
             return 0, ""
         try:
             return int(fetch_jobs.workday_page(slug, 0, 1).get("total") or 0), ""
+        except Exception:
+            return 0, ""
+    if ats == "darwinbox":
+        try:
+            return int(fetch_jobs.darwinbox_page(slug, 1, 1).get("job_counts") or 0), ""
+        except Exception:
+            return 0, ""
+    if ats == "oracle":  # never guessed from a name either
+        try:
+            return int(fetch_jobs.oracle_page(slug, 0, 1).get("TotalJobsCount") or 0), ""
         except Exception:
             return 0, ""
     if not SLUG_RE.fullmatch(slug):
@@ -137,19 +153,38 @@ def _count(ats, slug):
     return len(data.get("jobs") or []), ""
 
 
+# An Oracle careers site on the company's own address (careers.acme.com/en/sites/CX_1/jobs) names its Oracle host in its <base> tag.
+ORACLE_SITE = re.compile(r"https://[a-z0-9.-]+/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?sites/[A-Za-z0-9_-]{1,60}(?=[/?#\"'\\\s<]|$)")
+
+
+def _oracle_base(text):
+    tag = re.search(r"<base\b[^>]*>", text or "", re.I)
+    api = re.search(r'data-apibaseurl="https://([a-z0-9.-]+)(?::443)?/?"', tag.group(0), re.I) if tag else None
+    site = re.search(r'data-sitenumber="([A-Za-z0-9_-]{1,60})"', tag.group(0), re.I) if api else None
+    ats, slug = fetch_jobs.detect(f"https://{api[1]}/sites/{site[1]}") if site else (None, None)
+    return [(ats, slug)] if ats else []
+
+
+def _boards(text, follow=True):
+    """Every job board a page points to, one (ats, board) per link."""
+    out = _oracle_base(text)
+    for m in BOARD_RE.finditer(text or ""):
+        ats, slug = fetch_jobs.detect(m.group(0))
+        if ats and slug and slug.lower() not in ("embed", "jobs", "v1"):
+            out.append((ats, _key(ats, slug)))
+    if not out and follow:
+        for link in list(dict.fromkeys(ORACLE_SITE.findall(text or "")))[:2]:
+            out += _oracle_base(_get(link))
+    return out
+
+
 def _from_site(domain):
     """Job-board links on the company's own careers pages."""
     pages = [f"https://{domain}/careers", f"https://{domain}/jobs", f"https://www.{domain}/careers",
              f"https://careers.{domain}", f"https://{domain}/"]
     with ThreadPoolExecutor(5) as ex:
         texts = list(ex.map(_get, pages))
-    found = []
-    for t in texts:
-        for m in BOARD_RE.finditer(t or ""):
-            ats, slug = fetch_jobs.detect(m.group(0))
-            if ats and slug and (ats, _key(ats, slug)) not in found and slug.lower() not in ("embed", "jobs", "v1"):
-                found.append((ats, _key(ats, slug)))
-    return found
+    return list(dict.fromkeys(b for t in texts for b in _boards(t)))
 
 
 def board_in_page(url):
@@ -159,10 +194,8 @@ def board_in_page(url):
     url = url.strip()
     url = "https://" + url.split("://", 1)[-1]
     found = {}
-    for m in BOARD_RE.finditer(_get(url)):
-        ats, slug = fetch_jobs.detect(m.group(0))
-        if ats and slug and slug.lower() not in ("embed", "jobs", "v1"):
-            found[(ats, _key(ats, slug))] = found.get((ats, _key(ats, slug)), 0) + 1
+    for b in _boards(_get(url)):
+        found[b] = found.get(b, 0) + 1
     for ats, slug in sorted(found, key=lambda k: -found[k])[:3]:  # the board most of the page links to
         if _count(ats, slug)[0]:
             return ats, slug
@@ -211,6 +244,9 @@ def read_page(url):
         if _count(ats, slug)[0]:
             return "board", ats, slug
     base = (data.get("metadata") or {}).get("url") or url
+    ats, slug = fetch_jobs.detect(base)
+    if ats and slug and _open_but_empty(ats, _key(ats, slug)):  # the page moves on to a board with nothing on it today
+        return "board", ats, _key(ats, slug)
     norm = lambda u: u.split("#")[0].rstrip("/").lower()
     # The AI can invent job links: keep only ones on the page, and not the page itself.
     real = {norm(x) for x in data.get("links") or [] if isinstance(x, str)} - {norm(base), norm(url)}
@@ -240,6 +276,71 @@ def read_page(url):
             if len(text) > len(j["description"]):
                 j["description"] = text
     return ("page", jobs) if jobs else None
+
+
+# Sites whose terms don't allow reading them by machine: their job posts are never opened.
+NO_READ = ("linkedin.com", "indeed.com", "naukri.com", "glassdoor.com", "glassdoor.co.in", "ziprecruiter.com", "monster.com", "foundit.in", "instahyre.com")
+
+
+def job_id_in(url):
+    """The job's own number in a job link, or ''."""
+    p = urllib.parse.urlparse(url or "")
+    q = urllib.parse.parse_qs(p.query)
+    for k in ("currentJobId", "gh_jid", "jk", "jobId", "job_id", "jobid"):
+        if q.get(k) and re.fullmatch(r"[A-Za-z0-9_-]{4,60}", q[k][0]):
+            return q[k][0]
+    path = urllib.parse.unquote(p.path)
+    m = re.search(r"[0-9a-f]{8}-[0-9a-f-]{27}", path, re.I) or re.search(r"(?<![A-Za-z0-9])(?:[A-Z]{1,4}-?)?\d{5,}(?![A-Za-z0-9])", path)
+    return m.group(0) if m else ""
+
+
+def read_post(url):
+    """A job post's description from its public link, or '' when it can't be read. Free: the page's own job data, or its board's."""
+    url = (url or "").strip()
+    p = urllib.parse.urlparse(url)
+    host = (p.hostname or "").lower()
+    if p.scheme != "https" or any(host == d or host.endswith("." + d) for d in NO_READ):
+        return ""
+    ats, slug = fetch_jobs.detect(url)
+    text = "" if ats in ("oracle", "darwinbox", "greenhouse") else _get(url)
+    if not ats and "/job/" in p.path:
+        ats, slug = (_oracle_base(text) or [(None, None)])[0]
+    try:
+        if ats == "oracle":
+            m = re.search(r"/job/([A-Za-z0-9_-]{1,40})", p.path)
+            return fetch_jobs.oracle_job(slug, m[1])[1] if m else ""
+        if ats == "greenhouse":
+            m = re.search(r"/jobs/(\d{1,20})", p.path)
+            raw = _get(APIS["greenhouse"].format(urllib.parse.quote(slug, safe="")) + f"/{m[1]}", "application/json") if m else ""
+            return fetch_jobs.strip_html(json.loads(raw).get("content") or "") if raw else ""
+        if ats == "darwinbox":
+            m = re.search(r"/jobDetails/([0-9a-zA-Z]{1,64})", p.path)
+            return fetch_jobs.darwinbox_job(slug, m[1]) if m else ""
+    except Exception:
+        return ""
+    for raw in re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", text, re.S | re.I)[:10]:
+        try:
+            data = json.loads(raw, strict=False)
+        except ValueError:
+            continue
+        items = data if isinstance(data, list) else data.get("@graph") or [data] if isinstance(data, dict) else []
+        for x in items if isinstance(items, list) else []:
+            if isinstance(x, dict) and "JobPosting" in str(x.get("@type")) and isinstance(x.get("description"), str):
+                return fetch_jobs.strip_html(x["description"])
+    return ""
+
+
+def _open_but_empty(ats, slug):
+    """A job board that answers and lists nothing: the company's, with no public openings today. Only Darwinbox
+    and Oracle tell this apart from a name that doesn't exist."""
+    if ats not in ("darwinbox", "oracle"):
+        return False
+    try:
+        if ats == "oracle":
+            return not int(fetch_jobs.oracle_page(slug, 0, 1)["TotalJobsCount"])
+        return not int(fetch_jobs.darwinbox_page(slug, 1, 1).get("job_counts") or 0)
+    except Exception:
+        return False
 
 
 def _slugs(company, domain):
@@ -291,8 +392,7 @@ def _boards_in(urls):
     if not found:
         with ThreadPoolExecutor(4) as ex:
             for t in ex.map(_get, urls[:4]):
-                for m in BOARD_RE.finditer(t or ""):
-                    add(m.group(0))
+                found += [b for b in dict.fromkeys(_boards(t)) if b not in found]
     return found
 
 
@@ -313,17 +413,16 @@ def _via_search(company, domain):
     return None
 
 
-def _free(company, domain):
-    """The free checks: links on the company's own site, then the company's name on the five boards."""
-    if domain:
-        for ats, slug in _from_site(domain):
-            n, _ = _count(ats, slug)
-            if n:
-                return board_url(ats, slug), ats, n, "site"
+def _free(company, domain, linked=()):
+    """The free checks: linked, the boards the company's own site links to, then the company's name on the five boards."""
+    for ats, slug in linked:
+        n, _ = _count(ats, slug)
+        if n:
+            return board_url(ats, slug), ats, n, "site"
     if not company:
         return None
     whole, loose = _slugs(company, domain)
-    tries = [(ats, s, True) for s in whole for ats in APIS] + [(ats, s, False) for s in loose for ats in APIS]
+    tries = [(ats, s, True) for s in whole for ats in APIS] + [("darwinbox", f"{s}.in.main", True) for s in whole if "_" not in s and "." not in s] + [(ats, s, False) for s in loose for ats in APIS]
     if not tries:
         return None
     with ThreadPoolExecutor(10) as ex:
@@ -334,11 +433,23 @@ def _free(company, domain):
     return None
 
 
+def _empty(company, domain, linked=()):
+    """The company's own board when it has no open roles today, or None."""
+    found = list(linked) + [
+        ("darwinbox", f"{s}.in.main") for s in (_slugs(company, domain)[0] if company else []) if "_" not in s and "." not in s]
+    for ats, slug in found:
+        if _open_but_empty(ats, slug):
+            return board_url(ats, slug), ats, 0, "empty"
+    return None
+
+
 def find(company, email=""):
     """(board_url, ats, open_roles, how) for the company's careers board, or None.
 
     The free checks run first; the Firecrawl search (which costs credits) only when they find nothing.
     how: "site" (the company's own site links to it), "name" (found by name), "search" (Firecrawl found the board),
-    or "page" (a careers page that isn't a board RefSort reads; ats is None and open_roles 0)."""
+    "empty" (the company's board, with no open roles today), or "page" (a careers page that isn't a board RefSort
+    reads; ats is None and open_roles 0)."""
     domain = "" if store.personal_email(email) else store.base_domain(store.email_domain(email))
-    return _free(company, domain) or (_via_search(company, domain) if company else None)
+    linked = _from_site(domain) if domain else []
+    return _free(company, domain, linked) or _empty(company, domain, linked) or (_via_search(company, domain) if company else None)

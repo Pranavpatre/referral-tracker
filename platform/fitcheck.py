@@ -140,15 +140,18 @@ def role_options(req):
 SHORT_DESC = 400  # a listed role with less text than this has no real description: the candidate pastes the job post
 
 
+UNREAD = "We couldn't read the job post they asked about, so their resume isn't checked against it."
+
+
 def with_pasted(req, role, note):
     """Use the job post the candidate pasted when RefSort has the role without its description, or doesn't have it at all."""
     jd = (req["job_desc"] or "").strip()
     if not jd:
-        return role, note
+        return role, (UNREAD if role is None and (req["job_title"] or "").strip() else note)
     if role is not None:
         return ({**dict(role), "description": jd} if len(role["description"] or "") < SHORT_DESC else role), note
     return ({"id": "", "title": (req["job_title"] or "").strip() or "The role in their job link", "team": "", "location": "",
-             "url": req["job_url"] or "", "description": jd}, "Checked against the job description they pasted.")
+             "url": req["job_url"] or "", "description": jd}, "Checked against the job description pasted with the job link.")
 
 
 # ---------- resume text (for the keyword match and for choosing which other roles to compare) ----------
@@ -255,7 +258,7 @@ def _assemble(req, role, note, main, alts, summary, missing):
         flags.insert(0, f"Scored against {alts[0]['title']}, the closest open role.")
     else:
         fit = 0
-        verdict = "no_match" if req["job_url"] and len(missing) < 2 else "needs_info"
+        verdict = "no_match" if req["job_url"] and len(missing) < 2 and note != UNREAD else "needs_info"
     if note and note not in flags:
         flags.insert(0, note)
     main = main or {}
@@ -682,6 +685,7 @@ def _basic_fit(req, role, others, text, note, resume=""):
     if not role:
         n = len(role_options(req))
         missing.append(f"which of the {n} “{req['role_said']}” roles they want" if n > 1 else
+                       "the job description" if note == UNREAD else
                        "which open role they want" if not req["job_url"] else "a role that is still open (their link isn't)")
     main = _basic_match(req, role, cw, text) if role else None
     alts = []
@@ -695,7 +699,7 @@ def _basic_fit(req, role, others, text, note, resume=""):
                 missing.append({"function": "what they do now", "level": "their title or years of experience"}[d])
     summary = (f"{req['name']}, {req['current_title'] or 'title not given'}"
                f"{' at ' + req['current_company'] if req['current_company'] else ''}"
-               f" — asking about {role['title'] if role else ('a “' + req['role_said'] + '” role') if req['role_said'] else 'an unidentified role'}.")
+               f" — asking about {role['title'] if role else ('a “' + req['role_said'] + '” role') if req['role_said'] else req['job_title'] if note == UNREAD else 'an unidentified role'}.")
     return _assemble(req, role, note, main, alts, summary, missing)
 
 # ---------- entry point ----------
