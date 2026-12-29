@@ -148,7 +148,7 @@ Set these as secrets on the host (`fly secrets set ...` or `/etc/refsort.env`), 
 | `GMAIL_IMPORT` | Set to `1` to offer Gmail sync. Add `PUBLIC_URL/gmail/callback` as a redirect URI too. Public use needs Google's app verification for the restricted Gmail scope; until then only test users you add can connect. Off by default. |
 | `TOKEN_KEY` | Encrypts stored Gmail access (needs `pip install cryptography`, already in the image). Required for Gmail on a public site; without it Gmail stays off. Make one with `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Rotate with `TOKEN_KEY=new,old`, restart, then remove the old key. |
 | `CONTACT_EMAIL` | Shown as "Contact" in the footer. |
-| `ADMIN_EMAILS` | Comma-separated emails that can open `/admin` (platform stats). Set it as a secret, not in a committed file. |
+| `ADMIN_EMAILS` | Comma-separated emails that can open `/admin` (platform stats). They also get an email for each new sign-up. Set it as a secret, not in a committed file. |
 | `REFERRAL_PLATFORM_HOME` | Where the database and resumes live (`/data` in the container). |
 
 ### Option A: Fly.io
