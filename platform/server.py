@@ -840,6 +840,24 @@ class App(BaseHTTPRequestHandler):
         except Exception:
             pass  # counting must never break a sign-up
 
+    def tell_admins_signup(self, email, how, nxt):
+        """Email the admins (ADMIN_EMAILS) as soon as an account is made. In the background, and never in the way of a sign-up.
+        Only what the privacy policy names: not the site or link they came from, nor whose page they were on."""
+        try:
+            u = store.q("SELECT name FROM users WHERE email = ?", (email,), one=True)
+            path = urllib.parse.urlsplit(nxt).path
+            want = ("to refer people" if path in ("/dashboard", "/refer", "/referrals") else
+                    "to get referred" if path == "/get-referred" or path.startswith("/@") else "not said yet")
+            lines = [f"Email: {email}", f"Signed up with: {how}", f"Here: {want}"]
+            if u["name"]:
+                lines.insert(0, f"Name: {' '.join(u['name'].split())}")
+            total = store.q("SELECT COUNT(*) AS n FROM users", one=True)["n"]
+            for to in sorted(ADMIN_EMAILS - {email}):
+                mailer.send(to, f"New RefSort sign-up: {email}", "\n".join(lines) +
+                            f"\n\nAccounts so far: {total}\n{self.base_url()}/admin\n")
+        except Exception as ex:
+            sys.stderr.write(f"sign-up alert failed: {type(ex).__name__}\n")
+
     def count_view(self, body):
         """Count a page view and tag the page with its screen name, for the click recorder. Admins and bots aren't counted."""
         if self.command != "GET" or not isinstance(body, str) or self.framed():
@@ -1981,6 +1999,7 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
                       (email, store.hash_pw(f["password"]), time.time(), nxt))
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
             self.note_source(email)
+            self.tell_admins_signup(email, "email and password (address not confirmed yet)", nxt)
             self.send_verify(r)
         token = store.new_session(r["id"])
         if not r["email_verified"]:
@@ -2056,6 +2075,7 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
                 store.run(f"INSERT INTO users (email, pw_hash, name, created_at, email_verified, {col}, has_password) "
                           "VALUES (?,?,?,?,1,?,0)", (email, store.hash_pw(secrets.token_urlsafe(32)), name, time.time(), sub))
                 self.note_source(email)
+                self.tell_admins_signup(email, {"google": "Google", "linkedin": "LinkedIn"}[provider], nxt)
             store.confirm_work_emails()  # a company account confirms the work email too
             r = store.q("SELECT * FROM users WHERE email = ?", (email,), one=True)
         if provider == "linkedin":
@@ -2265,7 +2285,7 @@ No answer after 3 days? You can send {first} a reminder from My requests, twice 
         contact = '<a href="/contact">contact form</a>' if CONTACT else "Contact link on the homepage"
         if kind == "privacy":
             title = "Privacy policy"
-            body = f"""<p class="muted">Last updated 17 December 2026.</p>
+            body = f"""<p class="muted">Last updated 29 December 2026.</p>
 <p>RefSort lets employees take referral requests on a page of their own, and lets candidates ask them there. This page says what
 we keep, who sees it, and how to remove it. The short version: an ask goes only to the person you send it to; we don't sell data,
 show ads or use tracking cookies, and the usage counts we keep never leave RefSort.</p>
@@ -2273,7 +2293,8 @@ show ads or use tracking cookies, and the usage counts we keep never leave RefSo
 <ul><li><b>Posted roles:</b> a role a referrer posts is shown first on their public page, until they close it or for 60 days.</li>
 <li><b>Your profile resume:</b> if you're asking for referrals, the resume (we read your current job title from it, which you can change), GitHub or portfolio link, brief and the role you want
 on your profile. They are sent only with the asks you choose to send, never shown publicly.</li>
-<li><b>Your account:</b> name and email. Your password is stored only as a salted hash. If you sign in with Google, we receive
+<li><b>Your account:</b> name and email. When you make an account, RefSort's operator gets an email with your name, your email address, how
+you signed up and whether you came to refer people or get referred. Your password is stored only as a salted hash. If you sign in with Google, we receive
 your name, email and Google account ID, and nothing from your Gmail, Drive or contacts. If you sign in with LinkedIn, we receive
 your name, email, LinkedIn account ID and profile photo, and nothing else from LinkedIn: not your connections or messages. If that name
 matches your profile, your photo shows a tick that means "name confirmed with LinkedIn". You can also add the tick from your account page.</li>
@@ -2299,8 +2320,8 @@ keep the site or link that brought you with it.</li>
 <ul><li><b>A referrer's page is public:</b> name, photo, title, company, team, the text they write and their company's open roles. The
 work email itself is never shown, only its domain, like @acme.com.</li>
 <li><b>An ask is private:</b> only the referrer you sent it to, and you, can see it, its resume and your photo.</li>
-<li><b>RefSort's operator</b> can reach the database to run and fix the service, and sees overall counts. We look at individual
-records only to fix a problem, stop abuse or answer you.</li>
+<li><b>RefSort's operator</b> can reach the database to run and fix the service, and sees overall counts. Apart from
+the email about each new account, we look at individual records only to fix a problem, stop abuse or answer you.</li>
 <li><b>Services we use to run RefSort,</b> each only for its job:
 <ul><li>Fly.io hosts the site and the database, on encrypted disks.</li>
 <li>Resend sends our emails.</li>
