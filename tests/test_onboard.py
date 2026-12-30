@@ -34,6 +34,12 @@ loc = send("/profile?as=referrer", sid=rs)[2]["Location"]
 ok(loc.startswith("/start?as=referrer") and "make your referral page" in txt(send(loc, sid=rs)), "a new referrer starts the page set-up")
 go(rs, rc, 1, "referrer", name="Ref Person", linkedin_url="https://www.linkedin.com/in/ref-person")
 ok(go(rs, rc, 2, "referrer", company="")[0] == 400, "company needed")
+for fake in ("NA", "n/a", "N.A.", " none ", "-", "Not applicable", "000"):
+    r = go(rs, rc, 2, "referrer", company=fake)
+    ok(r[0] == 400 and "name of the company you work at" in txt(r) and not row(rid)["company"], f"{fake!r} isn't a company")
+r = go(rs, rc, 6, "referrer", refer_for="x")
+ok(r[2]["Location"] == "/start?as=referrer&step=2" and not row(rid)["profile_done"] and not row(rid)["handle"], "jumping to the last step without a company goes back to it")
+ok(all(store.real_company(c) for c in ("Nothing", "X", "3M", "8451", "Nagarro", "Nan Ya Plastics", "Test Company (Audit Only)", "株式会社リクルート", "टाटा")), "real names, odd ones too, are accepted")
 go(rs, rc, 2, "referrer", company="Acme"); go(rs, rc, 3, "referrer", title="Staff Engineer")
 b = txt(send("/start?as=referrer&step=4", sid=rs))
 ok("Not yet verified" in b and "Skip for now" in b, "work email step says what skipping means")
@@ -52,3 +58,14 @@ h = txt(send("/"))
 ok("Free for referrers" in h and "own company portal" in h and "Collate. Sort. Track." in h and "Is RefSort free?" in h and "best fit first" in h
    and "Your referral assistant" in h and "A referral is when" not in h, "home: micro-copy, how it works, questions, closing band, no definition paragraph")
 ok("Your profile is ready" in txt(send("/referrals?tab=sent&ready=1", sid=cs)) and "party.js" in txt(send("/referrals?tab=sent&ready=1", sid=cs)), "finishing as a job seeker is celebrated")
+
+# the profile form turns placeholders away too; an account that already has one is told to add its company
+pid, ps, pc = user("na@acme.example", company="NA")
+full = dict(csrf=pc, **{"as": "referrer"}, name="Na Person", linkedin_url="https://www.linkedin.com/in/na-person")
+ok(send("/profile", dict(full, company="N/A"), ps)[0] == 400 and row(pid)["company"] == "NA", "the profile form turns N/A away")
+sys.path.insert(0, "../platform")
+import server as _s
+part = lambda: next(x for x in _s.profile_parts(row(pid), "referrer")[1] if x[0] == "company")[2]
+ok(not part(), "NA doesn't count as a filled-in company")
+r = send("/profile", dict(full, company="Acme"), ps)
+ok(r[0] == 303 and row(pid)["company"] == "Acme" and part(), "a real company is saved")

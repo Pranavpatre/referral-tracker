@@ -766,6 +766,9 @@ PROFILE_PARTS = {  # (column, what to do, weight): what earns trust counts most 
                  ("work_note", "say what it's like to work there", 1), ("location", "add your location", 1), ("photo", "add a photo", 1)]}
 
 
+COMPANY_NEEDED = "Add the name of the company you work at. Job seekers ask you for its roles, so your page can't go up without it."
+
+
 def profile_parts(u, side):
     """(percent, [(column, what to do, done)]) for one side of someone's profile."""
     def done(k):
@@ -775,6 +778,8 @@ def profile_parts(u, side):
             return verified(u)
         if k == "work":
             return works_there(u)
+        if k == "company":
+            return store.real_company(u["company"])
         if k == "roles":
             return bool(store.roles(u["id"]) or u["roles_fetched_at"])  # an empty job board is still loaded
         return bool((u["photo_file" if k == "photo" else k] or "").strip())
@@ -3093,8 +3098,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         elif key == "pay" and not skip:
             set_("expected_pay = ?", ((f.get("expected_pay") or "").strip()[:60],))
         elif key == "company":
-            if not (f.get("company") or "").strip():
-                return bad("Add your company so people know where you can refer them.")
+            if not store.real_company(f.get("company")):
+                return bad(COMPANY_NEEDED)
             set_("company = ?", (f["company"].strip()[:120],))
         elif key == "title":
             if not (f.get("title") or "").strip():
@@ -3133,6 +3138,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
             if nxt and not nxt.startswith(("/dashboard", "/referrals")):
                 return self.redirect(nxt)
             return self.redirect("/referrals?tab=sent&ready=1")
+        if not store.real_company(u["company"]):  # they jumped past that step
+            return self.redirect(f"/start?as=referrer&step={self.onb_steps(u, 'referrer').index('company') + 1}")
         handle = u["handle"] or make_handle(u["linkedin_url"], u["name"], u["id"], private=True)
         if not u["handle"]:
             store.run("UPDATE users SET who_asks = 'known' WHERE id = ?", (u["id"],))
@@ -3157,8 +3164,8 @@ indirect losses, or for decisions referrers, candidates or companies make.</p>
         if not LINKEDIN_RE.match(li):
             return self.profile_page(err="Add your LinkedIn profile link, like https://www.linkedin.com/in/your-name.", f=f)
         asker = self.profile_mode(u, safe_next(f.get("next", "")), f) == "candidate"
-        if not f.get("company") and not asker:
-            return self.profile_page(err="Add your company so people know where you can refer them.", f=f)
+        if not asker and not store.real_company(f.get("company")):
+            return self.profile_page(err=COMPANY_NEEDED, f=f)
         we = (f.get("work_email") or "").strip().lower()
         if not asker:
             if we and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", we):
