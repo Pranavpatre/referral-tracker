@@ -377,6 +377,17 @@ def company_key(company):
     return " ".join(core or words)
 
 
+# What people type to get past a required company field. Real names stay out of this list, however odd: Nothing, X and Freelancer are companies.
+_NOT_A_COMPANY = set("""na nan nil none null no nope notapplicable nocompany notworking notemployed unemployed jobless unknown undefined tbd tba
+test testing asdf qwerty company mycompany yourcompany companyname selfemployed freelance student confidential prefernottosay""".split())
+
+
+def real_company(name):
+    """False for an empty name or a stand-in such as NA, N/A, none or "-"."""
+    squashed = "".join(ch for ch in (name or "").casefold() if ch.isalnum())
+    return bool(squashed.strip("0")) and squashed not in _NOT_A_COMPANY
+
+
 def name_matches(domain, company):
     """True when the name plainly fits the domain: Acme Corp / acme.com, Scale AI / scale.com,
     International Business Machines / ibm.com. Anything else waits for an admin."""
